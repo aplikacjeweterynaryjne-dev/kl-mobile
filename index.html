@@ -5214,7 +5214,23 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
     <button onclick="createCardFromSelected()" style="background:white; color:#2980b9; border:none; padding:8px 15px; border-radius:20px; font-weight:bold; cursor:pointer;">📝 Utwórz kartę z wybranych</button>
     <button onclick="clearMagazynSelection()" style="background:transparent; border:1px solid white; color:white; padding:8px 15px; border-radius:20px; cursor:pointer;">❌</button>
 </div>
+<!-- ✅ PŁYWAJĄCE OKNO PANELU KLIENTA (Z OPCJĄ ZWIJANIA DO PASKA) -->
+<div id="clientPanelOverlay" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.75); z-index: 25000; flex-direction: column;">
+    <div style="background: #8e44ad; color: white; padding: 10px 15px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 8px rgba(0,0,0,0.3);">
+        <span style="font-weight: bold; font-size: 15px;">📱 Panel Hodowcy (Podgląd)</span>
+        <div style="display: flex; gap: 8px;">
+            <button type="button" onclick="minimizeClientPanelOverlay()" style="background: #f39c12; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 14px;">➖ Zwiń</button>
+            <button type="button" onclick="closeClientPanelOverlay()" style="background: #c0392b; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 14px;">✕ Zamknij</button>
+        </div>
+    </div>
+    <iframe id="clientPanelIframe" src="" style="flex: 1; width: 100%; border: none; background: #f4f7f6;"></iframe>
+</div>
 
+<!-- Zminimalizowany pasek na dole ekranu -->
+<div id="clientPanelMinimizedBar" onclick="restoreClientPanelOverlay()" style="display: none; position: fixed; bottom: 15px; left: 50%; transform: translateX(-50%); background: #8e44ad; color: white; padding: 10px 20px; border-radius: 30px; z-index: 25001; box-shadow: 0 4px 15px rgba(0,0,0,0.35); cursor: pointer; align-items: center; gap: 10px; border: 2px solid white; font-weight: bold; font-size: 14px;">
+    <span>📱 Panel Hodowcy (W tle)</span>
+    <span style="background: rgba(255,255,255,0.2); padding: 2px 8px; border-radius: 10px; font-size: 12px;">Rozwiń ⬆️</span>
+</div>
 <button id="helpFloatingBtn" title="Instrukcja obsługi" style="display: none;">?</button>
 
 <button id="installFloatingBtn" title="Zainstaluj aplikację" style="display: none;">
@@ -5450,11 +5466,14 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
         <div class="step-indicator" id="indSwi5">5. Finał</div>
     </div>
 
-    <div id="swiStep1" class="calc-step active">
+<div id="swiStep1" class="calc-step active">
         <div style="background: #f7f7f7; padding: 15px; border-radius: 8px; border: 1px solid #eee;">
             <div class="form-row">
                 <label>Klient (Posiadacz samicy):</label>
-                <input type="text" id="swiKlientInput" list="klientList" placeholder="Kliknij, aby wybrać..." readonly style="cursor: pointer; background: #fff;">
+                <div style="display: flex; gap: 8px; align-items: center;">
+                    <input type="text" id="swiKlientInput" list="klientList" placeholder="Kliknij, aby wybrać..." readonly style="cursor: pointer; background: #fff; flex: 1;">
+                    <button type="button" id="swiOpenClientPanelBtn" class="btn primary small" style="display: none; background-color: #8e44ad; border-color: #732d91; margin: 0; white-space: nowrap; height: 42px; font-weight: bold;" onclick="openClientPanelInOverlay()">📱 Panel Hodowcy</button>
+                </div>
             </div>
             <div style="font-size: 14px; color: #555; margin-top: 10px;">
                 Adres: <b id="swiKlientAdres">...</b><br>
@@ -5466,13 +5485,28 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
         </div>
     </div>
 
-    <div id="swiStep2" class="calc-step">
+<div id="swiStep2" class="calc-step">
         <div style="background: #f0f8ff; padding: 15px; border-radius: 8px; border: 1px solid #bcd;">
+            
+            <!-- ✅ Szukanie po stanowisku / lokalizacji z panelu klienta -->
+            <div class="form-row" id="swiLocationSearchRow" style="display: none; background: #e8f5e9; padding: 10px; border-radius: 6px; border: 1px solid #c8e6c9; margin-bottom: 12px;">
+                <label style="color: #2e7d32; font-size: 14px;">📍 Szukaj krowy po stanowisku / lokalizacji:</label>
+                <div style="display: flex; gap: 8px; align-items: center;">
+                    <input type="text" id="swiLocationInput" list="swiLocationsList" placeholder="Wpisz nr stanowiska (np. 13)..." oninput="findCowByLocationInSwi(this.value)" style="flex: 1; background: #fff;">
+                    <datalist id="swiLocationsList"></datalist>
+                </div>
+                <small id="swiLocationMatchInfo" style="color: #2e7d32; font-weight: bold; display: block; margin-top: 4px;"></small>
+            </div>
+
             <div class="form-row">
                 <label>Nr kolczyka krowy:</label>
-                <input type="text" id="swiKolczykInput" list="swiKolczykiList" placeholder="Wybierz z listy lub wpisz...">
+                <div style="display: flex; gap: 8px; align-items: center;">
+                    <input type="text" id="swiKolczykInput" list="swiKolczykiList" placeholder="Wybierz z listy lub wpisz..." oninput="checkSwiCowCardAvailability()" style="flex: 1;">
+                    <button type="button" id="swiViewCowCardBtn" class="btn primary small" style="display: none; background-color: #2980b9; border-color: #2471a3; margin: 0; white-space: nowrap; height: 42px; font-weight: bold;" onclick="openCowCardInOverlay()">🐄 Karta</button>
+                </div>
                 <datalist id="swiKolczykiList"></datalist>
             </div>
+
             <div class="form-row">
                 <label>Nazwa krowy, rasa:</label>
                 <input type="text" id="swiNazwaRasaInput" placeholder="np. Krasula (HO)">
@@ -9156,9 +9190,9 @@ async function checkIfClientHasPanel(clientName) {
             btn.style.display = 'block'; 
             btn.style.flexShrink = '0'; 
             
-            btn.onclick = (e) => {
+     btn.onclick = (e) => {
                 e.preventDefault();
-                window.open(`panel-klienta.html?simulatedUid=${foundUid}`, '_blank');
+                openClientPanelInOverlay(foundUid);
             };
         } else {
             console.log("[WETERYNARZ] ❌ Nie udało się powiązać wpisanej nazwy z żadnym założonym kontem.");
@@ -28208,17 +28242,142 @@ function goToSwiStep(stepNum) {
     if(stepNum === 5) generateSwiNumber();
 }
 
-// ============================================================================
-// 2. PODPOWIADANIE KOLCZYKÓW (BEZBŁĘDNE KOLEJKOWANIE + ZASYSANIE ŻYWEGO STADA)
-// ============================================================================
-let currentTagFetchId = 0; // Globalny licznik blokujący wyścig zapytań
+let currentTagFetchId = 0; 
+let currentSwiClientUid = null;      // UID hodowcy (jeśli ma panel klienta)
+let currentSwiClientAnimals = [];    // Pełna lista sztuk hodowcy (z lokalizacjami)
 
-// Główna funkcja wywoływana przez Twój "Uniwersalny Modal Klienta" oraz listener 'input' poniżej
+// --- FUNKCJE PŁYWAJĄCEGO OKNA PANELU KLIENTA (Z MINIMALIZACJĄ) ---
+window.openClientPanelInOverlay = function(customUid = null, customUrl = null) {
+    const uidToOpen = customUid || currentSwiClientUid;
+    if (!uidToOpen) return alert("Ten klient nie posiada aktywnego Panelu Hodowcy.");
+
+    const overlay = document.getElementById('clientPanelOverlay');
+    const minBar = document.getElementById('clientPanelMinimizedBar');
+    const iframe = document.getElementById('clientPanelIframe');
+    const titleEl = document.getElementById('clientPanelOverlayTitle');
+
+    const targetUrl = customUrl || `panel-klienta.html?simulatedUid=${uidToOpen}`;
+    
+    // Jeśli otwieramy inny adres (np. innego klienta lub konkretną krowę), przeładuj iframe
+    if (!iframe.src.endsWith(targetUrl)) {
+        iframe.src = targetUrl;
+    }
+
+    if (titleEl) titleEl.textContent = customUrl && customUrl.includes('openAnimalId=') ? '🐄 Karta Zwierzęcia (Panel Hodowcy)' : '📱 Panel Hodowcy';
+    if (minBar) minBar.style.display = 'none';
+    if (overlay) overlay.style.display = 'flex';
+};
+
+window.minimizeClientPanelOverlay = function() {
+    const overlay = document.getElementById('clientPanelOverlay');
+    const minBar = document.getElementById('clientPanelMinimizedBar');
+    if (overlay) overlay.style.display = 'none';
+    if (minBar) minBar.style.display = 'flex';
+};
+
+window.restoreClientPanelOverlay = function() {
+    const overlay = document.getElementById('clientPanelOverlay');
+    const minBar = document.getElementById('clientPanelMinimizedBar');
+    if (minBar) minBar.style.display = 'none';
+    if (overlay) overlay.style.display = 'flex';
+};
+
+window.closeClientPanelOverlay = function() {
+    const overlay = document.getElementById('clientPanelOverlay');
+    const minBar = document.getElementById('clientPanelMinimizedBar');
+    const iframe = document.getElementById('clientPanelIframe');
+    if (overlay) overlay.style.display = 'none';
+    if (minBar) minBar.style.display = 'none';
+    if (iframe) iframe.src = ''; // Czyścimy pamięć
+};
+
+// --- WYSZUKIWANIE KROWY PO STANOWISKU / LOKALIZACJI W ŚWIADECTWIE ---
+window.findCowByLocationInSwi = function(locQuery) {
+    const infoEl = document.getElementById('swiLocationMatchInfo');
+    const tagInput = document.getElementById('swiKolczykInput');
+    if (!infoEl || !tagInput) return;
+
+    const search = (locQuery || '').toLowerCase().trim();
+    if (!search || currentSwiClientAnimals.length === 0) {
+        infoEl.textContent = '';
+        return;
+    }
+
+    // Szukamy dokładnego dopasowania stanowiska lub całego słowa/liczby (np. "13" -> "13" lub "Stanowisko 13")
+    const matches = currentSwiClientAnimals.filter(a => {
+        if (!a.location) return false;
+        const locLower = a.location.toLowerCase().trim();
+        if (locLower === search) return true;
+        const tokens = locLower.split(/[\s,.-]+/);
+        return tokens.includes(search);
+    });
+
+    if (matches.length === 1) {
+        const found = matches[0];
+        tagInput.value = found.tag;
+        infoEl.textContent = `✅ Znaleziono: ${found.tag} (Lokalizacja: ${found.location})`;
+        infoEl.style.color = '#27ae60';
+        checkSwiCowCardAvailability();
+    } else if (matches.length > 1) {
+        const tagsList = matches.map(m => m.tag).join(', ');
+        infoEl.textContent = `⚠️ Kilka sztuk na tym stanowisku: ${tagsList}`;
+        infoEl.style.color = '#e67e22';
+    } else {
+        infoEl.textContent = '❌ Brak krowy na tym stanowisku.';
+        infoEl.style.color = '#c0392b';
+    }
+};
+
+// --- SPRAWDZANIE CZY DLA WPISANEGO KOLCZYKA MOŻNA OTWORZYĆ KARTĘ ---
+window.checkSwiCowCardAvailability = function() {
+    const tagInput = document.getElementById('swiKolczykInput');
+    const cardBtn = document.getElementById('swiViewCowCardBtn');
+    if (!tagInput || !cardBtn) return;
+
+    const tagVal = tagInput.value.trim().toUpperCase();
+    if (!tagVal || !currentSwiClientUid || currentSwiClientAnimals.length === 0) {
+        cardBtn.style.display = 'none';
+        return;
+    }
+
+    const foundAnimal = currentSwiClientAnimals.find(a => a.tag && a.tag.toUpperCase() === tagVal);
+    if (foundAnimal) {
+        cardBtn.style.display = 'inline-block';
+        cardBtn.dataset.animalId = foundAnimal.id;
+    } else {
+        cardBtn.style.display = 'none';
+        cardBtn.dataset.animalId = '';
+    }
+};
+
+window.openCowCardInOverlay = function() {
+    const cardBtn = document.getElementById('swiViewCowCardBtn');
+    const animalId = cardBtn ? cardBtn.dataset.animalId : '';
+    if (!currentSwiClientUid || !animalId) return;
+
+    openClientPanelInOverlay(currentSwiClientUid, `panel-klienta.html?simulatedUid=${currentSwiClientUid}&openAnimalId=${animalId}`);
+};
+
+// --- GŁÓWNA FUNKCJA ŁADUJĄCA STADO KLIENTA DO ŚWIADECTWA ---
 async function populateSwiCowList(klientName) {
     if (typeof klientName !== 'string') return;
     klientName = klientName.trim();
     
     const swiKolczykiList = document.getElementById('swiKolczykiList');
+    const swiLocationsList = document.getElementById('swiLocationsList');
+    const locSearchRow = document.getElementById('swiLocationSearchRow');
+    const openPanelBtn = document.getElementById('swiOpenClientPanelBtn');
+    const cardBtn = document.getElementById('swiViewCowCardBtn');
+
+    // Reset stanu poprzedniego klienta
+    currentSwiClientUid = null;
+    currentSwiClientAnimals = [];
+    if (locSearchRow) locSearchRow.style.display = 'none';
+    if (openPanelBtn) openPanelBtn.style.display = 'none';
+    if (cardBtn) cardBtn.style.display = 'none';
+    if (document.getElementById('swiLocationInput')) document.getElementById('swiLocationInput').value = '';
+    if (document.getElementById('swiLocationMatchInfo')) document.getElementById('swiLocationMatchInfo').textContent = '';
+
     if (!swiKolczykiList) return;
 
     if (!klientName || !currentUserProfile || !currentUserProfile['ID lecznicy']) {
@@ -28229,15 +28388,13 @@ async function populateSwiCowList(klientName) {
     const fetchId = ++currentTagFetchId;
     swiKolczykiList.innerHTML = '<option value="">Szukam krów klienta...</option>';
 
-    // Opóźnienie 400ms zapobiega nadmiarowym zapytaniom i daje czas HTML na wgranie numeru stada
     setTimeout(async () => {
         if (fetchId !== currentTagFetchId) return; 
 
         try {
-            const uniqueTags = new Map(); // Mapa wycina duplikaty
+            const uniqueTags = new Map();
             let rolnikUid = null;
 
-            // A. Szukamy klienta w naszej bazie weterynarza, aby wyciągnąć jego prawdziwy numer stada
             const klientQuery = await db.collection("klienci")
                 .where("idLecznicy", "==", currentUserProfile['ID lecznicy'])
                 .where("nazwa", "==", klientName).limit(1).get();
@@ -28247,7 +28404,6 @@ async function populateSwiCowList(klientName) {
                 nrStadaZBazy = klientQuery.docs[0].data().nrStada;
             }
 
-            // B. Namierzamy UID rolnika, uwzględniając, że bracia mogli podać kilka numerów po przecinku
             if (nrStadaZBazy && nrStadaZBazy.trim() !== '' && nrStadaZBazy !== '---') {
                 const searchStadaArr = nrStadaZBazy.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
                 
@@ -28256,8 +28412,7 @@ async function populateSwiCowList(klientName) {
                     const d = doc.data();
                     if (d.numer_gospodarstwa) {
                         const dbStadaArr = d.numer_gospodarstwa.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
-                        const isMatch = searchStadaArr.some(stado => dbStadaArr.includes(stado));
-                        if (isMatch) {
+                        if (searchStadaArr.some(stado => dbStadaArr.includes(stado))) {
                             rolnikUid = d.uid; 
                         }
                     }
@@ -28266,20 +28421,39 @@ async function populateSwiCowList(klientName) {
 
             if (fetchId !== currentTagFetchId) return;
 
-            // C. Jeżeli znaleziono Panel Klienta, wciągamy wszystkie jego aktywne krowy i jałówki
             if (rolnikUid) {
+                currentSwiClientUid = rolnikUid;
+                if (openPanelBtn) openPanelBtn.style.display = 'inline-block';
+
                 const stadoQuery = await db.collection("animals").where("ownerUid", "==", rolnikUid).get();
+                const uniqueLocations = new Set();
+
                 stadoQuery.forEach(doc => {
-                    const data = doc.data();
+                    const data = { id: doc.id, ...doc.data() };
                     if (data.tag && data.type !== 'byk') {
-                        uniqueTags.set(data.tag.toUpperCase(), "Ze Stada");
+                        currentSwiClientAnimals.push(data);
+                        const locLabel = data.location ? ` [Stanowisko: ${data.location}]` : '';
+                        uniqueTags.set(data.tag.toUpperCase(), `Ze Stada${locLabel}`);
+                        if (data.location && data.location.trim() !== '') {
+                            uniqueLocations.add(data.location.trim());
+                        }
                     }
                 });
+
+                // Pokaż pole szukania po stanowisku, jeśli klient ma panel
+                if (locSearchRow) {
+                    locSearchRow.style.display = 'block';
+                    if (swiLocationsList) {
+                        swiLocationsList.innerHTML = '';
+                        Array.from(uniqueLocations).sort().forEach(loc => {
+                            swiLocationsList.appendChild(new Option(loc, loc));
+                        });
+                    }
+                }
             }
 
             if (fetchId !== currentTagFetchId) return;
 
-            // D. Uzupełniamy ewentualne luki z archiwalnych świadectw weterynarza z ostatnich 360 dni
             const dateLimit = new Date();
             dateLimit.setDate(dateLimit.getDate() - 360);
             
@@ -28293,7 +28467,6 @@ async function populateSwiCowList(klientName) {
                     const docDate = data.createdAt.toDate ? data.createdAt.toDate() : new Date(data.createdAt);
                     if (docDate >= dateLimit) {
                         const tagUpper = data.krowaKolczyk.toUpperCase();
-                        // Dodajemy stary kolczyk TYLKO wtedy, gdy nie widnieje już jako pobrany z "Ze Stada"
                         if (!uniqueTags.has(tagUpper)) {
                             uniqueTags.set(tagUpper, "Z Archiwum");
                         }
@@ -28303,9 +28476,7 @@ async function populateSwiCowList(klientName) {
 
             if (fetchId !== currentTagFetchId) return;
 
-            // E. Generujemy wyczyszczoną, docelową listę dla weterynarza
             swiKolczykiList.innerHTML = '';
-            
             if (uniqueTags.size === 0) {
                 swiKolczykiList.innerHTML = '<option value="">Brak krów (Wpisz kolczyk ręcznie)</option>';
             } else {
@@ -28316,6 +28487,7 @@ async function populateSwiCowList(klientName) {
                     swiKolczykiList.appendChild(opt);
                 });
             }
+            checkSwiCowCardAvailability();
         } catch (error) {
             console.error("Błąd ładowania podpowiedzi kolczyków:", error);
             swiKolczykiList.innerHTML = '';
@@ -28323,7 +28495,6 @@ async function populateSwiCowList(klientName) {
     }, 400);
 }
 
-// Nasłuchiwanie ręcznego wpisywania (gdy weterynarz pisze z palca, a nie wybiera z modala)
 if (document.getElementById('swiKlientInput')) {
     document.getElementById('swiKlientInput').addEventListener('input', function() {
         populateSwiCowList(this.value);
@@ -29382,114 +29553,6 @@ function generateKartaObrotuReport(logs, filters) {
 // ===================================================================
 // PAKIET AKTUALIZACJI: KROWY, KALKULATOR, KALENDARZ STRZAŁKI (NAPRAWIONY)
 // ===================================================================
-
-// 1. UZUPEŁNIANIE KRÓW (ŚWIADECTWO INSEMINACJI) - WERSJA BEZBŁĘDNA (STADO KLIENTA + ARCHIWUM)
-if (document.getElementById('swiKlientInput')) {
-    document.getElementById('swiKlientInput').addEventListener('change', async function() {
-        const klientName = this.value.trim();
-        const swiKolczykiList = document.getElementById('swiKolczykiList');
-        
-        if (!swiKolczykiList || !klientName) return;
-
-        swiKolczykiList.innerHTML = '<option value="">Szukam krów w bazie...</option>';
-
-        try {
-            const uniqueTags = new Map(); // Mapa to nasze sito na duplikaty
-
-            // ETAP 1: Pobieramy numer stada klienta wprost z bazy weterynarza
-            const klientSnap = await db.collection("klienci")
-                .where("idLecznicy", "==", currentUserProfile['ID lecznicy'])
-                .where("nazwa", "==", klientName)
-                .limit(1).get();
-
-            let nrStadaWet = null;
-            if (!klientSnap.empty) {
-                nrStadaWet = klientSnap.docs[0].data().nrStada;
-            }
-
-            // ETAP 2: Szukamy UID rolnika w konfiguracji (uwzględniając numery po przecinku)
-            let rolnikUid = null;
-            if (nrStadaWet && nrStadaWet.trim() !== '' && nrStadaWet !== '---') {
-                const szukaneStada = nrStadaWet.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
-                
-                const konfigSnap = await db.collection("konfiguracja").where("Rola", "==", "klient").get();
-                konfigSnap.forEach(doc => {
-                    const d = doc.data();
-                    if (d.numer_gospodarstwa) {
-                        const stadaRolnika = d.numer_gospodarstwa.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
-                        // Jeśli weta i rolnika łączy chociaż jeden wspólny numer stada:
-                        if (szukaneStada.some(stado => stadaRolnika.includes(stado))) {
-                            rolnikUid = d.uid;
-                        }
-                    }
-                });
-            }
-
-            console.log("🔍 Podpowiadanie kolczyków -> Znalezione UID rolnika:", rolnikUid || "BRAK");
-
-            // ETAP 3: Pobieramy Krowy i Jałówki z Panelu Klienta (Kolekcja 'animals')
-            if (rolnikUid) {
-                const animalsSnap = await db.collection("animals").where("ownerUid", "==", rolnikUid).get();
-                let pobranoZeStada = 0;
-                
-                animalsSnap.forEach(doc => {
-                    const a = doc.data();
-                    // Zgodnie z klient.js interesują nas tylko typy 'krowa' i 'jalowka'
-                    if (a.tag && (a.type === 'krowa' || a.type === 'jalowka')) {
-                        uniqueTags.set(a.tag.toUpperCase(), "Panel Klienta");
-                        pobranoZeStada++;
-                    }
-                });
-                console.log(`🐄 Pobrano z żywego stada klienta: ${pobranoZeStada} szt.`);
-            }
-
-            // ETAP 4: Uzupełniamy o archiwalne świadectwa weterynarza (ostatnie 360 dni)
-            const dateLimit = new Date();
-            dateLimit.setDate(dateLimit.getDate() - 360);
-
-            const archiveSnap = await db.collection("archiwumSwiadectwa")
-                .where("id_lecznicy", "==", currentUserProfile['ID lecznicy'])
-                .where("klient", "==", klientName)
-                .get();
-
-            let pobranoZArchiwum = 0;
-            archiveSnap.forEach(doc => {
-                const data = doc.data();
-                if (data.krowaKolczyk && data.createdAt) {
-                    const docDate = data.createdAt.toDate ? data.createdAt.toDate() : new Date(data.createdAt);
-                    if (docDate >= dateLimit) {
-                        const tag = data.krowaKolczyk.toUpperCase();
-                        // Dodajemy tylko te kolczyki, których nie ma jeszcze w Mapie (nie nadpisze to "Panelu Klienta")
-                        if (!uniqueTags.has(tag)) {
-                            uniqueTags.set(tag, "Archiwum Świadectw");
-                            pobranoZArchiwum++;
-                        }
-                    }
-                }
-            });
-            console.log(`📜 Dodano unikalne kolczyki z archiwum: ${pobranoZArchiwum} szt.`);
-
-            // ETAP 5: Wyświetlamy wszystko na liście w HTML
-            swiKolczykiList.innerHTML = '';
-            
-            if (uniqueTags.size === 0) {
-                swiKolczykiList.innerHTML = '<option value="">Brak krów (Wpisz ręcznie)</option>';
-            } else {
-                uniqueTags.forEach((zrodlo, tag) => {
-                    const opt = document.createElement('option');
-                    opt.value = tag;
-                    opt.textContent = `(${zrodlo})`;
-                    swiKolczykiList.appendChild(opt);
-                });
-            }
-
-        } catch (err) {
-            console.error("❌ Błąd podczas generowania podpowiedzi kolczyków:", err);
-            swiKolczykiList.innerHTML = '<option value="">Błąd wczytywania</option>';
-        }
-    });
-}
-
 // 2. PRZEJŚCIE ZE ŚWIADECTWA DO KALKULATORA
 window.goToCalcFromSwiadectwo = function() {
     const klientInput = document.getElementById('swiKlientInput');
