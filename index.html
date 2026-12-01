@@ -8139,32 +8139,95 @@ auth.onAuthStateChanged(user => {
     // Użytkownik JEST zalogowany
     console.log("Użytkownik zalogowany:", user.email, "UID:", user.uid);
 
-// Pokaż wizualnie, że ładujemy aplikację (ukrywamy ekran logowania)
-            if (loginSection) loginSection.style.display = 'none';
-
-            // ✅ KROK 1: Pobierz profil użytkownika z 'konfiguracja'
-            // UWAGA: Usunięto stąd wymuszenie showMainMenu() !
-            // Funkcja fetchUserProfile sama pobierze z bazy rolę i zadecyduje:
-            // Jeśli to Weterynarz -> pokaże Menu Główne.
-            // Jeśli to Klient -> płynnie przekieruje do panel-klienta.html.
-            fetchUserProfile(user.uid);
+    if (loginSection) loginSection.style.display = 'none';
+    fetchUserProfile(user.uid);
 
   } else {
     // Użytkownik NIE JEST zalogowany
     console.log("Użytkownik wylogowany.");
-    currentUserProfile = null; // ✅ Wyczyść profil użytkownika
-    console.log("Profil użytkownika wyczyszczony.");
+    currentUserProfile = null;
+    isMainMenuTrapActive = false;
 
-    // KROK 2: Ukryj UI (tak jak było)
+    // 1. Zamknij pływający Panel Hodowcy, pasek minimalizacji i wyczyść iframe
+    if (typeof closeClientPanelOverlay === 'function') {
+        closeClientPanelOverlay();
+    } else {
+        const cpOverlay = document.getElementById('clientPanelOverlay');
+        const cpMinBar = document.getElementById('clientPanelMinimizedBar');
+        const cpIframe = document.getElementById('clientPanelIframe');
+        if (cpOverlay) cpOverlay.style.display = 'none';
+        if (cpMinBar) cpMinBar.style.display = 'none';
+        if (cpIframe) cpIframe.src = '';
+    }
+
+    // 2. Ukryj absolutnie wszystkie sekcje, paski narzędzi i otwarte modale
+    const idsToHideOnLogout = [
+        'mainMenuSection',
+        'mainTabBar',
+        'registerSection',
+        'kartaLeczeniaSection',
+        'kalkulatorWizytySection',
+        'bazaKlientowSection',
+        'bazaProduktowSection',
+        'konfiguracjaSection',
+        'archiwumKartySection',
+        'archiwumParagonySection',
+        'archiwumSwiadectwaSection',
+        'swiadectwoSection',
+        'raportySection',
+        'analizaSection',
+        'kalendarzWizytSection',
+        'kalendarzSzczepienSection',
+        'bazaSchematowSection',
+        'mojMagazynSection',
+        'zarzadzanieMagazynamiSection',
+        'magazynNasieniaSection',
+        'spolecznoscSection',
+        'helpFloatingBtn',
+        'magazynMassActionBar',
+        'cellNavigator',
+        'mainAiFloatBtn',
+        'calendarAiFloatBtn',
+        'formModal',
+        'metodaModal',
+        'aiAssistantModal',
+        'calendarAiModal',
+        'mainMenuAiModal',
+        'szczepienieModal',
+        'ksWybierakModal'
+    ];
+
+    idsToHideOnLogout.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+    });
+
+    // 3. Odłącz aktywne nasłuchiwacze Firebase w tle i wyczyść cache poprzedniego konta
+    if (typeof chatListenerUnsubscribe !== 'undefined' && chatListenerUnsubscribe) {
+        chatListenerUnsubscribe();
+        chatListenerUnsubscribe = null;
+    }
+    if (typeof calendarNotificationUnsubscribe !== 'undefined' && calendarNotificationUnsubscribe) {
+        calendarNotificationUnsubscribe();
+        calendarNotificationUnsubscribe = null;
+    }
+    if (typeof unsubscribeSemen !== 'undefined' && unsubscribeSemen) {
+        unsubscribeSemen();
+        unsubscribeSemen = null;
+    }
+
+    cachedClients = null;
+    cachedProducts = null;
+    cachedKonfiguracja = null;
+    if (typeof allFetchedVisits !== 'undefined') allFetchedVisits = [];
+    if (typeof calendarUsersLoaded !== 'undefined') calendarUsersLoaded = false;
+    if (typeof reportUsersLoaded !== 'undefined') reportUsersLoaded = false;
+    if (typeof reportClientsLoaded !== 'undefined') reportClientsLoaded = false;
+
+    // 4. Wyczyść pole hasła, pokaż ekran logowania i przewiń na samą górę
+    if (loginPassword) loginPassword.value = '';
     if (loginSection) loginSection.style.display = 'flex';
-    if (mainMenuSection) mainMenuSection.style.display = 'none';
-    if (mainTabBar) mainTabBar.style.display = 'none';
-
-    if (kartaSection) kartaSection.style.display = 'none';
-    if (kalkulatorSection) kalkulatorSection.style.display = 'none';
-    if (bazaKlientowSection) bazaKlientowSection.style.display = 'none';
-    if (bazaProduktowSection) bazaProduktowSection.style.display = 'none';
-    if (konfiguracjaSection) konfiguracjaSection.style.display = 'none';
+    window.scrollTo(0, 0);
   }
 });
 // ⬇️ ⬇️ ⬇️ TUTAJ WKLEJ KOD Z PUNKTU 2 ⬇️ ⬇️ ⬇️
@@ -11313,21 +11376,13 @@ if (konfiguracjaTableBody) {
             }
         }
 
-        // ✅ --- 3. OTWIERANIE PANELU KLIENTA (TRYB SYMULACJI) ---
+// ✅ --- 3. OTWIERANIE PANELU KLIENTA (PŁYWAJĄCE OKNO Z OPCJĄ ZWIJANIA) ---
         else if (target.classList.contains('btn-open-client-panel')) {
             const targetUid = target.dataset.uid;
             console.log("Próba otwarcia panelu klienta dla UID:", targetUid);
 
             if (targetUid && targetUid !== "undefined" && targetUid !== "") {
-                // Budujemy adres URL z parametrem symulacji
-                const url = `panel-klienta.html?simulatedUid=${targetUid}`;
-                
-                // Otwieramy w nowym oknie
-                const newWindow = window.open(url, '_blank');
-                
-                if (!newWindow) {
-                    alert("Zablokowano wyskakujące okno! Proszę zezwolić na wyskakujące okna w ustawieniach przeglądarki.");
-                }
+                openClientPanelInOverlay(targetUid);
             } else {
                 alert("Błąd: Ten użytkownik nie ma przypisanego numeru UID. Poproś klienta o rejestrację lub przypisz UID ręcznie.");
             }
