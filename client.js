@@ -2485,6 +2485,7 @@ function renderHerdList(forceType = null) {
     }
 
     // Obsługa wyszukiwarek (szuka w całym stadzie, chyba że wybrano kafelki filtrów)
+   // Obsługa wyszukiwarek (kolczyk po fragmencie, lokalizacja dokładnie lub po całym słowie/liczbie)
     if (search || locSearch) {
         if (activeHerdFilters.length === 0) {
             filtered = [...myHerd];
@@ -2493,7 +2494,15 @@ function renderHerdList(forceType = null) {
             filtered = filtered.filter(a => a.tag && a.tag.toLowerCase().includes(search));
         }
         if (locSearch) {
-            filtered = filtered.filter(a => a.location && a.location.toLowerCase().includes(locSearch));
+            filtered = filtered.filter(a => {
+                if (!a.location) return false;
+                const locLower = a.location.toLowerCase().trim();
+                // 1. Dokładne dopasowanie całej lokalizacji (np. wpisano "1" -> pasuje tylko "1", nie "11" ani "21")
+                if (locLower === locSearch) return true;
+                // 2. Dopasowanie oddzielnego słowa/liczby (np. wpisano "1" -> pasuje "Obora 1" lub "Stanowisko 1", ale nie "Obora 11")
+                const tokens = locLower.split(/[\s,.-]+/);
+                return tokens.includes(locSearch);
+            });
         }
     }
 
