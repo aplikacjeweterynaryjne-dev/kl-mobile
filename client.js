@@ -2432,7 +2432,10 @@ function renderHerdList(forceType = null) {
     // 1. Przygotowanie danych
     let filtered = [...myHerd];
     const searchInput = document.getElementById('herdSearch');
-    const search = searchInput ? searchInput.value.toLowerCase() : '';
+    const search = searchInput ? searchInput.value.toLowerCase().trim() : '';
+    
+    const locInput = document.getElementById('herdLocationSearch');
+    const locSearch = locInput ? locInput.value.toLowerCase().trim() : '';
 
 // 2. Liczniki (Aktualizacja)
     const counts = { puste: 0, usg: 0, inne: 0, cielne: 0, jalowka: 0, krowa: 0, byk: 0, zasuszone: 0 };
@@ -2476,15 +2479,22 @@ function renderHerdList(forceType = null) {
             }
             return false;
         });
-    } else if (!search) {
-        // --- TO JEST TA ZMIANA: ---
+   } else if (!search && !locSearch) {
         // Jeśli nie ma filtrów i nie szukamy -> pokazujemy TYLKO KROWY (domyślny widok)
         filtered = filtered.filter(a => a.type === 'krowa');
     }
 
-    // Obsługa wyszukiwarki (szuka wszędzie)
-    if (search) {
-        filtered = [...myHerd].filter(a => a.tag.toLowerCase().includes(search));
+    // Obsługa wyszukiwarek (szuka w całym stadzie, chyba że wybrano kafelki filtrów)
+    if (search || locSearch) {
+        if (activeHerdFilters.length === 0) {
+            filtered = [...myHerd];
+        }
+        if (search) {
+            filtered = filtered.filter(a => a.tag && a.tag.toLowerCase().includes(search));
+        }
+        if (locSearch) {
+            filtered = filtered.filter(a => a.location && a.location.toLowerCase().includes(locSearch));
+        }
     }
 
    // 4. Sortowanie (Zgodnie z życzeniem: Puste -> Świeże -> USG -> Cielne -> Zasuszone)
@@ -4039,9 +4049,12 @@ function printCurrentTaskList() {
 // ============================================================
 
 // 1. Reset wyszukiwania stada
+// 1. Reset wyszukiwania stada
 function resetHerdSearch() {
     const searchInput = document.getElementById('herdSearch');
     if (searchInput) searchInput.value = '';
+    const locInput = document.getElementById('herdLocationSearch');
+    if (locInput) locInput.value = '';
     activeHerdFilters = [];
     document.querySelectorAll('.filter-chip').forEach(b => b.classList.remove('active'));
     renderHerdList();
