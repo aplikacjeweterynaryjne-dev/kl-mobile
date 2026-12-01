@@ -2919,9 +2919,18 @@ tr.filled-row td {
 <div id="animalDescriptionModal" class="product-search-modal" style="display: none; z-index: 10005;">
     <div class="product-search-card">
         <h3>Wybierz opis zwierzęcia</h3>
-        <p style="font-size: 12px; color: #666; margin-bottom: 10px; text-align: center;">
+ <p style="font-size: 12px; color: #666; margin-bottom: 10px; text-align: center;">
             Historia dla klienta: <strong id="animalDescClientName">...</strong>
         </p>
+
+        <div id="animalDescLiveHerdBox" style="display: none; background: #e8f5e9; border: 1px solid #c8e6c9; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px;">
+            <label style="font-size: 12px; font-weight: bold; color: #2e7d32; display: block; margin-bottom: 4px;">
+                📍 Szybkie szukanie po stanowisku (Panel Hodowcy):
+            </label>
+            <input type="text" id="animalDescLocationInput" list="animalDescLocationsDatalist" placeholder="Np. 13 lub Stanowisko 13..." style="width: 100%; padding: 8px; font-size: 15px; border: 1px solid #81c784; border-radius: 6px; box-sizing: border-box; background: #fff;">
+            <datalist id="animalDescLocationsDatalist"></datalist>
+            <small id="animalDescLocationStatus" style="display: block; margin-top: 4px; font-size: 12px; font-weight: 600;"></small>
+        </div>
         
         <input type="search" id="animalDescSearchInput" placeholder="Szukaj w historii lub wpisz nowy..." style="width: 100%; padding: 10px; font-size: 16px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; margin-bottom: 10px;">
         
@@ -3953,9 +3962,14 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
                           style="cursor: pointer; background-color: #fff; width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #ccc; border-radius: 6px;"></textarea>
             </div>
 
-            <div style="margin-top: 15px; padding-top: 10px; border-top: 1px dashed #ccc;">
+           <div style="margin-top: 15px; padding-top: 10px; border-top: 1px dashed #ccc;">
                 <input type="checkbox" id="copyFromCardCheckbox" style="width: 20px; height: 20px; vertical-align: middle;">
                 <label for="copyFromCardCheckbox" style="vertical-align: middle; margin-left: 5px;">Przepisz produkty i dane z karty leczenia</label>
+                <div style="margin-top: 8px;">
+                    <button type="button" id="appendFromCardBtn" class="btn small" style="background: #e8f5e9; border-color: #2e7d32; color: #1b5e20; font-weight: 600;">
+                        ➕ Dopisz produkty z karty (bez czyszczenia paragonu)
+                    </button>
+                </div>
             </div>
         </div>
 
@@ -4183,6 +4197,15 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
 <div class="form-row">
   <label for="clientFormIdLecznicy">ID Lecznicy</label>
   <input type="text" id="clientFormIdLecznicy" placeholder="Wpisz ID lecznicy">
+</div>
+<div class="form-row">
+  <label for="clientFormGps">Lokalizacja GPS gospodarstwa</label>
+  <div style="display: flex; gap: 6px; align-items: center;">
+    <input type="text" id="clientFormGps" placeholder="np. 53.1325, 23.1688" style="flex: 1;">
+    <button type="button" id="btnCaptureClientGps" class="btn small" style="background: #e3f2fd; border-color: #90caf9; color: #0d47a1; font-weight: 700; white-space: nowrap;">
+      📍 Pobierz GPS
+    </button>
+  </div>
 </div>
 <div class="form-actions">
 <div class="left">
@@ -30022,6 +30045,312 @@ if (celInput) {
             });
         }
     });
+    /* ======================================================== */
+/* ✅ ETAP 2: ŻYWE STADO W KARCIE (DLA KLIENTÓW Z PANELEM),  */
+/*    DOPISYWANIE DO PARAGONU ORAZ GPS / NAWIGACJA WIZYT    */
+/* ======================================================== */
+
+(function initStage2Features() {
+    // --------------------------------------------------------
+    // 1. DOPISYWANIE PRODUKTÓW Z KARTY DO PARAGONU (BEZ KASOWANIA)
+    // --------------------------------------------------------
+    const appendFromCardBtn = document.getElementById('appendFromCardBtn');
+    if (appendFromCardBtn) {
+        appendFromCardBtn.addEventListener('click', () => {
+            if (typeof addItemToReceipt !== 'function') return;
+
+            let addedCount = 0;
+            const rows = document.querySelectorAll('#karta tbody tr');
+            rows.forEach(row => {
+                if (row.cells.length === 8) {
+                    const lekInput = row.cells[4].querySelector('input[list="listaLekow"]');
+                    const iloscInput = row.cells[6].querySelector('input');
+                    const productName = lekInput ? lekInput.value.trim() : '';
+                    const quantity = iloscInput && iloscInput.value ? parseFloat(iloscInput.value) : 0;
+
+                    if (productName && quantity > 0) {
+                        addItemToReceipt(productName, quantity);
+                        addedCount++;
+                    }
+                }
+            });
+
+            const liveCalcKlient = document.getElementById('calcKlientInput');
+            const srcKlient = document.getElementById('klientSelect');
+            if (liveCalcKlient && !liveCalcKlient.value.trim() && srcKlient && srcKlient.value.trim()) {
+                liveCalcKlient.value = srcKlient.value.trim();
+                liveCalcKlient.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+
+            if (addedCount > 0) {
+                if (typeof showToast === 'function') showToast(`Dopisano ${addedCount} pozycji z karty do paragonu.`, 'success');
+            } else {
+                if (typeof showToast === 'function') showToast('Brak pozycji z ilością w karcie leczenia.', 'info');
+            }
+        });
+    }
+
+    // --------------------------------------------------------
+    // 2. PINEZKA GPS W BAZIE KLIENTÓW + PRZYCISK "🚗 NAWIGUJ"
+    // --------------------------------------------------------
+    const btnCaptureGps = document.getElementById('btnCaptureClientGps');
+    const clientFormGps = document.getElementById('clientFormGps');
+
+    if (btnCaptureGps && clientFormGps) {
+        btnCaptureGps.addEventListener('click', () => {
+            if (!navigator.geolocation) {
+                alert("Twoje urządzenie nie obsługuje geolokalizacji GPS.");
+                return;
+            }
+            btnCaptureGps.disabled = true;
+            const prevTxt = btnCaptureGps.textContent;
+            btnCaptureGps.textContent = '⏳...';
+
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    const lat = pos.coords.latitude.toFixed(6);
+                    const lng = pos.coords.longitude.toFixed(6);
+                    clientFormGps.value = `${lat}, ${lng}`;
+                    btnCaptureGps.disabled = false;
+                    btnCaptureGps.textContent = prevTxt;
+                    if (typeof showToast === 'function') showToast('Zapisano współrzędne GPS gospodarstwa.', 'success');
+                },
+                (err) => {
+                    console.warn("Błąd GPS:", err);
+                    alert("Nie udało się pobrać GPS. Upewnij się, że lokalizacja jest włączona.");
+                    btnCaptureGps.disabled = false;
+                    btnCaptureGps.textContent = prevTxt;
+                },
+                { enableHighAccuracy: true, timeout: 10000 }
+            );
+        });
+    }
+
+    // Rozszerzamy zapis i edycję klienta o pole `gps` bez psucia istniejących listenerów
+    const origSaveClientBtn = document.getElementById('saveClientBtn');
+    if (origSaveClientBtn && clientFormGps) {
+        origSaveClientBtn.addEventListener('click', () => {
+            const docId = document.getElementById('clientFormDocId')?.value;
+            const gpsVal = clientFormGps.value.trim();
+            if (docId && gpsVal) {
+                setTimeout(() => {
+                    db.collection("klienci").doc(docId).set({ gps: gpsVal }, { merge: true }).catch(() => {});
+                }, 400);
+            } else if (!docId && gpsVal) {
+                const nazwaVal = document.getElementById('clientFormNazwa')?.value.trim();
+                const idLecznicyVal = document.getElementById('clientFormIdLecznicy')?.value.trim();
+                if (nazwaVal) {
+                    setTimeout(async () => {
+                        try {
+                            let q = db.collection("klienci").where("nazwa", "==", nazwaVal);
+                            if (idLecznicyVal) q = q.where("idLecznicy", "==", idLecznicyVal);
+                            const snap = await q.limit(1).get();
+                            if (!snap.empty) {
+                                await snap.docs[0].ref.set({ gps: gpsVal }, { merge: true });
+                            }
+                        } catch (e) {}
+                    }, 600);
+                }
+            }
+        }, true);
+    }
+
+    const klientTbody = document.getElementById('klientTableBody');
+    if (klientTbody && clientFormGps) {
+        klientTbody.addEventListener('click', async (e) => {
+            const editBtn = e.target.closest('.btn-edit-client');
+            if (!editBtn) return;
+            const docId = editBtn.dataset.id;
+            clientFormGps.value = '';
+            if (!docId) return;
+            try {
+                const doc = await db.collection("klienci").doc(docId).get();
+                if (doc.exists) {
+                    clientFormGps.value = doc.data().gps || '';
+                }
+            } catch (err) {}
+        });
+    }
+
+    // Dodaje przycisk "🚗 Nawiguj" do kafelków wizyt w widoku dnia, gdy klient ma zapisany GPS lub adres
+    const todayListEl = document.getElementById('todayVisitList');
+    if (todayListEl) {
+        const injectNavButtons = () => {
+            todayListEl.querySelectorAll('.visit-item').forEach(item => {
+                const actionsBox = item.querySelector('.visit-item-actions');
+                if (!actionsBox || actionsBox.querySelector('.btn-nav-visit')) return;
+
+                const clientName = item.querySelector('.visit-item-info strong')?.textContent?.trim() || '';
+                const detailsText = item.querySelector('.visit-item-info .details')?.textContent || '';
+                const clientObj = Array.isArray(cachedClients)
+                    ? cachedClients.find(c => (c.nazwa || '').trim() === clientName)
+                    : null;
+
+                const gpsCoords = clientObj && clientObj.gps ? clientObj.gps.trim() : '';
+                const addressQuery = gpsCoords || (clientObj && clientObj.adres ? clientObj.adres.trim() : '') || detailsText.split('\n')[0].trim();
+
+                if (!addressQuery) return;
+
+                const navBtn = document.createElement('button');
+                navBtn.type = 'button';
+                navBtn.className = 'btn small btn-nav-visit';
+                navBtn.style.cssText = 'background-color: #e8f5e9; color: #1b5e20; border: 1px solid #81c784; font-weight: 700; width: 100%; min-width: 100px;';
+                navBtn.innerHTML = gpsCoords ? '🚗 Nawiguj (GPS)' : '🚗 Nawiguj';
+                navBtn.onclick = (ev) => {
+                    ev.stopPropagation();
+                    const dest = encodeURIComponent(gpsCoords || addressQuery);
+                    window.open(`https://www.google.com/maps/dir/?api=1&destination=${dest}`, '_blank');
+                };
+
+                const editBtn = actionsBox.querySelector('.btn-edit-visit');
+                if (editBtn) actionsBox.insertBefore(navBtn, editBtn);
+                else actionsBox.appendChild(navBtn);
+            });
+        };
+
+        const obs = new MutationObserver(injectNavButtons);
+        obs.observe(todayListEl, { childList: true, subtree: true });
+        setTimeout(injectNavButtons, 400);
+    }
+
+    // --------------------------------------------------------
+    // 3. ŻYWE STADO I STANOWISKA W KARCIE LECZENIA (TYLKO DLA
+    //    KLIENTÓW POSIADAJĄCYCH PANEL HODOWCY)
+    // --------------------------------------------------------
+    let cardLiveAnimals = [];
+
+    async function loadLiveHerdForCardModal(clientName) {
+        const box = document.getElementById('animalDescLiveHerdBox');
+        const locInput = document.getElementById('animalDescLocationInput');
+        const locDatalist = document.getElementById('animalDescLocationsDatalist');
+        const statusEl = document.getElementById('animalDescLocationStatus');
+
+        cardLiveAnimals = [];
+        if (locInput) locInput.value = '';
+        if (statusEl) statusEl.textContent = '';
+        if (locDatalist) locDatalist.innerHTML = '';
+        if (box) box.style.display = 'none';
+
+        if (!clientName || !currentUserProfile || !currentUserProfile['ID lecznicy']) return;
+
+        try {
+            const klientSnap = await db.collection("klienci")
+                .where("idLecznicy", "==", currentUserProfile['ID lecznicy'])
+                .where("nazwa", "==", clientName)
+                .limit(1).get();
+
+            if (klientSnap.empty) return;
+            const nrStadaWet = (klientSnap.docs[0].data().nrStada || '').trim();
+            if (!nrStadaWet || nrStadaWet === '---') return;
+
+            const szukaneStada = nrStadaWet.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
+            if (szukaneStada.length === 0) return;
+
+            const konfigSnap = await db.collection("konfiguracja").where("Rola", "==", "klient").get();
+            let rolnikUid = null;
+            konfigSnap.forEach(doc => {
+                const d = doc.data();
+                if (d.numer_gospodarstwa && d.uid) {
+                    const stadaRolnika = d.numer_gospodarstwa.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
+                    if (szukaneStada.some(stado => stadaRolnika.includes(stado))) {
+                        rolnikUid = d.uid;
+                    }
+                }
+            });
+
+            // Klient nie ma aktywnego Panelu Hodowcy -> sekcja pozostaje ukryta
+            if (!rolnikUid) return;
+
+            const animalsSnap = await db.collection("animals").where("ownerUid", "==", rolnikUid).get();
+            const locationsSet = new Set();
+            const liveDescriptions = [];
+
+            animalsSnap.forEach(doc => {
+                const a = { id: doc.id, ...doc.data() };
+                if (a.tag) {
+                    cardLiveAnimals.push(a);
+                    const locStr = a.location ? ` [Stanowisko: ${a.location}]` : '';
+                    const descLabel = `${a.tag}${locStr}`;
+                    liveDescriptions.push(descLabel);
+                    if (a.location && a.location.trim() !== '') {
+                        locationsSet.add(a.location.trim());
+                    }
+                }
+            });
+
+            if (cardLiveAnimals.length > 0 && box) {
+                box.style.display = 'block';
+                if (locDatalist) {
+                    Array.from(locationsSet).sort().forEach(loc => {
+                        locDatalist.appendChild(new Option(loc, loc));
+                    });
+                }
+
+                // Dopisz żywe stado na górę listy opisów w modalu, jeśli już jest wczytana
+                if (typeof animalDescCache !== 'undefined' && Array.isArray(animalDescCache)) {
+                    liveDescriptions.reverse().forEach(ld => {
+                        if (!animalDescCache.includes(ld)) animalDescCache.unshift(ld);
+                    });
+                    if (typeof filterAnimalDescList === 'function') filterAnimalDescList();
+                }
+            }
+        } catch (err) {
+            console.warn("Błąd pobierania żywego stada do karty:", err);
+        }
+    }
+
+    const origOpenAnimalDescModal = window.openAnimalDescModal;
+    if (typeof origOpenAnimalDescModal === 'function') {
+        window.openAnimalDescModal = function(targetInput) {
+            origOpenAnimalDescModal(targetInput);
+            const clientName = (document.getElementById('klientSelect')?.value || '').trim();
+            if (clientName && clientName !== "Kliknij, aby wybrać klienta...") {
+                loadLiveHerdForCardModal(clientName);
+            }
+        };
+    }
+
+    const locSearchInp = document.getElementById('animalDescLocationInput');
+    if (locSearchInp) {
+        locSearchInp.addEventListener('input', function() {
+            const statusEl = document.getElementById('animalDescLocationStatus');
+            const q = (this.value || '').toLowerCase().trim();
+            if (!statusEl) return;
+
+            if (!q) {
+                statusEl.textContent = '';
+                return;
+            }
+
+            const matches = cardLiveAnimals.filter(a => {
+                if (!a.location) return false;
+                const locLower = a.location.toLowerCase().trim();
+                if (locLower === q) return true;
+                const tokens = locLower.split(/[\s,.-]+/);
+                return tokens.includes(q);
+            });
+
+            if (matches.length === 1) {
+                const chosen = `${matches[0].tag} [Stanowisko: ${matches[0].location}]`;
+                statusEl.style.color = '#27ae60';
+                statusEl.innerHTML = `✅ Dopasowano: <b>${chosen}</b> — <a href="#" id="applyMatchedLocCow" style="color:#1b5e20; font-weight:800;">Wstaw do karty</a>`;
+                const link = document.getElementById('applyMatchedLocCow');
+                if (link) {
+                    link.onclick = (ev) => {
+                        ev.preventDefault();
+                        if (typeof selectAnimalDesc === 'function') selectAnimalDesc(chosen);
+                    };
+                }
+            } else if (matches.length > 1) {
+                statusEl.style.color = '#e67e22';
+                statusEl.textContent = `Znaleziono ${matches.length} szt.: ${matches.map(m => m.tag).join(', ')}`;
+            } else {
+                statusEl.style.color = '#c0392b';
+                statusEl.textContent = 'Brak sztuki na tym stanowisku.';
+            }
+        });
+    }
+})();
 </script>
 <!-- ========================================== -->
 <!-- 🤖 ASYSTENT GŁOSOWY AI 11.0 (BLUETOOTH & AUTO FIX) -->
