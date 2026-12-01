@@ -374,10 +374,20 @@ function loadHerd() {
           renderStatistics();
           renderCalendar(currentCalDate);
 
-          // ✅ NOWOŚĆ: Jeśli okno Menedżera Synchronizacji jest otwarte, odśwież je natychmiast po dociągnięciu danych z chmury
+          // ✅ Jeśli okno Menedżera Synchronizacji jest otwarte, odśwież je natychmiast po dociągnięciu danych z chmury
           const syncModal = document.getElementById('syncManagerModal');
           if (syncModal && syncModal.style.display === 'flex') {
               if (typeof buildSyncAnimalLists === 'function') buildSyncAnimalLists();
+          }
+
+          // ✅ Automatyczne otwarcie karty krowy z parametru URL (gdy weterynarz klika "🐄 Karta" w świadectwie)
+          const urlParams = new URLSearchParams(window.location.search);
+          const openAnimalId = urlParams.get('openAnimalId');
+          if (openAnimalId && !window._openedInitialAnimalCard) {
+              window._openedInitialAnimalCard = true;
+              setTimeout(() => {
+                  if (typeof openAnimalCard === 'function') openAnimalCard(openAnimalId);
+              }, 200);
           }
       }, error => console.error("Błąd stada:", error));
 }
