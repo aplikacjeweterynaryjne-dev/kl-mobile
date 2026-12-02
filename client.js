@@ -1651,9 +1651,10 @@ async function openAnimalCard(id) {
     if (shieldEl) {
         shieldEl.innerHTML = getActiveWithdrawalBadge(animal);
     }
-    document.getElementById('cardDob').textContent = animal.dob;
-    
-if(document.getElementById('cardMother')) document.getElementById('cardMother').textContent = animal.motherTag || 'Brak danych';
+document.getElementById('cardDob').textContent = animal.dob;
+    document.getElementById('cardType').textContent = animal.type.toUpperCase();
+
+    if(document.getElementById('cardMother')) document.getElementById('cardMother').textContent = animal.motherTag || 'Brak danych';
     if(document.getElementById('cardFather')) document.getElementById('cardFather').textContent = animal.fatherSemen || 'Brak danych';
     if(document.getElementById('cardLocation')) document.getElementById('cardLocation').textContent = animal.location || 'Brak danych';
     if(typeof loadCowPhotoThumb === 'function') loadCowPhotoThumb(id);
@@ -1678,7 +1679,8 @@ if(document.getElementById('cardMother')) document.getElementById('cardMother').
         const bullSection = document.createElement('div');
         bullSection.id = 'bullAgeSection';
         bullSection.style.cssText = "background:#fff3e0; padding:10px; border-radius:10px; margin:10px 0; border:1px solid #ffe0b2; font-size:14px;";
-        const basicInfoBox = document.getElementById('cardType').closest('div'); 
+        const photoWidget = document.getElementById('cowPhotoWidget');
+        const basicInfoBox = photoWidget ? photoWidget.parentElement : document.getElementById('cardType').closest('div');
         if(basicInfoBox) basicInfoBox.after(bullSection);
         const dob = new Date(animal.dob);
         const d24 = new Date(dob); d24.setMonth(d24.getMonth() + 24);
