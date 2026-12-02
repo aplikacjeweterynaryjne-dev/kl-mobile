@@ -4535,7 +4535,7 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
         </div>
     </div>
 
-    <div id="archiveReceiptFilterControls" class="archive-filter-controls" style="display: none;"> 
+<div id="archiveReceiptFilterControls" class="archive-filter-controls" style="display: none;"> 
         <input type="date" id="arcReceiptDateStart" title="Data od">
         <input type="date" id="arcReceiptDateEnd" title="Data do">
         <input type="text" id="arcReceiptClient" placeholder="Filtruj klienta...">
@@ -4546,13 +4546,22 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
             <option value="Dług">Dług</option>
         </select>
         <button id="btnFilterReceipts" class="btn primary" style="grid-column: 1 / -1;" onclick="loadReceiptsForUser(archiveReceiptUserSelect.value, 'filter')">🔍 Filtruj Wyniki</button>
+
+        <div id="receiptBulkActionsBar" style="grid-column: 1 / -1; display: none; gap: 10px; flex-wrap: wrap; align-items: center; background: #fff8e1; border: 1px solid #ffe0b2; padding: 8px 10px; border-radius: 8px;">
+            <span id="receiptSelectedSummary" style="font-weight: 700; font-size: 13px; color: #333; flex: 1; min-width: 180px;">Zaznaczono: 0 (0,00 zł)</span>
+            <button type="button" id="btnBulkPayDebts" class="btn primary small" style="background-color: #27ae60 !important; border-color: #1e8449 !important; font-weight: 700;">💰 Spłać zaznaczone</button>
+            <button type="button" id="btnBulkSendDebtSms" class="btn small" style="background-color: #2980b9; color: white; border-color: #1f618d; font-weight: 700;">📱 SMS zestawienie</button>
+        </div>
     </div>
 
     <div class="table-container">
         <table id="archiveReceiptTable" class="sortable-table">
    <thead>
-                <tr>
-                    <th data-sort-key="data">Data</th>
+                <tr>
+                    <th style="width: 36px; text-align: center;">
+                        <input type="checkbox" id="receiptSelectAllCheckbox" title="Zaznacz widoczne długi" style="transform: scale(1.2); cursor: pointer;">
+                    </th>
+                    <th data-sort-key="data">Data</th>
                     <th data-sort-key="klient">Klient</th>
                     <th data-sort-key="czynnosci">Czynności</th>
                     <th data-sort-key="nrDokumentu">Nr Dokumentu</th>
@@ -30356,6 +30365,329 @@ if (celInput) {
                 statusEl.textContent = 'Brak sztuki na tym stanowisku.';
             }
         });
+    }
+})();
+    /* ======================================================== */
+/* ✅ ETAP 3: ZBIORCZA SPŁATA DŁUGÓW + SMS ORAZ ALERTY FEFO  */
+/* ======================================================== */
+
+(function initStage3Features() {
+    // --------------------------------------------------------
+    // 1. ZBIORCZA SPŁATA DŁUGÓW I WYSYŁKA ZESTAWIENIA SMS
+    // --------------------------------------------------------
+    const receiptTbody = document.getElementById('archiveReceiptTableBody');
+    const selectAllCb = document.getElementById('receiptSelectAllCheckbox');
+    const bulkBar = document.getElementById('receiptBulkActionsBar');
+    const bulkSummaryEl = document.getElementById('receiptSelectedSummary');
+    const btnBulkPay = document.getElementById('btnBulkPayDebts');
+    const btnBulkSms = document.getElementById('btnBulkSendDebtSms');
+
+    function getCheckedReceiptRows() {
+        if (!receiptTbody) return [];
+        const rows = [];
+        receiptTbody.querySelectorAll('tr').forEach(tr => {
+            if (tr.style.display === 'none') return;
+            const cb = tr.querySelector('.archive-receipt-checkbox');
+            if (cb && cb.checked) {
+                rows.push({
+                    tr,
+                    id: cb.value,
+                    data: tr.dataset.data || '',
+                    klient: tr.dataset.klient || '',
+                    status: tr.dataset.status || '',
+                    suma: parseFloat(tr.dataset.suma || '0') || 0
+                });
+            }
+        });
+        return rows;
+    }
+
+    function refreshReceiptBulkBar() {
+        const selected = getCheckedReceiptRows();
+        if (!bulkBar) return;
+
+        if (selected.length === 0) {
+            bulkBar.style.display = 'none';
+            return;
+        }
+
+        bulkBar.style.display = 'flex';
+        const total = selected.reduce((acc, item) => acc + item.suma, 0);
+        const totalFormatted = typeof formatPrice === 'function' ? formatPrice(total) : total.toFixed(2).replace('.', ',') + ' zł';
+        if (bulkSummaryEl) {
+            bulkSummaryEl.textContent = `Zaznaczono: ${selected.length} poz. | Suma: ${totalFormatted}`;
+        }
+    }
+
+    const enhanceReceiptRows = () => {
+        if (!receiptTbody) return;
+        receiptTbody.querySelectorAll('tr').forEach(tr => {
+            // Ignoruj wiersze komunikatów (np. colspan="9")
+            if (tr.cells.length < 9) return;
+            if (tr.dataset.stage3Ready === '1') return;
+            tr.dataset.stage3Ready = '1';
+
+            const dateText = tr.cells[0]?.textContent?.trim() || '';
+            const clientText = tr.cells[1]?.textContent?.trim() || '';
+            const statusText = tr.cells[4]?.textContent?.trim() || '';
+            const sumRawText = tr.cells[5]?.textContent || '0';
+            const sumNum = parseFloat(sumRawText.replace(/[^\d,-]/g, '').replace(',', '.')) || 0;
+            const receiptId = tr.querySelector('.btn-view-archived-receipt')?.dataset?.receiptId || '';
+
+            tr.dataset.data = dateText;
+            tr.dataset.klient = clientText;
+            tr.dataset.status = statusText;
+            tr.dataset.suma = String(sumNum);
+
+            const tdCheck = document.createElement('td');
+            tdCheck.style.textAlign = 'center';
+            if (receiptId && statusText === 'Dług') {
+                tdCheck.innerHTML = `<input type="checkbox" class="archive-receipt-checkbox" value="${receiptId}" style="transform: scale(1.2); cursor: pointer;">`;
+            } else {
+                tdCheck.innerHTML = '';
+            }
+            tr.insertBefore(tdCheck, tr.firstChild);
+        });
+        refreshReceiptBulkBar();
+    };
+
+    if (receiptTbody) {
+        const obs = new MutationObserver(enhanceReceiptRows);
+        obs.observe(receiptTbody, { childList: true });
+        setTimeout(enhanceReceiptRows, 300);
+
+        receiptTbody.addEventListener('change', (e) => {
+            if (e.target.classList.contains('archive-receipt-checkbox')) {
+                refreshReceiptBulkBar();
+            }
+        });
+    }
+
+    if (selectAllCb && receiptTbody) {
+        selectAllCb.addEventListener('change', () => {
+            const checked = selectAllCb.checked;
+            receiptTbody.querySelectorAll('tr').forEach(tr => {
+                if (tr.style.display === 'none') return;
+                const cb = tr.querySelector('.archive-receipt-checkbox');
+                if (cb) cb.checked = checked;
+            });
+            refreshReceiptBulkBar();
+        });
+    }
+
+    if (btnBulkPay) {
+        btnBulkPay.addEventListener('click', async () => {
+            const selected = getCheckedReceiptRows().filter(x => x.status === 'Dług');
+            if (selected.length === 0) {
+                alert("Zaznacz przynajmniej jeden paragon ze statusem „Dług”.");
+                return;
+            }
+            if (!currentUserProfile) return;
+
+            const total = selected.reduce((acc, item) => acc + item.suma, 0);
+            const totalFormatted = typeof formatPrice === 'function' ? formatPrice(total) : total.toFixed(2) + ' zł';
+
+            if (!confirm(`Czy spłacić zbiorczo ${selected.length} długów na łączną kwotę ${totalFormatted}?\n\nDla każdego paragonu zostanie zachowany ślad historyczny, a oryginał zaktualizuje się na dzisiaj jako „Zapłacone”.`)) {
+                return;
+            }
+
+            btnBulkPay.disabled = true;
+            const prevTxt = btnBulkPay.textContent;
+            btnBulkPay.textContent = 'Rozliczanie... ⏳';
+
+            try {
+                const nowObj = new Date();
+                const todayISO = typeof getLocalDateString === 'function' ? getLocalDateString() : nowObj.toISOString().split('T')[0];
+                const dd = String(nowObj.getDate()).padStart(2, '0');
+                const mm = String(nowObj.getMonth() + 1).padStart(2, '0');
+                const yyyy = nowObj.getFullYear();
+                const datePL = `${dd}.${mm}.${yyyy}`;
+
+                const batch = db.batch();
+                for (const item of selected) {
+                    const docRef = db.collection("archiwumParagony").doc(item.id);
+                    const snap = await docRef.get();
+                    if (!snap.exists) continue;
+                    const d = snap.data();
+                    const prevOwner = d.lekarz_nazwisko || 'Nieznany';
+                    const origDate = d.data || item.data || 'Brak daty';
+                    const existingNote = d.notatka || '';
+
+                    // Ślad historyczny długu
+                    const traceCopy = { ...d };
+                    delete traceCopy.id;
+                    traceCopy.status = `Dług \ndata spłaty: ${datePL}`;
+                    traceCopy.createdAt = firebase.firestore.FieldValue.serverTimestamp();
+                    batch.set(db.collection("archiwumParagony").doc(), traceCopy);
+
+                    // Aktualizacja oryginału na wpłatę z dzisiaj
+                    const notePrefix = `Spłata długu z dnia: ${origDate} / wizytę zrealizował: ${prevOwner}`;
+                    const newNote = notePrefix + (existingNote ? ` | ${existingNote}` : '');
+                    batch.update(docRef, {
+                        status: "Zapłacone",
+                        data: todayISO,
+                        notatka: newNote,
+                        lekarz_uid: currentUserProfile.uid,
+                        lekarz_nazwisko: `${currentUserProfile.Imie} ${currentUserProfile.Nazwisko}`
+                    });
+                }
+
+                await batch.commit();
+                if (typeof showToast === 'function') showToast(`Spłacono ${selected.length} pozycji (${totalFormatted}).`, 'success');
+                if (selectAllCb) selectAllCb.checked = false;
+
+                const userSel = document.getElementById('archiveReceiptUserSelect');
+                if (userSel && userSel.value && typeof loadReceiptsForUser === 'function') {
+                    await loadReceiptsForUser(userSel.value, 'filter');
+                }
+            } catch (err) {
+                console.error("Błąd zbiorczej spłaty:", err);
+                alert("Wystąpił błąd podczas zbiorczej spłaty.");
+            } finally {
+                btnBulkPay.disabled = false;
+                btnBulkPay.textContent = prevTxt;
+                refreshReceiptBulkBar();
+            }
+        });
+    }
+
+    if (btnBulkSms) {
+        btnBulkSms.addEventListener('click', () => {
+            const selected = getCheckedReceiptRows();
+            if (selected.length === 0) {
+                alert("Zaznacz pozycje, z których chcesz przygotować zestawienie SMS.");
+                return;
+            }
+
+            const clientName = selected[0].klient || 'Klient';
+            const total = selected.reduce((acc, item) => acc + item.suma, 0);
+            const totalFormatted = typeof formatPrice === 'function' ? formatPrice(total) : total.toFixed(2).replace('.', ',') + ' zł';
+
+            let phone = '';
+            if (Array.isArray(cachedClients)) {
+                const foundClient = cachedClients.find(c => (c.nazwa || '').trim().toLowerCase() === clientName.trim().toLowerCase());
+                if (foundClient && foundClient.telefon) {
+                    phone = foundClient.telefon.replace(/[^0-9+]/g, '');
+                }
+            }
+
+            const lines = selected.map(s => {
+                const kw = typeof formatPrice === 'function' ? formatPrice(s.suma) : s.suma.toFixed(2) + ' zł';
+                return `- ${s.data}: ${kw}`;
+            });
+
+            const msg = `Zestawienie należności (${clientName}):\n${lines.join('\n')}\nRazem do zapłaty: ${totalFormatted}`;
+            const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+            const sep = isIOS ? '&' : '?';
+            window.location.href = `sms:${phone}${sep}body=${encodeURIComponent(msg)}`;
+        });
+    }
+
+    // --------------------------------------------------------
+    // 2. ALERTY KRÓTKIEJ DATY WAŻNOŚCI (FEFO < 30 DNI) W MAGAZYNIE
+    // --------------------------------------------------------
+    function parseExpiryDaysLeft(dateStr) {
+        if (!dateStr || typeof dateStr !== 'string') return null;
+        const clean = dateStr.trim();
+        let targetDate = null;
+
+        // Obsługa formatu YYYY-MM-DD
+        const isoMatch = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (isoMatch) {
+            targetDate = new Date(parseInt(isoMatch[1], 10), parseInt(isoMatch[2], 10) - 1, parseInt(isoMatch[3], 10));
+        } else {
+            // Obsługa formatu DD.MM.YYYY
+            const plMatch = clean.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+            if (plMatch) {
+                targetDate = new Date(parseInt(plMatch[3], 10), parseInt(plMatch[2], 10) - 1, parseInt(plMatch[1], 10));
+            }
+        }
+
+        if (!targetDate || isNaN(targetDate.getTime())) return null;
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        targetDate.setHours(0, 0, 0, 0);
+        return Math.ceil((targetDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+    }
+
+    const origCalculateActiveBatches = window.calculateActiveBatches;
+    if (typeof origCalculateActiveBatches === 'function') {
+        window.calculateActiveBatches = function(productId, currentStan, logsCache) {
+            const batches = origCalculateActiveBatches(productId, currentStan, logsCache);
+            if (!Array.isArray(batches) || batches.length === 0) return batches;
+
+            // Sortujemy partie po dacie ważności rosnąco (FEFO: najpierw te, które kończą się najszybciej)
+            return [...batches].sort((a, b) => {
+                const daysA = parseExpiryDaysLeft(a.dataWaznosci);
+                const daysB = parseExpiryDaysLeft(b.dataWaznosci);
+                if (daysA === null && daysB === null) return (a.dataOperacji || 0) - (b.dataOperacji || 0);
+                if (daysA === null) return 1;
+                if (daysB === null) return -1;
+                return daysA - daysB;
+            });
+        };
+    }
+
+    const magTbody = document.getElementById('magazynTableBody');
+    if (magTbody) {
+        const applyFefoBadges = () => {
+            if (!currentUserProfile || !currentUserProfile.zaawansowanyMagazyn) return;
+            if (typeof calculateActiveBatches !== 'function' || typeof magazynCache === 'undefined' || typeof magazynLogCache === 'undefined') return;
+
+            magTbody.querySelectorAll('tr[data-product-id]').forEach(tr => {
+                if (tr.dataset.fefoApplied === '1') return;
+                tr.dataset.fefoApplied = '1';
+
+                const pid = tr.dataset.productId;
+                const stan = parseFloat(tr.dataset.stan || '0') || 0;
+                if (!pid || stan <= 0) return;
+
+                const batches = calculateActiveBatches(pid, stan, magazynLogCache);
+                let soonestDays = null;
+                let soonestDateStr = '';
+
+                batches.forEach(b => {
+                    const dLeft = parseExpiryDaysLeft(b.dataWaznosci);
+                    if (dLeft !== null && (soonestDays === null || dLeft < soonestDays)) {
+                        soonestDays = dLeft;
+                        soonestDateStr = b.dataWaznosci;
+                    }
+                });
+
+                // Podświetl wiersz partii jeśli istnieje
+                const batchRow = document.getElementById(`batches-row-${pid}`);
+                if (batchRow && soonestDays !== null && soonestDays <= 30) {
+                    batchRow.querySelectorAll('tr').forEach(bTr => {
+                        const txt = bTr.textContent || '';
+                        if (soonestDateStr && txt.includes(soonestDateStr)) {
+                            bTr.style.backgroundColor = soonestDays < 0 ? '#fdecea' : '#fff8e1';
+                            bTr.style.fontWeight = '700';
+                        }
+                    });
+                }
+
+                // Dodaj plakietkę ostrzegawczą przy nazwie produktu, jeśli ważność kończy się w <= 30 dni
+                if (soonestDays !== null && soonestDays <= 30) {
+                    const firstCell = tr.cells[0];
+                    if (firstCell && !firstCell.querySelector('.fefo-alert-badge')) {
+                        const badge = document.createElement('span');
+                        badge.className = 'fefo-alert-badge';
+                        if (soonestDays < 0) {
+                            badge.style.cssText = 'display:inline-block; margin-left:6px; padding:1px 6px; border-radius:6px; font-size:11px; font-weight:800; background:#fadbd8; color:#c0392b; border:1px solid #e74c3c;';
+                            badge.textContent = `PO TERMINIE (${soonestDateStr})`;
+                        } else {
+                            badge.style.cssText = 'display:inline-block; margin-left:6px; padding:1px 6px; border-radius:6px; font-size:11px; font-weight:800; background:#fef5e7; color:#d35400; border:1px solid #f39c12;';
+                            badge.textContent = `FEFO: ${soonestDays}d (${soonestDateStr})`;
+                        }
+                        firstCell.appendChild(badge);
+                    }
+                }
+            });
+        };
+
+        const magObs = new MutationObserver(applyFefoBadges);
+        magObs.observe(magTbody, { childList: true });
+        setTimeout(applyFefoBadges, 350);
     }
 })();
 </script>
