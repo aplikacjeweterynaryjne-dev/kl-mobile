@@ -2923,14 +2923,26 @@ tr.filled-row td {
             Historia dla klienta: <strong id="animalDescClientName">...</strong>
         </p>
 
-        <div id="animalDescLiveHerdBox" style="display: none; background: #e8f5e9; border: 1px solid #c8e6c9; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px;">
-            <label style="font-size: 12px; font-weight: bold; color: #2e7d32; display: block; margin-bottom: 4px;">
-                📍 Szybkie szukanie po stanowisku (Panel Hodowcy):
-            </label>
+<div id="animalDescLiveHerdBox" style="display: none; background: #e8f5e9; border: 1px solid #c8e6c9; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; flex-wrap: wrap;">
+                <label style="font-size: 12px; font-weight: bold; color: #2e7d32; margin: 0;">
+                    📍 Szybkie szukanie po stanowisku (Panel Hodowcy):
+                </label>
+                <div style="display: flex; gap: 6px;">
+                    <button type="button" id="animalDescVoiceBtn" class="btn small" style="background: #8e44ad; color: white; border: none; padding: 4px 10px; font-size: 12px; font-weight: 700; border-radius: 6px;">
+                        🎙️ Głos
+                    </button>
+                    <button type="button" id="animalDescSpeakHistoryBtn" class="btn small" style="background: #2980b9; color: white; border: none; padding: 4px 10px; font-size: 12px; font-weight: 700; border-radius: 6px;">
+                        🔊 Czytaj
+                    </button>
+                </div>
+            </div>
             <input type="text" id="animalDescLocationInput" list="animalDescLocationsDatalist" placeholder="Np. 13 lub Stanowisko 13..." style="width: 100%; padding: 8px; font-size: 15px; border: 1px solid #81c784; border-radius: 6px; box-sizing: border-box; background: #fff;">
             <datalist id="animalDescLocationsDatalist"></datalist>
             <small id="animalDescLocationStatus" style="display: block; margin-top: 4px; font-size: 12px; font-weight: 600;"></small>
         </div>
+
+        <div id="animalDescHistorySummary" style="display: none; background: #fff8e1; border-left: 4px solid #f39c12; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 12.5px; color: #333; line-height: 1.4;"></div>
         
         <input type="search" id="animalDescSearchInput" placeholder="Szukaj w historii lub wpisz nowy..." style="width: 100%; padding: 10px; font-size: 16px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; margin-bottom: 10px;">
         
@@ -30688,6 +30700,490 @@ if (celInput) {
         const magObs = new MutationObserver(applyFefoBadges);
         magObs.observe(magTbody, { childList: true });
         setTimeout(applyFefoBadges, 350);
+    }
+})();
+    <!-- ========================================== -->
+<!-- 🩺 TRYB SERYJNE USG (JEDEN KCIUK)          -->
+<!-- ========================================== -->
+<div id="serialUsgModal" style="position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: none; z-index: 21000; justify-content: center; align-items: center;">
+    <div class="form-card" style="width: 95%; max-width: 520px; background: #fff; padding: 18px; border-radius: 12px; border-top: 5px solid #2e7d32; max-height: 92vh; display: flex; flex-direction: column;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+            <h3 style="margin: 0; color: #1b5e20; font-size: 18px;">🩺 Seryjne USG — <span id="serialUsgClientTitle">Klient</span></h3>
+            <button type="button" class="btn ghost small" id="closeSerialUsgBtn">✕</button>
+        </div>
+
+        <div id="serialUsgCounters" style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; font-weight: 700;">
+            <span style="background:#e8f5e9; color:#1b5e20; padding:4px 8px; border-radius:6px;">✅ Cielne: <span id="usgCountPregnant">0</span></span>
+            <span style="background:#fdecea; color:#c0392b; padding:4px 8px; border-radius:6px;">❌ Puste: <span id="usgCountOpen">0</span></span>
+            <span style="background:#fff3e0; color:#d35400; padding:4px 8px; border-radius:6px;">💊 Leczenie: <span id="usgCountTreat">0</span></span>
+            <span style="background:#eef6fb; color:#1565c0; padding:4px 8px; border-radius:6px;">Razem zbadano: <span id="usgCountTotal">0</span></span>
+        </div>
+
+        <div id="serialUsgList" style="overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 8px; padding-right: 2px;"></div>
+
+        <div style="display: flex; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #eee;">
+            <button type="button" class="btn ghost" id="cancelSerialUsgBtn" style="flex: 1;">Zamknij</button>
+            <button type="button" class="btn primary" id="applySerialUsgToCalcBtn" style="flex: 2; font-weight: 700;">
+                🧮 Przenieś do Kalkulatora (<span id="usgCalcBtnCount">0</span> szt.)
+            </button>
+        </div>
+    </div>
+</div>
+        /* ======================================================== */
+/* ✅ ETAP 4: HISTORIA SZTUKI + GŁOS / ODCZYT, SERYJNE USG,  */
+/*    ORAZ CZERWONA TARCZA KARENCJI U HODOWCY               */
+/* ======================================================== */
+
+(function initStage4Features() {
+    function extractTagKey(raw) {
+        if (!raw) return '';
+        const plMatch = String(raw).toUpperCase().replace(/\s+/g, '').match(/(PL\d{12})/);
+        if (plMatch) return plMatch[1];
+        const digitsMatch = String(raw).replace(/\s+/g, '').match(/(\d{4,14})/);
+        return digitsMatch ? digitsMatch[1] : String(raw).trim().toUpperCase();
+    }
+
+    function speakHistorySummary(spokenText) {
+        if (!spokenText) return;
+        if (window.VetVoiceEngine && typeof window.VetVoiceEngine.speak === 'function') {
+            window.VetVoiceEngine.speak(spokenText, {
+                statusEl: document.getElementById('animalDescLocationStatus'),
+                forceSpeak: true
+            });
+        } else if (window.speechSynthesis) {
+            try {
+                window.speechSynthesis.cancel();
+                const u = new SpeechSynthesisUtterance(spokenText);
+                u.lang = 'pl-PL';
+                window.speechSynthesis.speak(u);
+            } catch (e) {}
+        }
+    }
+
+    const historyBox = document.getElementById('animalDescHistorySummary');
+    const searchInp = document.getElementById('animalDescSearchInput');
+    const locInp = document.getElementById('animalDescLocationInput');
+    const voiceBtn = document.getElementById('animalDescVoiceBtn');
+    const speakHistoryBtn = document.getElementById('animalDescSpeakHistoryBtn');
+
+    let lastSpokenHistoryText = '';
+
+    if (speakHistoryBtn) {
+        speakHistoryBtn.addEventListener('click', () => {
+            if (lastSpokenHistoryText) {
+                speakHistorySummary(lastSpokenHistoryText);
+            } else {
+                const st = document.getElementById('animalDescLocationStatus');
+                if (st) st.textContent = "Najpierw wybierz lub wpisz sztukę z historią.";
+            }
+        });
+    }
+
+    if (voiceBtn && window.VetVoiceEngine && window.VetVoiceEngine.supported) {
+        voiceBtn.addEventListener('click', () => {
+            window.VetVoiceEngine.listen({
+                statusEl: document.getElementById('animalDescLocationStatus'),
+                onResult: (spoken) => {
+                    const clean = spoken.trim();
+                    const numMatch = clean.match(/\b(\d{1,3})\b/);
+                    if (locInp && numMatch && clean.length <= 25) {
+                        locInp.value = numMatch[1];
+                        locInp.dispatchEvent(new Event('input', { bubbles: true }));
+                    } else if (searchInp) {
+                        searchInp.value = clean;
+                        searchInp.dispatchEvent(new Event('input', { bubbles: true }));
+                        renderAnimalHistorySummary(clean, true);
+                    }
+                }
+            });
+        });
+    } else if (voiceBtn) {
+        voiceBtn.style.display = 'none';
+    }
+
+    async function renderAnimalHistorySummary(tagOrDesc, autoSpeak = false) {
+        if (!historyBox) return;
+        const key = extractTagKey(tagOrDesc);
+        const clientName = (document.getElementById('klientSelect')?.value || '').trim();
+        lastSpokenHistoryText = '';
+
+        if (!key || key.length < 2 || !clientName || clientName === "Kliknij, aby wybrać klienta...") {
+            historyBox.style.display = 'none';
+            historyBox.innerHTML = '';
+            return;
+        }
+
+        const twoYearsAgo = new Date();
+        twoYearsAgo.setFullYear(twoYearsAgo.getFullYear() - 2);
+        const cutoffISO = twoYearsAgo.toISOString().split('T')[0];
+
+        try {
+            const candidateCols = ['kartyLeczenia', 'archiwumKartLeczenia'];
+            const entries = [];
+
+            for (const colName of candidateCols) {
+                try {
+                    const snap = await db.collection(colName)
+                        .where('klient', '==', clientName)
+                        .limit(50)
+                        .get();
+
+                    snap.forEach(doc => {
+                        const d = doc.data() || {};
+                        const docDate = d.data || d.dataWizyty || '';
+                        if (docDate && docDate < cutoffISO) return;
+
+                        const rows = Array.isArray(d.wiersze) ? d.wiersze : (Array.isArray(d.items) ? d.items : []);
+                        rows.forEach(r => {
+                            const rowTag = extractTagKey(r.opis || r.kolczyk || r.zwierze || '');
+                            if (rowTag && (rowTag.includes(key) || key.includes(rowTag))) {
+                                const diag = (r.rozpoznanie || r.diagnoza || '').trim();
+                                const med = (r.lek || r.produkt || '').trim();
+                                const qty = r.ilosc ? ` (${r.ilosc})` : '';
+                                entries.push({
+                                    date: docDate || 'brak daty',
+                                    diag,
+                                    med: med ? `${med}${qty}` : ''
+                                });
+                            }
+                        });
+                    });
+                } catch (colErr) {}
+            }
+
+            if (entries.length === 0) {
+                historyBox.style.display = 'none';
+                historyBox.innerHTML = '';
+                return;
+            }
+
+            entries.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+            const recent = entries.slice(0, 5);
+            const diags = [...new Set(recent.map(e => e.diag).filter(Boolean))];
+            const meds = [...new Set(recent.map(e => e.med).filter(Boolean))];
+
+            const diagText = diags.length ? diags.join(', ') : 'brak wpisu';
+            const medText = meds.length ? meds.join(', ') : 'brak leków';
+
+            lastSpokenHistoryText = `Sztuka ${key}, ostatni wpis ${recent[0].date}. Rozpoznania: ${diagText}. Zastosowane leczenie: ${medText}.`;
+
+            historyBox.style.display = 'block';
+            historyBox.innerHTML = `
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
+                    <span style="font-weight:800; color:#b76e00;">
+                        📋 Historia sztuki (ostatnie 2 lata — ${entries.length} wpisów):
+                    </span>
+                </div>
+                <div><b>Rozpoznania:</b> ${diagText}</div>
+                <div><b>Zastosowane leczenie:</b> ${medText}</div>
+                <div style="font-size:11px; color:#666; margin-top:2px;">Ostatni wpis: ${recent[0].date}</div>
+            `;
+
+            const btCb = document.querySelector('.ai-bt-mode-cb');
+            const shouldAutoSpeak = autoSpeak || (btCb && btCb.checked);
+            if (shouldAutoSpeak) {
+                speakHistorySummary(lastSpokenHistoryText);
+            }
+        } catch (err) {
+            console.warn("Błąd pobierania historii sztuki:", err);
+        }
+    }
+
+    if (searchInp) {
+        searchInp.addEventListener('input', () => renderAnimalHistorySummary(searchInp.value, false));
+    }
+
+    const origSelectAnimalDesc = window.selectAnimalDesc;
+    if (typeof origSelectAnimalDesc === 'function') {
+        window.selectAnimalDesc = function(val) {
+            renderAnimalHistorySummary(val, false);
+            return origSelectAnimalDesc(val);
+        };
+    }
+
+    document.addEventListener('click', (e) => {
+        if (e.target && e.target.id === 'applyMatchedLocCow') {
+            const statusText = document.getElementById('animalDescLocationStatus')?.textContent || '';
+            renderAnimalHistorySummary(statusText, true);
+        }
+    });
+
+    function extractMaxWithdrawalDays(text) {
+        if (!text) return 0;
+        const matches = [...String(text).matchAll(/(\d+)\s*(?:dni|dzień|d)/gi)];
+        let maxDays = 0;
+        matches.forEach(m => {
+            const val = parseInt(m[1], 10);
+            if (!isNaN(val) && val > maxDays) maxDays = val;
+        });
+        return maxDays;
+    }
+
+    async function syncWithdrawalShieldToFarmer(clientName, visitDateStr, rowsData) {
+        if (!clientName || !Array.isArray(rowsData) || rowsData.length === 0) return;
+        if (!currentUserProfile || !currentUserProfile['ID lecznicy']) return;
+
+        try {
+            const klientSnap = await db.collection("klienci")
+                .where("idLecznicy", "==", currentUserProfile['ID lecznicy'])
+                .where("nazwa", "==", clientName)
+                .limit(1).get();
+            if (klientSnap.empty) return;
+
+            const nrStadaWet = (klientSnap.docs[0].data().nrStada || '').trim();
+            if (!nrStadaWet || nrStadaWet === '---') return;
+
+            const szukaneStada = nrStadaWet.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
+            const konfigSnap = await db.collection("konfiguracja").where("Rola", "==", "klient").get();
+            let rolnikUid = null;
+            konfigSnap.forEach(doc => {
+                const d = doc.data();
+                if (d.numer_gospodarstwa && d.uid) {
+                    const stadaRolnika = d.numer_gospodarstwa.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
+                    if (szukaneStada.some(stado => stadaRolnika.includes(stado))) rolnikUid = d.uid;
+                }
+            });
+            if (!rolnikUid) return;
+
+            const animalsSnap = await db.collection("animals").where("ownerUid", "==", rolnikUid).get();
+            if (animalsSnap.empty) return;
+
+            const baseDate = visitDateStr ? new Date(visitDateStr) : new Date();
+            if (isNaN(baseDate.getTime())) return;
+
+            for (const r of rowsData) {
+                const tagKey = extractTagKey(r.opis || r.kolczyk || '');
+                const days = extractMaxWithdrawalDays(`${r.karencja || ''} ${r.uwagi || ''} ${r.lek || ''}`);
+                if (!tagKey || days <= 0) continue;
+
+                const untilDate = new Date(baseDate);
+                untilDate.setDate(untilDate.getDate() + days);
+                const untilISO = untilDate.toISOString().split('T')[0];
+
+                for (const aDoc of animalsSnap.docs) {
+                    const aData = aDoc.data() || {};
+                    const aTag = extractTagKey(aData.tag || '');
+                    if (aTag && (aTag === tagKey || aTag.endsWith(tagKey) || tagKey.endsWith(aTag))) {
+                        const prevUntil = aData.withdrawalUntil || '';
+                        const finalUntil = prevUntil > untilISO ? prevUntil : untilISO;
+                        await aDoc.ref.set({
+                            withdrawalUntil: finalUntil,
+                            withdrawalUpdatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                        }, { merge: true });
+                    }
+                }
+            }
+        } catch (err) {
+            console.warn("Błąd aktualizacji tarczy karencji u hodowcy:", err);
+        }
+    }
+
+    const saveCardBtn = document.getElementById('zapiszKarteBtn') || document.querySelector('[onclick*="zapiszKarte"]');
+    if (saveCardBtn) {
+        saveCardBtn.addEventListener('click', () => {
+            const clientName = (document.getElementById('klientSelect')?.value || '').trim();
+            const visitDate = document.getElementById('dataWykonania')?.value || '';
+            const rows = [];
+            document.querySelectorAll('#karta tbody tr').forEach(tr => {
+                if (tr.cells.length >= 8) {
+                    const opis = tr.cells[1]?.querySelector('input')?.value?.trim() || '';
+                    const lek = tr.cells[4]?.querySelector('input')?.value?.trim() || '';
+                    const karencja = tr.cells[7]?.textContent?.trim() || tr.cells[7]?.querySelector('input')?.value?.trim() || '';
+                    if (opis || lek || karencja) rows.push({ opis, lek, karencja });
+                }
+            });
+            setTimeout(() => syncWithdrawalShieldToFarmer(clientName, visitDate, rows), 600);
+        }, true);
+    }
+
+    const usgModal = document.getElementById('serialUsgModal');
+    const usgListEl = document.getElementById('serialUsgList');
+    let usgResults = { pregnant: 0, open: 0, treat: 0 };
+
+    function updateUsgCounters() {
+        const total = usgResults.pregnant + usgResults.open + usgResults.treat;
+        const elP = document.getElementById('usgCountPregnant');
+        const elO = document.getElementById('usgCountOpen');
+        const elT = document.getElementById('usgCountTreat');
+        const elTot = document.getElementById('usgCountTotal');
+        const elBtn = document.getElementById('usgCalcBtnCount');
+        if (elP) elP.textContent = usgResults.pregnant;
+        if (elO) elO.textContent = usgResults.open;
+        if (elT) elT.textContent = usgResults.treat;
+        if (elTot) elTot.textContent = total;
+        if (elBtn) elBtn.textContent = total;
+    }
+
+    window.openSerialUsgForClient = async function(clientName) {
+        if (!clientName || !usgModal || !usgListEl) return;
+        usgResults = { pregnant: 0, open: 0, treat: 0 };
+        updateUsgCounters();
+
+        const titleEl = document.getElementById('serialUsgClientTitle');
+        if (titleEl) titleEl.textContent = clientName;
+        usgListEl.innerHTML = '<div style="text-align:center; padding:16px; color:#666;">Ładuję stado z Panelu Hodowcy...</div>';
+        usgModal.style.display = 'flex';
+
+        try {
+            const klientSnap = await db.collection("klienci")
+                .where("idLecznicy", "==", currentUserProfile?.['ID lecznicy'] || '')
+                .where("nazwa", "==", clientName)
+                .limit(1).get();
+
+            const nrStadaWet = !klientSnap.empty ? (klientSnap.docs[0].data().nrStada || '').trim() : '';
+            const szukaneStada = nrStadaWet.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
+
+            const konfigSnap = await db.collection("konfiguracja").where("Rola", "==", "klient").get();
+            let rolnikUid = null;
+            konfigSnap.forEach(doc => {
+                const d = doc.data();
+                if (d.numer_gospodarstwa && d.uid) {
+                    const stadaRolnika = d.numer_gospodarstwa.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
+                    if (szukaneStada.some(stado => stadaRolnika.includes(stado))) rolnikUid = d.uid;
+                }
+            });
+
+            if (!rolnikUid) {
+                usgListEl.innerHTML = '<div style="text-align:center; padding:16px; color:#c0392b;">Ten klient nie ma aktywnego Panelu Hodowcy.</div>';
+                return;
+            }
+
+            const snap = await db.collection("animals").where("ownerUid", "==", rolnikUid).get();
+            const cows = [];
+            snap.forEach(doc => {
+                const a = { id: doc.id, ...doc.data() };
+                if (a.tag) cows.push(a);
+            });
+
+            cows.sort((a, b) => String(a.location || '9999').localeCompare(String(b.location || '9999'), undefined, { numeric: true }));
+
+            if (cows.length === 0) {
+                usgListEl.innerHTML = '<div style="text-align:center; padding:16px; color:#666;">Brak sztuk w stadzie.</div>';
+                return;
+            }
+
+            usgListEl.innerHTML = '';
+            cows.forEach(cow => {
+                const card = document.createElement('div');
+                card.style.cssText = 'border:1px solid #e0e0e0; border-radius:8px; padding:10px; background:#fafafa; display:flex; flex-direction:column; gap:8px;';
+
+                const locBadge = cow.location ? `<span style="background:#e8f5e9; color:#1b5e20; padding:2px 7px; border-radius:5px; font-weight:700;">Stan. ${cow.location}</span>` : '';
+                const statusInfo = cow.reproStatus ? `<small style="color:#666;">${cow.reproStatus}</small>` : '';
+
+                card.innerHTML = `
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <strong style="font-size:15px; color:#222;">🐄 ${cow.tag}</strong>
+                        <div style="display:flex; gap:6px; align-items:center;">${statusInfo}${locBadge}</div>
+                    </div>
+                    <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px;">
+                        <button type="button" class="btn small usg-act" data-action="pregnant" style="background:#e8f5e9; border-color:#66bb6a; color:#1b5e20; font-weight:700; padding:9px 4px;">✅ Cielna</button>
+                        <button type="button" class="btn small usg-act" data-action="open" style="background:#fdecea; border-color:#ef9a9a; color:#c0392b; font-weight:700; padding:9px 4px;">❌ Pusta</button>
+                        <button type="button" class="btn small usg-act" data-action="treat" style="background:#fff3e0; border-color:#ffcc80; color:#d35400; font-weight:700; padding:9px 4px;">💊 Leczenie</button>
+                    </div>
+                `;
+
+                card.querySelectorAll('.usg-act').forEach(btn => {
+                    btn.addEventListener('click', async () => {
+                        const act = btn.dataset.action;
+                        card.querySelectorAll('.usg-act').forEach(b => { b.style.opacity = '0.45'; b.style.outline = 'none'; });
+                        btn.style.opacity = '1';
+                        btn.style.outline = '2px solid #333';
+
+                        if (card.dataset.chosen === 'pregnant') usgResults.pregnant--;
+                        if (card.dataset.chosen === 'open') usgResults.open--;
+                        if (card.dataset.chosen === 'treat') usgResults.treat--;
+
+                        card.dataset.chosen = act;
+                        if (act === 'pregnant') usgResults.pregnant++;
+                        if (act === 'open') usgResults.open++;
+                        if (act === 'treat') usgResults.treat++;
+                        updateUsgCounters();
+
+                        const reproLabel = act === 'pregnant' ? 'Cielna (USG +)' : (act === 'open' ? 'Pusta (USG -)' : 'Leczenie / Torbiel (USG)');
+                        try {
+                            await db.collection("animals").doc(cow.id).set({ reproStatus: reproLabel }, { merge: true });
+                        } catch (e) {}
+                    });
+                });
+
+                usgListEl.appendChild(card);
+            });
+        } catch (err) {
+            usgListEl.innerHTML = '<div style="text-align:center; padding:16px; color:#c0392b;">Błąd ładowania stada.</div>';
+        }
+    };
+
+    const closeUsg = () => { if (usgModal) usgModal.style.display = 'none'; };
+    document.getElementById('closeSerialUsgBtn')?.addEventListener('click', closeUsg);
+    document.getElementById('cancelSerialUsgBtn')?.addEventListener('click', closeUsg);
+
+    document.getElementById('applySerialUsgToCalcBtn')?.addEventListener('click', () => {
+        const total = usgResults.pregnant + usgResults.open + usgResults.treat;
+        const clientTitle = document.getElementById('serialUsgClientTitle')?.textContent || '';
+        closeUsg();
+        if (typeof showSection === 'function') showSection('kalkulator');
+
+        setTimeout(() => {
+            const calcKlient = document.getElementById('calcKlientInput');
+            if (calcKlient && clientTitle) {
+                calcKlient.value = clientTitle;
+                calcKlient.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            if (total > 0 && typeof showToast === 'function') {
+                showToast(`Zbadano USG: ${total} szt. (${usgResults.pregnant} cielnych, ${usgResults.open} pustych, ${usgResults.treat} leczenie).`, 'success');
+            }
+        }, 350);
+    });
+
+    const todayVisitList = document.getElementById('todayVisitList');
+    if (todayVisitList) {
+        const injectUsgBtns = async () => {
+            if (!currentUserProfile || !currentUserProfile['ID lecznicy']) return;
+            for (const item of todayVisitList.querySelectorAll('.visit-item')) {
+                const actionsBox = item.querySelector('.visit-item-actions');
+                if (!actionsBox || actionsBox.dataset.usgChecked === '1') continue;
+                actionsBox.dataset.usgChecked = '1';
+
+                const clientName = item.querySelector('.visit-item-info strong')?.textContent?.trim() || '';
+                if (!clientName) continue;
+
+                try {
+                    const klientSnap = await db.collection("klienci")
+                        .where("idLecznicy", "==", currentUserProfile['ID lecznicy'])
+                        .where("nazwa", "==", clientName)
+                        .limit(1).get();
+                    if (klientSnap.empty) continue;
+                    const nrStadaWet = (klientSnap.docs[0].data().nrStada || '').trim();
+                    if (!nrStadaWet || nrStadaWet === '---') continue;
+
+                    const szukaneStada = nrStadaWet.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
+                    const konfigSnap = await db.collection("konfiguracja").where("Rola", "==", "klient").get();
+                    const hasPanel = konfigSnap.docs.some(doc => {
+                        const d = doc.data();
+                        if (!d.numer_gospodarstwa || !d.uid) return false;
+                        const stadaRolnika = d.numer_gospodarstwa.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
+                        return szukaneStada.some(s => stadaRolnika.includes(s));
+                    });
+
+                    if (hasPanel && !actionsBox.querySelector('.btn-serial-usg')) {
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.className = 'btn small btn-serial-usg';
+                        btn.style.cssText = 'background:#f3e5f5; color:#6a1b9a; border:1px solid #ce93d8; font-weight:700; width:100%;';
+                        btn.innerHTML = '🩺 Seryjne USG';
+                        btn.onclick = (ev) => {
+                            ev.stopPropagation();
+                            window.openSerialUsgForClient(clientName);
+                        };
+                        actionsBox.appendChild(btn);
+                    }
+                } catch (e) {}
+            }
+        };
+
+        const usgObs = new MutationObserver(injectUsgBtns);
+        usgObs.observe(todayVisitList, { childList: true, subtree: true });
+        setTimeout(injectUsgBtns, 500);
     }
 })();
 </script>
