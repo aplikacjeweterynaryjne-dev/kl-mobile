@@ -164,8 +164,9 @@ auth.onAuthStateChanged(async (user) => {
                 return;
             }
 
-            const myProfile = myProfileSnap.docs[0].data();
+           const myProfile = myProfileSnap.docs[0].data();
             const myRole = myProfile.Rola;
+            window.viewerRole = myRole;
 
             // 2. Sprawdź, czy w URL jest prośba o symulację
             const urlParams = new URLSearchParams(window.location.search);
@@ -228,7 +229,7 @@ function showSimulationBanner(adminName, clientName) {
 function initApp() {
     const dateEl = document.getElementById('welcomeDate');
     if(dateEl) dateEl.textContent = new Date().toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' });
-    
+    if(typeof renderLicenseBanner === 'function') renderLicenseBanner();
     // Uruchom ładowanie opcji lecznic (dla niebieskiego boxa w Kartach Leczenia)
     loadClinicsForOptions();
     
@@ -2008,6 +2009,55 @@ function saveAnimalChanges() {
         else if(newStatus === 'negative') { isPreg = false; usg = 'negative'; }
         else if(newStatus === 'check') { isPreg = false; usg = 'pending'; }
 
+       const existingAnimal = myHerd.find(a => a.id === currentEditingAnimalId);
+        if (existingAnimal) {
+            // Aktualizacja wpisu w historii inseminacji po zmianie daty lub buhaja w Edycji
+            const prevInsemDate = existingAnimal.lastInsemination || null;
+            let histInsem = Array.isArray(existingAnimal.historyInsemination)
+                ? existingAnimal.historyInsemination.map(h => ({ ...h }))
+                : [];
+
+            if (lastInsem) {
+                let targetIdx = -1;
+                if (prevInsemDate) {
+                    for (let i = histInsem.length - 1; i >= 0; i--) {
+                        if (histInsem[i].date === prevInsemDate) {
+                            targetIdx = i;
+                            break;
+                        }
+                    }
+                }
+
+                if (targetIdx !== -1) {
+                    histInsem[targetIdx].date = lastInsem;
+                    if (lastSemen) histInsem[targetIdx].bull = lastSemen;
+                } else if (!histInsem.some(h => h.date === lastInsem)) {
+                    histInsem.push({
+                        date: lastInsem,
+                        bull: lastSemen || 'Nieznany',
+                        note: 'Edycja karty',
+                        added: new Date().toISOString()
+                    });
+                }
+                histInsem.sort((a, b) => new Date(a.date) - new Date(b.date));
+                updateData.historyInsemination = histInsem;
+            }
+
+            // Analogiczna korekta historii wycieleń przy poprawieniu daty ostatniego wycielenia
+            const prevCalvDate = existingAnimal.lastCalving || null;
+            if (lastCalving && prevCalvDate && lastCalving !== prevCalvDate && Array.isArray(existingAnimal.historyCalving) && existingAnimal.historyCalving.length > 0) {
+                const histCalv = existingAnimal.historyCalving.map(c => ({ ...c }));
+                for (let i = histCalv.length - 1; i >= 0; i--) {
+                    if (histCalv[i].date === prevCalvDate) {
+                        histCalv[i].date = lastCalving;
+                        break;
+                    }
+                }
+                histCalv.sort((a, b) => new Date(a.date) - new Date(b.date));
+                updateData.historyCalving = histCalv;
+            }
+        }
+
         updateData.lastCalving = lastCalving;
         updateData.lastInsemination = lastInsem;
         updateData.semen = lastSemen;
@@ -2016,9 +2066,17 @@ function saveAnimalChanges() {
         updateData.isDriedOff = isDriedOffManual;
     }
 
-db.collection('animals').doc(currentEditingAnimalId).update(updateData).catch(err => {
+    // Natychmiastowa aktualizacja pamięci lokalnej (żeby otwarta karta od razu pokazała nową historię)
+    const localRef = myHerd.find(a => a.id === currentEditingAnimalId);
+    if (localRef) Object.assign(localRef, updateData);
+
+    db.collection('animals').doc(currentEditingAnimalId).update(updateData).catch(err => {
         console.error("Błąd zapisu (offline/online):", err);
     });
+
+    if (typeof commitEditPhotoState === 'function') {
+        commitEditPhotoState(currentEditingAnimalId);
+    }
 
     // TO WYKONA SIĘ OD RAZU (NIE ZALEŻY OD INTERNETU)
     showToast(navigator.onLine ? "Zapisano zmiany!" : "Edycja zapisana offline. Dane zostaną wysłane w tle.", navigator.onLine ? "success" : "warning");
@@ -3816,24 +3874,14 @@ async function deleteMyAccount() {
         alert("Błąd: " + e.message);
     }
 }
-// ✅ FUNKCJA: Otwórz inseminację z Karty Zwierzęcia
+// ✅ FUNKCJA: Otwórz inseminację z Karty Zwierzęcia (od razu zaznacza tę sztukę na górze listy)
 function openInsemForCurrentAnimal() {
     if (!currentEditingAnimalId) return;
     const animal = myHerd.find(a => a.id === currentEditingAnimalId);
     if (!animal) return;
-    
-    closeModal('animalCardModal');
-    openInsemModal();
-    
-    document.getElementById('insemTagInput') ? document.getElementById('insemTagInput').value = animal.tag : null;
-    
-    const dateInput = document.getElementById('insemDate');
-    if (!dateInput.value) dateInput.valueAsDate = new Date();
 
-    const timeInput = document.getElementById('insemTime');
-    if (timeInput && !timeInput.value) timeInput.value = new Date().toTimeString().slice(0,5);
-    
-    if (document.getElementById('insemBull')) document.getElementById('insemBull').value = '';
+    closeModal('animalCardModal');
+    openInsemModal(animal.id);
 }
 // ============================================================
 // ✅ MODUŁ: ZMIANA LECZNICY (W OPCJACH)
@@ -4176,19 +4224,25 @@ function printHerdList() {
 }
 
 // 3. Moduł Masowej Inseminacji
-function openInsemModal() { 
+let preselectedInsemAnimalId = null;
+
+function openInsemModal(preselectId = null) { 
+    preselectedInsemAnimalId = preselectId || null;
     document.getElementById('insemModal').style.display = 'flex'; 
     document.getElementById('insemDate').valueAsDate = new Date();
-    // NOWOŚĆ: Ustawienie aktualnej godziny
     const timeInput = document.getElementById('insemTime');
     if (timeInput) timeInput.value = new Date().toTimeString().slice(0,5);
     
     document.getElementById('massInsemBull').value = '';
+    const searchInput = document.getElementById('insemAnimalSearch');
+    if (searchInput) searchInput.value = '';
     
     // ✅ WYMUSZAMY CZYSZCZENIE LISTY PRZY KAŻDYM NOWYM OTWARCIU MODALA
-    document.getElementById('insemAnimalList').innerHTML = ''; 
+    const listEl = document.getElementById('insemAnimalList');
+    listEl.innerHTML = ''; 
     
     populateMassInsemAnimals();
+    listEl.scrollTop = 0;
 }
 
 function populateMassInsemAnimals() {
@@ -4196,11 +4250,15 @@ function populateMassInsemAnimals() {
     const searchTerm = document.getElementById('insemAnimalSearch').value.toLowerCase().trim();
     
     // --- 1. BUDOWANIE LISTY ---
-    // (Uruchomi się tylko wtedy, gdy lista jest pusta - czyli zaraz po otwarciu modala)
     if (list.innerHTML.trim() === '') {
-        // Szukamy tylko krów i jałówek
         const eligible = myHerd.filter(a => a.type !== 'byk');
-        eligible.sort((a, b) => a.tag.localeCompare(b.tag));
+        eligible.sort((a, b) => {
+            if (preselectedInsemAnimalId) {
+                if (a.id === preselectedInsemAnimalId) return -1;
+                if (b.id === preselectedInsemAnimalId) return 1;
+            }
+            return a.tag.localeCompare(b.tag);
+        });
 
         if(eligible.length === 0) {
             list.innerHTML = '<div style="padding:10px; color:#999; text-align:center;">Brak zwierząt do zacielenia.</div>';
@@ -4210,21 +4268,24 @@ function populateMassInsemAnimals() {
         eligible.forEach(a => {
             const status = getDetailedStatus(a);
             const loc = a.location || 'Brak lokalizacji'; 
+            const isPreselected = (preselectedInsemAnimalId && a.id === preselectedInsemAnimalId);
             
             const div = document.createElement('div');
-            div.className = 'mass-insem-row'; // ✅ Klasa potrzebna do ukrywania
-            div.dataset.tag = a.tag.toLowerCase(); // ✅ Zapisujemy kolczyk w tle do szukania
-            div.style.cssText = "display:flex; justify-content:space-between; align-items:center; padding:10px; border-bottom:1px solid #eee; background:white; border-radius:4px;";
+            div.className = 'mass-insem-row';
+            div.dataset.tag = a.tag.toLowerCase();
+            div.style.cssText = isPreselected
+                ? "display:flex; justify-content:space-between; align-items:center; padding:10px; border:1.5px solid #2e7d32; background:#e8f5e9; border-radius:6px; margin-bottom:2px;"
+                : "display:flex; justify-content:space-between; align-items:center; padding:10px; border-bottom:1px solid #eee; background:white; border-radius:4px;";
             
-       div.innerHTML = `
+            div.innerHTML = `
                 <div style="flex:1; cursor:pointer;" onclick="openAnimalCard('${a.id}')" title="Kliknij, aby otworzyć kartę">
                     <div style="font-weight:bold; color:${getTagColor(a.type)}; font-size: 15px;">${a.tag}</div>
                     <div style="font-size:11px; color:#555; margin-top: 2px;">📍 ${loc}</div>
                     <div style="font-size:11px; font-weight:bold; color:${status.color}; margin-top: 2px;">${status.text}</div>
                 </div>
                 <div style="display:flex; gap:10px; align-items:center;">
-                    <input type="text" class="mass-insem-bull-input" data-id="${a.id}" list="semenList" placeholder="Nasienie" style="padding:8px; border:1px solid #ccc; border-radius:4px; width:100px; font-size:12px;">
-                    <input type="checkbox" class="mass-insem-cb" value="${a.id}" style="width:26px; height:26px; accent-color:#2980b9; cursor:pointer;">
+                    <input type="text" class="mass-insem-bull-input" data-id="${a.id}" list="semenList" placeholder="Nasienie" style="padding:8px; border:1px solid #ccc; border-radius:4px; width:100px; font-size:12px; background:#fff;">
+                    <input type="checkbox" class="mass-insem-cb" value="${a.id}" ${isPreselected ? 'checked' : ''} style="width:26px; height:26px; accent-color:#2980b9; cursor:pointer;">
                 </div>
             `;
             list.appendChild(div);
@@ -5109,3 +5170,128 @@ document.addEventListener('DOMContentLoaded', () => {
         }, 200);
     }, true);
 });
+// =====================================================================
+// ✅ MODUŁ: WAŻNOŚĆ LICENCJI I STATUS PŁATNOŚCI (WETERYNARZ / ADMIN + KLIENT)
+// =====================================================================
+
+function canManageClientLicense() {
+    return ['administrator', 'właściciel', 'pracownik'].includes(window.viewerRole);
+}
+
+function formatLicenseDatePL(isoStr) {
+    if (!isoStr) return '---';
+    const parts = String(isoStr).split('-');
+    if (parts.length === 3) return `${parts[2]}.${parts[1]}.${parts[0]}`;
+    return isoStr;
+}
+
+function renderLicenseBanner() {
+    const box = document.getElementById('licenseStatusBox');
+    const content = document.getElementById('licenseStatusContent');
+    const editBtn = document.getElementById('btnEditLicenseAdmin');
+    if (!box || !content || !currentUser) return;
+
+    const canEdit = canManageClientLicense();
+    if (editBtn) editBtn.style.display = canEdit ? 'inline-block' : 'none';
+
+    const validUntil = currentUser.licencjaWaznaDo || '';
+    const payStatus = currentUser.statusPlatnosci || '';
+
+    if (!validUntil && !payStatus) {
+        if (canEdit) {
+            box.style.display = 'flex';
+            box.style.borderLeftColor = '#7f8c8d';
+            box.style.background = '#fff';
+            content.innerHTML = `<span style="color:#666;">🛡️ Brak ustawionej daty ważności licencji dla tego klienta.</span>`;
+        } else {
+            box.style.display = 'none';
+        }
+        return;
+    }
+
+    const now = new Date();
+    const todayISO = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    let daysLeft = 999;
+    if (validUntil) {
+        const dEnd = new Date(validUntil);
+        const dNow = new Date(todayISO);
+        daysLeft = Math.floor((dEnd - dNow) / (1000 * 60 * 60 * 24));
+    }
+
+    let accentColor = '#27ae60';
+    let bgColor = '#ffffff';
+    let statusBadgeBg = '#e8f5e9';
+
+    if ((validUntil && daysLeft < 0) || payStatus === 'Nieopłacone') {
+        accentColor = '#c0392b';
+        bgColor = '#fff5f5';
+        statusBadgeBg = '#fdecea';
+    } else if ((validUntil && daysLeft <= 14) || payStatus === 'Oczekuje na płatność' || payStatus === 'Okres próbny') {
+        accentColor = '#e67e22';
+        bgColor = '#fffaf2';
+        statusBadgeBg = '#fff3e0';
+    }
+
+    box.style.display = 'flex';
+    box.style.borderLeftColor = accentColor;
+    box.style.background = bgColor;
+
+    const dateLabel = validUntil ? `<b>${formatLicenseDatePL(validUntil)}</b>` : '<b>Bezterminowo</b>';
+    const statusLabel = payStatus || 'Brak statusu';
+
+    content.innerHTML = `
+        <div>🛡️ Aplikacja ważna do: ${dateLabel}</div>
+        <div style="margin-top:3px;">Status płatności: <span style="display:inline-block; background:${statusBadgeBg}; color:${accentColor}; padding:1px 8px; border-radius:6px; font-weight:800; font-size:12px;">${statusLabel}</span></div>
+    `;
+}
+
+function openLicenseEditModal() {
+    if (!canManageClientLicense()) return;
+    const dateInp = document.getElementById('licValidUntilInput');
+    const statusSel = document.getElementById('licPaymentStatusSelect');
+    if (dateInp) dateInp.value = currentUser.licencjaWaznaDo || '';
+    if (statusSel) statusSel.value = currentUser.statusPlatnosci || 'Opłacone';
+    document.getElementById('licenseEditModal').style.display = 'flex';
+}
+
+function shiftLicenseDateMonths(monthsToAdd) {
+    const dateInp = document.getElementById('licValidUntilInput');
+    const statusSel = document.getElementById('licPaymentStatusSelect');
+    if (!dateInp) return;
+
+    const now = new Date();
+    let baseDate = now;
+    if (dateInp.value) {
+        const parsed = new Date(dateInp.value);
+        if (!isNaN(parsed.getTime()) && parsed > now) {
+            baseDate = parsed;
+        }
+    }
+    baseDate.setMonth(baseDate.getMonth() + monthsToAdd);
+    const yyyy = baseDate.getFullYear();
+    const mm = String(baseDate.getMonth() + 1).padStart(2, '0');
+    const dd = String(baseDate.getDate()).padStart(2, '0');
+    dateInp.value = `${yyyy}-${mm}-${dd}`;
+    if (statusSel) statusSel.value = 'Opłacone';
+}
+
+async function saveClientLicenseData() {
+    if (!canManageClientLicense() || !currentUser || !currentUser.id) return;
+    const validUntil = document.getElementById('licValidUntilInput')?.value || '';
+    const payStatus = document.getElementById('licPaymentStatusSelect')?.value || 'Opłacone';
+
+    try {
+        await db.collection('konfiguracja').doc(currentUser.id).update({
+            licencjaWaznaDo: validUntil,
+            statusPlatnosci: payStatus
+        });
+        currentUser.licencjaWaznaDo = validUntil;
+        currentUser.statusPlatnosci = payStatus;
+        renderLicenseBanner();
+        closeModal('licenseEditModal');
+        showToast("Zapisano dane licencji klienta!", "success");
+    } catch (err) {
+        console.error("Błąd zapisu licencji:", err);
+        alert("Błąd zapisu licencji: " + err.message);
+    }
+}
