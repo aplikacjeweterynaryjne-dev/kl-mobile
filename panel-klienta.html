@@ -609,6 +609,20 @@ button i.bi,
                 <button class="btn btn-danger" id="btnDeleteAnimal" onclick="deleteCurrentAnimal()">🗑 Usuń ze stada</button>
             </div>
            <div id="editMode" class="hidden">
+                <div class="form-row" style="background:#f9f9f9; padding:10px; border-radius:10px; border:1px solid #eee;">
+                    <label style="margin-bottom:6px;">Zdjęcie zwierzęcia</label>
+                    <div style="display:flex; align-items:center; gap:12px;">
+                        <div id="editCowPhotoThumbBox" onclick="triggerCowPhotoInput('edit', 'camera')" style="width:64px; height:64px; border-radius:10px; border:1.5px dashed #bbb; background:#fff; display:flex; align-items:center; justify-content:center; overflow:hidden; flex-shrink:0; cursor:pointer;">
+                            <span id="editCowPhotoPlaceholder" style="font-size:10px; color:#888; text-align:center; line-height:1.2; font-weight:700;">📷<br>Brak</span>
+                            <img id="editCowPhotoImg" src="" alt="Podgląd" style="display:none; width:100%; height:100%; object-fit:cover;">
+                        </div>
+                        <div style="display:flex; flex-wrap:wrap; gap:6px; flex:1;">
+                            <button type="button" onclick="triggerCowPhotoInput('edit', 'camera')" style="flex:1; min-width:105px; padding:9px 10px; border-radius:8px; border:1px solid #2e7d32; background:#e8f5e9; color:#1b5e20; font-size:12px; font-weight:700; cursor:pointer;">📸 Zrób zdjęcie</button>
+                            <button type="button" onclick="triggerCowPhotoInput('edit', 'gallery')" style="flex:1; min-width:90px; padding:9px 10px; border-radius:8px; border:1px solid #90caf9; background:#e3f2fd; color:#1565c0; font-size:12px; font-weight:700; cursor:pointer;">🖼️ Galeria</button>
+                            <button type="button" id="editCowPhotoRemoveBtn" onclick="clearStagedPhoto('edit')" style="display:none; width:100%; padding:6px 10px; border-radius:8px; border:1px solid #ffcdd2; background:#ffebee; color:#c0392b; font-size:11.5px; font-weight:700; cursor:pointer;">🗑️ Usuń zdjęcie</button>
+                        </div>
+                    </div>
+                </div>
                 <div class="form-row">
                     <label>Typ Zwierzęcia</label>
                     <select id="editType" onchange="toggleEditFields()">
@@ -661,6 +675,20 @@ button i.bi,
             <h3>Dodaj Zwierzę</h3>
            <form id="animalForm">
                 <div class="form-row"><label>Nr Kolczyka *</label><input type="text" id="inpTag" required></div>
+                <div class="form-row" style="background:#f9f9f9; padding:10px; border-radius:10px; border:1px solid #eee;">
+                    <label style="margin-bottom:6px;">Zdjęcie zwierzęcia (Opcjonalnie)</label>
+                    <div style="display:flex; align-items:center; gap:12px;">
+                        <div id="addCowPhotoThumbBox" onclick="triggerCowPhotoInput('add', 'camera')" style="width:64px; height:64px; border-radius:10px; border:1.5px dashed #bbb; background:#fff; display:flex; align-items:center; justify-content:center; overflow:hidden; flex-shrink:0; cursor:pointer;">
+                            <span id="addCowPhotoPlaceholder" style="font-size:10px; color:#888; text-align:center; line-height:1.2; font-weight:700;">📷<br>Brak</span>
+                            <img id="addCowPhotoImg" src="" alt="Podgląd" style="display:none; width:100%; height:100%; object-fit:cover;">
+                        </div>
+                        <div style="display:flex; flex-wrap:wrap; gap:6px; flex:1;">
+                            <button type="button" onclick="triggerCowPhotoInput('add', 'camera')" style="flex:1; min-width:105px; padding:9px 10px; border-radius:8px; border:1px solid #2e7d32; background:#e8f5e9; color:#1b5e20; font-size:12px; font-weight:700; cursor:pointer;">📸 Zrób zdjęcie</button>
+                            <button type="button" onclick="triggerCowPhotoInput('add', 'gallery')" style="flex:1; min-width:90px; padding:9px 10px; border-radius:8px; border:1px solid #90caf9; background:#e3f2fd; color:#1565c0; font-size:12px; font-weight:700; cursor:pointer;">🖼️ Galeria</button>
+                            <button type="button" id="addCowPhotoRemoveBtn" onclick="clearStagedPhoto('add')" style="display:none; width:100%; padding:6px 10px; border-radius:8px; border:1px solid #ffcdd2; background:#ffebee; color:#c0392b; font-size:11.5px; font-weight:700; cursor:pointer;">🗑️ Usuń zdjęcie</button>
+                        </div>
+                    </div>
+                </div>
                 <div class="form-row"><label>Typ *</label><select id="inpType" required><option value="krowa">Krowa</option><option value="jalowka">Jałówka</option><option value="byk">Byk</option></select></div>
                 <div class="form-row">
                     <label>Specyfikacja *</label>
@@ -909,16 +937,31 @@ button i.bi,
         </div>
     </div>
 
- <!-- MODAL PODGLĄDU MINIATURKI ZDJĘCIA -->
+<!-- GLOBALNE WEJŚCIA APARATU NA ŻYWO I GALERII -->
+    <input type="file" id="cowCameraInput" accept="image/*" capture="environment" style="display:none;" onchange="handleCowPhotoSelect(event)">
+    <input type="file" id="cowGalleryInput" accept="image/*" style="display:none;" onchange="handleCowPhotoSelect(event)">
+
+    <!-- MODAL PODGLĄDU MINIATURKI ZDJĘCIA -->
     <div id="cowPhotoPreviewModal" class="modal" style="z-index: 11000 !important;" onclick="if(event.target===this) closeModal('cowPhotoPreviewModal')">
-        <div class="modal-content" style="max-width: 310px; padding: 16px; text-align: center;">
+        <div class="modal-content" style="max-width: 320px; padding: 16px; text-align: center;">
             <button class="close-modal-fixed" style="top:8px; right:12px;" onclick="closeModal('cowPhotoPreviewModal')">✕</button>
             <h3 id="cowPhotoPreviewTag" style="margin: 0 0 10px 0; color: var(--primary); font-size: 16px;">Zdjęcie</h3>
             <img id="cowPhotoPreviewLarge" src="" alt="Podgląd" style="width: 100%; max-width: 240px; border-radius: 12px; border: 1px solid #ddd; margin-bottom: 10px;">
-            <div style="display: flex; gap: 8px;">
-                <button type="button" class="btn btn-primary" style="flex: 1; margin: 0; padding: 10px; font-size: 13px;" onclick="triggerCowPhotoUpload()">📷 Zmień</button>
-                <button type="button" class="btn btn-danger" style="flex: 1; margin: 0; padding: 10px; font-size: 13px;" onclick="deleteCowPhoto()">🗑️ Usuń</button>
+            <div style="display: flex; gap: 6px; margin-bottom: 6px;">
+                <button type="button" class="btn btn-primary" style="flex: 1; margin: 0; padding: 10px 6px; font-size: 12.5px;" onclick="triggerCowPhotoInput('view', 'camera')">📸 Aparat</button>
+                <button type="button" class="btn" style="flex: 1; margin: 0; padding: 10px 6px; font-size: 12.5px; background: #1976d2; color: #fff;" onclick="triggerCowPhotoInput('view', 'gallery')">🖼️ Galeria</button>
             </div>
+            <button type="button" class="btn btn-danger" style="width: 100%; margin: 0; padding: 9px; font-size: 12.5px;" onclick="deleteCowPhoto()">🗑️ Usuń zdjęcie</button>
+        </div>
+    </div>
+
+    <!-- SZYBKI WYBÓR: APARAT NA ŻYWO CZY GALERIA -->
+    <div id="cowPhotoSourceModal" class="modal" style="z-index: 11500 !important;" onclick="if(event.target===this) closeModal('cowPhotoSourceModal')">
+        <div class="modal-content" style="max-width: 300px; padding: 18px; text-align: center;">
+            <button class="close-modal-fixed" style="top:8px; right:12px;" onclick="closeModal('cowPhotoSourceModal')">✕</button>
+            <h3 style="margin: 0 0 14px 0; color: #333; font-size: 16px;">Dodaj zdjęcie sztuki</h3>
+            <button type="button" class="btn btn-primary" style="margin: 0 0 10px 0; padding: 13px; font-size: 14px;" onclick="triggerCowPhotoInput('view', 'camera')">📸 Zrób zdjęcie na żywo</button>
+            <button type="button" class="btn" style="margin: 0; padding: 13px; font-size: 14px; background: #e3f2fd; color: #1565c0; border: 1px solid #90caf9;" onclick="triggerCowPhotoInput('view', 'gallery')">🖼️ Wybierz z galerii</button>
         </div>
     </div>
 
@@ -1081,6 +1124,6 @@ button i.bi,
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
-    <script src="client.js?v=44"></script>
+    <script src="client.js?v=45"></script>
 </body>
 </html>
