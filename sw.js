@@ -1,5 +1,5 @@
 
-const CACHE_NAME = 'karta-leczenia-cache-v46';
+const CACHE_NAME = 'karta-leczenia-cache-v47';
 
 // 📦 Lista plików do zapamiętania offline (tzw. App Shell)
 const urlsToCache = [
