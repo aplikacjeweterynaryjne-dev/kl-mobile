@@ -30769,10 +30769,12 @@ if (celInput) {
             <button type="button" class="btn ghost small" id="closeSerialUsgBtn">✕</button>
         </div>
 
-        <div id="serialUsgCounters" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; font-weight: 700;">
+        <div id="serialUsgCounters" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; font-weight: 700; align-items: center;">
             <span style="background:#e8f5e9; color:#1b5e20; padding:4px 8px; border-radius:6px;">✅ Cielne: <span id="usgCountPregnant">0</span></span>
             <span style="background:#fdecea; color:#c0392b; padding:4px 8px; border-radius:6px;">❌ Puste: <span id="usgCountOpen">0</span></span>
-            <span style="background:#fff3e0; color:#d35400; padding:4px 8px; border-radius:6px;">💊 Leczenie: <span id="usgCountTreat">0</span></span>
+            <button type="button" id="usgTopTreatToCardBtn" title="Kliknij, aby przenieść sztuki z leczeniem do Karty Leczenia" style="background:#fff3e0; color:#d35400; border:1px solid #ffb74d; padding:4px 9px; border-radius:6px; font-size:12px; font-weight:800; cursor:pointer;">
+                💊 Leczenie: <span id="usgCountTreat">0</span> ➔ Karta
+            </button>
             <span style="background:#eef6fb; color:#1565c0; padding:4px 8px; border-radius:6px;">Zbadano: <span id="usgCountTotal">0</span></span>
         </div>
 
@@ -30798,11 +30800,28 @@ if (celInput) {
             </div>
         </div>
 
-        <div style="display: flex; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #eee;">
-            <button type="button" class="btn ghost" id="cancelSerialUsgBtn" style="flex: 1;">Zamknij</button>
-            <button type="button" class="btn primary" id="applySerialUsgToCalcBtn" style="flex: 2; font-weight: 700;">
-                🧮 Przenieś do Kalkulatora (<span id="usgCalcBtnCount">0</span> szt.)
+        <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #eee;">
+            <button type="button" class="btn small" id="applySerialUsgTreatToCardBtn" style="width: 100%; background: #e67e22; color: #fff; border: none; font-weight: 800; padding: 10px; border-radius: 8px; opacity: 0.55;">
+                💊 Przenieś Leczenie do Karty Leczenia (<span id="usgTreatBtnCount">0</span> szt.)
             </button>
+            <div style="display: flex; gap: 8px;">
+                <button type="button" class="btn ghost" id="cancelSerialUsgBtn" style="flex: 1;">Zamknij</button>
+                <button type="button" class="btn primary" id="applySerialUsgToCalcBtn" style="flex: 2; font-weight: 700;">
+                    🧮 Do Kalkulatora (<span id="usgCalcBtnCount">0</span> szt.)
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- OKIENKO PYTANIA PO OZNACZENIU WIZYTY JAKO ZROBIONEJ -->
+<div id="visitToCalcConfirmModal" style="position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: none; z-index: 21600; justify-content: center; align-items: center;">
+    <div class="form-card" style="width: 92%; max-width: 400px; background: #fff; padding: 18px; border-radius: 12px; border-top: 5px solid #2e7d32; box-shadow: 0 10px 25px rgba(0,0,0,0.25); text-align: center;">
+        <h3 style="margin: 0 0 8px 0; color: #1b5e20; font-size: 17px;">✅ Wizyta oznaczona jako wykonana</h3>
+        <p id="visitToCalcConfirmText" style="font-size: 14px; color: #444; margin: 0 0 16px 0; line-height: 1.45;"></p>
+        <div style="display: flex; gap: 8px;">
+            <button type="button" class="btn ghost" id="visitToCalcNoBtn" style="flex: 1; font-weight: 700;">Nie teraz</button>
+            <button type="button" class="btn primary" id="visitToCalcYesBtn" style="flex: 1.5; font-weight: 800;">🧮 Rozlicz w Kalkulatorze</button>
         </div>
     </div>
 </div>
@@ -31323,7 +31342,260 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
     });
 
 // --------------------------------------------------------
-    // TRYB "SERYJNE USG" NA JEDEN KCIUK (2 LISTY + FILTRY)
+    // POMOCNICZE FUNKCJE NAWIGACJI DO KARTY LECZENIA I KALKULATORA
+    // --------------------------------------------------------
+    function getTodayLocalISO() {
+        const now = new Date();
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, '0');
+        const dd = String(now.getDate()).padStart(2, '0');
+        return `${yyyy}-${mm}-${dd}`;
+    }
+
+    function openKartaLeczeniaSection() {
+        const anchor = document.getElementById('karta') || document.getElementById('klientSelect');
+        let targetSecId = 'karta';
+
+        if (anchor) {
+            const navMatches = document.querySelectorAll('[onclick*="showSection"]');
+            for (const navEl of navMatches) {
+                const m = (navEl.getAttribute('onclick') || '').match(/showSection\(\s*['"]([^'"]+)['"]\s*\)/);
+                if (m && m[1]) {
+                    const secContainer = document.getElementById(m[1]);
+                    if (secContainer && (secContainer === anchor || secContainer.contains(anchor))) {
+                        targetSecId = m[1];
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (typeof showSection === 'function') {
+            showSection(targetSecId);
+        }
+    }
+
+    async function fetchClientDocByName(clientName) {
+        if (!clientName || !currentUserProfile || !currentUserProfile['ID lecznicy']) {
+            return { nazwa: clientName };
+        }
+        try {
+            const snap = await db.collection('klienci')
+                .where('idLecznicy', '==', currentUserProfile['ID lecznicy'])
+                .where('nazwa', '==', clientName)
+                .limit(1)
+                .get();
+            if (!snap.empty) {
+                return { id: snap.docs[0].id, ...snap.docs[0].data() };
+            }
+        } catch (e) {}
+        return { nazwa: clientName };
+    }
+
+    function openCalculatorWithClient(clientName, preloadedClientData = null) {
+        if (!clientName) return;
+        if (typeof showSection === 'function') showSection('kalkulator');
+
+        setTimeout(async () => {
+            const clientData = preloadedClientData || await fetchClientDocByName(clientName);
+            const calcKlient = document.getElementById('calcKlientInput')
+                || document.querySelector('#kalkulator input[id*="Klient" i], #kalkulator input[placeholder*="klient" i]');
+
+            if (calcKlient) {
+                calcKlient.value = clientName;
+                calcKlient.dispatchEvent(new Event('input', { bubbles: true }));
+                calcKlient.dispatchEvent(new Event('change', { bubbles: true }));
+
+                setTimeout(() => {
+                    const parentBox = calcKlient.parentElement;
+                    if (parentBox) {
+                        const dropdownItems = parentBox.querySelectorAll('li, .autocomplete-item, .suggestion-item, [class*="suggest"] div');
+                        for (const item of dropdownItems) {
+                            if (getComputedStyle(item).display === 'none') continue;
+                            const mainTxt = (item.querySelector('strong, b')?.textContent || item.textContent || '').trim();
+                            if (mainTxt === clientName) {
+                                item.click();
+                                break;
+                            }
+                        }
+                    }
+                    calcKlient.blur();
+                }, 90);
+            }
+
+            const adresStr = clientData.adres || [clientData.ulica, clientData.kodPocztowy || clientData.kod, clientData.miejscowosc].filter(Boolean).join(' ').trim();
+            ['calcKlientAdres', 'calcAdresInput'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el && adresStr && !el.value) {
+                    el.value = adresStr;
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+            });
+            ['calcKlientNip', 'calcNipInput'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el && clientData.nip && !el.value) {
+                    el.value = clientData.nip;
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+            });
+        }, 280);
+    }
+
+    function getTreatmentRowsInCard() {
+        const allTrs = Array.from(document.querySelectorAll('#karta tbody tr'));
+        const treatmentTrs = [];
+        for (const tr of allTrs) {
+            if (tr.cells.length < 8) break; // Zatrzymaj przed wierszem "Potwierdzenie nabycia..."
+            treatmentTrs.push(tr);
+        }
+        return treatmentTrs;
+    }
+
+    function clearCardAllRows() {
+        document.querySelectorAll('#karta tbody tr').forEach(tr => {
+            if (tr.cells.length < 8) return;
+            tr.querySelectorAll('.vet-cow-hist-badge').forEach(b => b.remove());
+            for (let c = 1; c < tr.cells.length; c++) {
+                const cell = tr.cells[c];
+                const fields = cell.querySelectorAll('input, textarea, select');
+                if (fields.length > 0) {
+                    fields.forEach(f => {
+                        if (f.type === 'checkbox' || f.type === 'radio') f.checked = false;
+                        else f.value = '';
+                    });
+                } else {
+                    Array.from(cell.childNodes).forEach(node => {
+                        if (node.nodeType === Node.TEXT_NODE) node.textContent = '';
+                    });
+                }
+            }
+        });
+    }
+
+    function setCardCellValue(cell, val) {
+        if (!cell) return;
+        const field = cell.querySelector('input, textarea, select');
+        if (field) {
+            field.value = val;
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+        } else {
+            cell.textContent = val;
+        }
+    }
+
+    async function populateCardClientDetails(clientName, preloadedClientData = null) {
+        if (!clientName) return false;
+        const clientData = preloadedClientData || await fetchClientDocByName(clientName);
+        const klientEl = document.getElementById('klientSelect');
+        const currentCardClient = (klientEl?.value || klientEl?.textContent || '').trim();
+
+        if (currentCardClient && currentCardClient !== 'Kliknij, aby wybrać klienta...' && currentCardClient !== clientName) {
+            const hasExistingEntries = getTreatmentRowsInCard().some(tr => {
+                return getCellVal(tr.cells[1]) || getCellVal(tr.cells[3]) || getCellVal(tr.cells[4]);
+            });
+            if (hasExistingEntries) {
+                const ok = confirm(`W Karcie Leczenia są obecnie wpisy dla klienta „${currentCardClient}”.\n\nWyczyścić tabelę karty i przełączyć na „${clientName}”?`);
+                if (!ok) return false;
+                clearCardAllRows();
+            }
+        }
+
+        // Próba wywołania natywnego wyboru klienta w Karcie Leczenia (bez mignięcia modala)
+        if (klientEl && currentCardClient !== clientName) {
+            if (klientEl.tagName === 'SELECT') {
+                const opt = Array.from(klientEl.options).find(o => o.value.trim() === clientName || o.textContent.trim() === clientName);
+                if (opt) {
+                    klientEl.value = opt.value;
+                    klientEl.dispatchEvent(new Event('change', { bubbles: true }));
+                    klientEl.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+            } else {
+                const hiddenModalsBefore = Array.from(document.querySelectorAll('[id*="Modal"], [id*="modal"], .modal'))
+                    .filter(m => getComputedStyle(m).display === 'none');
+
+                klientEl.click();
+
+                const openedModal = hiddenModalsBefore.find(m => getComputedStyle(m).display !== 'none');
+                if (openedModal) {
+                    openedModal.style.opacity = '0';
+                    openedModal.style.pointerEvents = 'none';
+
+                    let matchedAndClicked = false;
+                    for (let attempt = 0; attempt < 6; attempt++) {
+                        const candidates = openedModal.querySelectorAll('[onclick], li, tr, .client-item, .klient-item, div[style*="cursor: pointer"], div[style*="cursor:pointer"]');
+                        for (const item of candidates) {
+                            if (item.querySelector('input, button.close')) continue;
+                            const primaryName = (item.querySelector('strong, b')?.textContent || '').trim();
+                            const firstLine = (item.textContent || '').split('\n')[0].trim();
+                            if (primaryName === clientName || firstLine === clientName) {
+                                item.click();
+                                matchedAndClicked = true;
+                                break;
+                            }
+                        }
+                        if (matchedAndClicked) break;
+                        await new Promise(r => setTimeout(r, 45));
+                    }
+
+                    openedModal.style.opacity = '';
+                    openedModal.style.pointerEvents = '';
+                    if (getComputedStyle(openedModal).display !== 'none') {
+                        openedModal.style.display = 'none';
+                    }
+                }
+            }
+        }
+
+        // Upewnienie się, że wszystkie pola nagłówka Karty Leczenia są uzupełnione
+        if (klientEl) {
+            if ('value' in klientEl && klientEl.value !== clientName) {
+                klientEl.value = clientName;
+            } else if (!('value' in klientEl) && klientEl.textContent.trim() !== clientName) {
+                klientEl.textContent = clientName;
+            }
+            klientEl.dispatchEvent(new Event('input', { bubbles: true }));
+            klientEl.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+
+        const adresStr = clientData.adres || [clientData.ulica, clientData.kodPocztowy || clientData.kod, clientData.miejscowosc].filter(Boolean).join(' ').trim();
+        ['adresKlienta', 'klientAdres', 'adresPosiadacza'].forEach(id => {
+            const el = document.getElementById(id);
+            if (!el || !adresStr) return;
+            if ('value' in el) {
+                el.value = adresStr;
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+            } else {
+                el.textContent = adresStr;
+            }
+        });
+
+        const stadoStr = (clientData.nrStada || clientData.numerStada || '').trim();
+        ['nrStada', 'kartaNrStada', 'numerStada'].forEach(id => {
+            const el = document.getElementById(id);
+            if (!el || !stadoStr) return;
+            if ('value' in el) {
+                el.value = stadoStr;
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+            } else {
+                el.textContent = stadoStr;
+            }
+        });
+
+        const todayISO = getTodayLocalISO();
+        ['dataWykonania', 'dataZgloszenia'].forEach(id => {
+            const dEl = document.getElementById(id);
+            if (dEl && 'value' in dEl && !dEl.value) {
+                dEl.value = todayISO;
+                dEl.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        });
+
+        return true;
+    }
+
+    // --------------------------------------------------------
+    // TRYB "SERYJNE USG" NA JEDEN KCIUK (2 LISTY + FILTRY + KARTA)
     // --------------------------------------------------------
     const usgModal = document.getElementById('serialUsgModal');
     const usgDueListEl = document.getElementById('serialUsgDueList');
@@ -31331,9 +31603,12 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
     const usgTagFilterEl = document.getElementById('serialUsgTagFilter');
     const usgLocFilterEl = document.getElementById('serialUsgLocFilter');
     const usgResetFiltersBtn = document.getElementById('serialUsgResetFiltersBtn');
+    const applyTreatToCardBtn = document.getElementById('applySerialUsgTreatToCardBtn');
+    const topTreatToCardBtn = document.getElementById('usgTopTreatToCardBtn');
 
     let usgLoadedCows = [];
     let usgSelectionsByCowId = {}; // { [cowId]: 'pregnant' | 'open' | 'treat' }
+    let usgCurrentClientData = null;
 
     function isCowDueForUsg(cow) {
         if (!cow || cow.type === 'byk') return false;
@@ -31374,12 +31649,18 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
         const elT = document.getElementById('usgCountTreat');
         const elTot = document.getElementById('usgCountTotal');
         const elBtn = document.getElementById('usgCalcBtnCount');
+        const elTreatBtnCnt = document.getElementById('usgTreatBtnCount');
 
         if (elP) elP.textContent = pregnant;
         if (elO) elO.textContent = open;
         if (elT) elT.textContent = treat;
         if (elTot) elTot.textContent = total;
         if (elBtn) elBtn.textContent = total;
+        if (elTreatBtnCnt) elTreatBtnCnt.textContent = treat;
+
+        if (applyTreatToCardBtn) {
+            applyTreatToCardBtn.style.opacity = treat > 0 ? '1' : '0.55';
+        }
 
         return { pregnant, open, treat, total };
     }
@@ -31507,6 +31788,7 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
 
         usgLoadedCows = [];
         usgSelectionsByCowId = {};
+        usgCurrentClientData = { nazwa: clientName };
         if (usgTagFilterEl) usgTagFilterEl.value = '';
         if (usgLocFilterEl) usgLocFilterEl.value = '';
         updateUsgCounters();
@@ -31523,7 +31805,11 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
                 .where("nazwa", "==", clientName)
                 .limit(1).get();
 
-            const nrStadaWet = !klientSnap.empty ? (klientSnap.docs[0].data().nrStada || '').trim() : '';
+            if (!klientSnap.empty) {
+                usgCurrentClientData = { id: klientSnap.docs[0].id, ...klientSnap.docs[0].data() };
+            }
+
+            const nrStadaWet = (usgCurrentClientData.nrStada || '').trim();
             const szukaneStada = nrStadaWet.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
 
             const konfigSnap = await db.collection("konfiguracja").where("Rola", "==", "klient").get();
@@ -31566,24 +31852,98 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
     document.getElementById('closeSerialUsgBtn')?.addEventListener('click', closeUsg);
     document.getElementById('cancelSerialUsgBtn')?.addEventListener('click', closeUsg);
 
-    document.getElementById('applySerialUsgToCalcBtn')?.addEventListener('click', () => {
-        const counts = updateUsgCounters();
-        const clientTitle = document.getElementById('serialUsgClientTitle')?.textContent || '';
+    async function transferUsgTreatCowsToCard() {
+        const treatCows = usgLoadedCows.filter(c => usgSelectionsByCowId[c.id] === 'treat');
+        if (treatCows.length === 0) {
+            if (typeof showToast === 'function') {
+                showToast('Zaznacz najpierw 💊 Leczenie przy przynajmniej jednej sztuce.', 'warning');
+            } else {
+                alert('Zaznacz najpierw „💊 Leczenie” przy przynajmniej jednej sztuce na liście USG.');
+            }
+            return;
+        }
+
+        const clientTitle = (document.getElementById('serialUsgClientTitle')?.textContent || '').trim();
         closeUsg();
-        if (typeof showSection === 'function') showSection('kalkulator');
+        openKartaLeczeniaSection();
+
+        await new Promise(r => setTimeout(r, 180));
+        const clientOk = await populateCardClientDetails(clientTitle, usgCurrentClientData);
+        if (!clientOk) return;
+
+        let trs = getTreatmentRowsInCard();
+        const existingTagKeys = new Set(
+            trs.map(tr => extractTagKey(getCellVal(tr.cells[1]))).filter(Boolean)
+        );
+
+        let firstInsertedRow = null;
+        let insertedCount = 0;
+
+        for (const cow of treatCows) {
+            const cowKey = extractTagKey(cow.tag || '');
+            if (cowKey && existingTagKeys.has(cowKey)) continue;
+
+            trs = getTreatmentRowsInCard();
+            let emptyRow = trs.find(tr => !getCellVal(tr.cells[1]) && !getCellVal(tr.cells[3]) && !getCellVal(tr.cells[4]));
+
+            if (!emptyRow && trs.length > 0) {
+                const lastTr = trs[trs.length - 1];
+                const cloned = lastTr.cloneNode(true);
+                cloned.querySelectorAll('.vet-cow-hist-badge').forEach(b => b.remove());
+                for (let c = 1; c < cloned.cells.length; c++) {
+                    cloned.cells[c].querySelectorAll('input, textarea').forEach(f => { f.value = ''; });
+                }
+                if (cloned.cells[0]) cloned.cells[0].textContent = `${trs.length + 1}.`;
+                lastTr.parentNode.insertBefore(cloned, lastTr.nextSibling);
+                emptyRow = cloned;
+            }
+
+            if (emptyRow) {
+                const rawTag = String(cow.tag || '').trim();
+                const typePrefix = cow.type === 'jalowka' ? 'Jałówka' : 'Krowa';
+                const descVal = /^(krowa|jałówka|jalowka|byk|cielę|ciele)/i.test(rawTag)
+                    ? rawTag
+                    : `${typePrefix} ${rawTag}`;
+
+                setCardCellValue(emptyRow.cells[1], descVal);
+                if (!getCellVal(emptyRow.cells[2])) {
+                    setCardCellValue(emptyRow.cells[2], '1');
+                }
+                if (cowKey) existingTagKeys.add(cowKey);
+                if (!firstInsertedRow) firstInsertedRow = emptyRow;
+                insertedCount++;
+            }
+        }
 
         setTimeout(() => {
-            const calcKlient = document.getElementById('calcKlientInput');
-            if (calcKlient && clientTitle) {
-                calcKlient.value = clientTitle;
-                calcKlient.dispatchEvent(new Event('input', { bubbles: true }));
+            refreshAllCardHistoryBadges();
+            const diagInput = firstInsertedRow?.cells[3]?.querySelector('input, textarea');
+            if (diagInput) diagInput.focus();
+            if (typeof showToast === 'function') {
+                showToast(`📋 Dodano do Karty Leczenia: ${insertedCount} szt. (${clientTitle})`, 'success');
             }
-            if (counts.total > 0 && typeof showToast === 'function') {
+        }, 120);
+    }
+
+    applyTreatToCardBtn?.addEventListener('click', transferUsgTreatCowsToCard);
+    topTreatToCardBtn?.addEventListener('click', transferUsgTreatCowsToCard);
+
+    document.getElementById('applySerialUsgToCalcBtn')?.addEventListener('click', () => {
+        const counts = updateUsgCounters();
+        const clientTitle = (document.getElementById('serialUsgClientTitle')?.textContent || '').trim();
+        closeUsg();
+        openCalculatorWithClient(clientTitle, usgCurrentClientData);
+
+        if (counts.total > 0 && typeof showToast === 'function') {
+            setTimeout(() => {
                 showToast(`Zbadano USG: ${counts.total} szt. (${counts.pregnant} cielnych, ${counts.open} pustych, ${counts.treat} leczenie).`, 'success');
-            }
-        }, 350);
+            }, 380);
+        }
     });
 
+    // --------------------------------------------------------
+    // WSTRZYKIWANIE PRZYCISKU "SERYJNE USG" W KALENDARZU
+    // --------------------------------------------------------
     const todayVisitList = document.getElementById('todayVisitList');
     if (todayVisitList) {
         const injectUsgBtns = async () => {
@@ -31634,6 +31994,100 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
         usgObs.observe(todayVisitList, { childList: true, subtree: true });
         setTimeout(injectUsgBtns, 500);
     }
+
+    // --------------------------------------------------------
+    // ZWYKŁA WIZYTA Z KALENDARZA: "OZNACZ JAKO ZROBIONE" -> KALKULATOR
+    // --------------------------------------------------------
+    const visitConfirmModal = document.getElementById('visitToCalcConfirmModal');
+    const visitConfirmText = document.getElementById('visitToCalcConfirmText');
+    const visitConfirmYesBtn = document.getElementById('visitToCalcYesBtn');
+    const visitConfirmNoBtn = document.getElementById('visitToCalcNoBtn');
+    let pendingVisitCalcClient = '';
+
+    function closeVisitConfirmModal() {
+        pendingVisitCalcClient = '';
+        if (visitConfirmModal) visitConfirmModal.style.display = 'none';
+    }
+
+    visitConfirmNoBtn?.addEventListener('click', closeVisitConfirmModal);
+    visitConfirmModal?.addEventListener('click', (ev) => {
+        if (ev.target === visitConfirmModal) closeVisitConfirmModal();
+    });
+    visitConfirmYesBtn?.addEventListener('click', () => {
+        const targetClient = pendingVisitCalcClient;
+        closeVisitConfirmModal();
+        if (targetClient) {
+            openCalculatorWithClient(targetClient);
+        }
+    });
+
+    function promptCalculatorForCompletedVisit(clientName) {
+        if (!clientName || !visitConfirmModal) return;
+        pendingVisitCalcClient = clientName;
+        if (visitConfirmText) {
+            visitConfirmText.innerHTML = `Czy chcesz od razu rozliczyć klienta <b style="color:#1b5e20;">${clientName}</b> w Kalkulatorze?`;
+        }
+        visitConfirmModal.style.display = 'flex';
+    }
+
+    document.addEventListener('click', (e) => {
+        const visitItem = e.target.closest('.visit-item');
+        if (visitItem) {
+            // Sprawdzenie, czy wizyta NIE była już wcześniej oznaczona jako wykonana
+            const infoEl = visitItem.querySelector('.visit-item-info');
+            const strongEl = visitItem.querySelector('.visit-item-info strong');
+            const alreadyDone =
+                visitItem.classList.contains('done') ||
+                visitItem.classList.contains('completed') ||
+                visitItem.classList.contains('zrobione') ||
+                parseFloat(getComputedStyle(visitItem).opacity || '1') < 0.75 ||
+                (infoEl && getComputedStyle(infoEl).textDecorationLine.includes('line-through')) ||
+                (strongEl && getComputedStyle(strongEl).textDecorationLine.includes('line-through'));
+
+            if (alreadyDone) return;
+
+            const cb = e.target.closest('input[type="checkbox"]');
+            if (cb && visitItem.contains(cb) && cb.checked) {
+                const cName = strongEl?.textContent?.trim() || '';
+                if (cName) setTimeout(() => promptCalculatorForCompletedVisit(cName), 180);
+                return;
+            }
+
+            const btn = e.target.closest('button, a, [role="button"]');
+            if (!btn || !visitItem.contains(btn) || btn.classList.contains('btn-serial-usg')) return;
+
+            const meta = [
+                btn.textContent || '',
+                btn.getAttribute('title') || '',
+                btn.getAttribute('aria-label') || '',
+                btn.getAttribute('onclick') || '',
+                btn.className || '',
+                btn.innerHTML || ''
+            ].join(' ').toLowerCase();
+
+            if (/edytuj|edit|usuń|usun|delete|trash|nawiguj|gps|map|zadzwoń|zadzwon|tel:|sms|seryjne|cofnij|przywróć|przywroc|niezrobion|niewykonan/.test(meta)) {
+                return;
+            }
+
+            if (/zrobion|wykonan|zakończ|zakoncz|ukończ|ukoncz|complete|done|bi-check|fa-check|✅|✔|☑/.test(meta)) {
+                const cName = strongEl?.textContent?.trim() || '';
+                if (cName) setTimeout(() => promptCalculatorForCompletedVisit(cName), 180);
+            }
+            return;
+        }
+
+        // Dodatkowa obsługa, gdyby przycisk "Oznacz jako zrobione" został kliknięty wewnątrz modala edycji wizyty
+        const modalBtn = e.target.closest('button');
+        if (modalBtn) {
+            const btnTxt = (modalBtn.textContent || '').toLowerCase();
+            if (btnTxt.includes('oznacz jako zrobione') || btnTxt.includes('oznacz jako wykonane')) {
+                const parentModal = modalBtn.closest('[id*="Modal"], [id*="modal"], .modal, form');
+                const cInp = parentModal?.querySelector('input[id*="Klient" i], input[id*="Client" i], select[id*="Klient" i]');
+                const cName = (cInp?.value || '').trim();
+                if (cName) setTimeout(() => promptCalculatorForCompletedVisit(cName), 180);
+            }
+        }
+    }, true);
 });
 </script>
 </script>
