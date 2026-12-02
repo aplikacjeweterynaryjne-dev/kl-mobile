@@ -30814,18 +30814,30 @@ if (celInput) {
     </div>
 </div>
 
-<!-- OKIENKO PYTANIA PO OZNACZENIU WIZYTY JAKO ZROBIONEJ -->
+<!-- OKIENKO WYBORU AKCJI PO OZNACZENIU WIZYTY JAKO ZREALIZOWANEJ -->
 <div id="visitToCalcConfirmModal" style="position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: none; z-index: 21600; justify-content: center; align-items: center;">
-    <div class="form-card" style="width: 92%; max-width: 400px; background: #fff; padding: 18px; border-radius: 12px; border-top: 5px solid #2e7d32; box-shadow: 0 10px 25px rgba(0,0,0,0.25); text-align: center;">
-        <h3 style="margin: 0 0 8px 0; color: #1b5e20; font-size: 17px;">✅ Wizyta oznaczona jako wykonana</h3>
-        <p id="visitToCalcConfirmText" style="font-size: 14px; color: #444; margin: 0 0 16px 0; line-height: 1.45;"></p>
-        <div style="display: flex; gap: 8px;">
-            <button type="button" class="btn ghost" id="visitToCalcNoBtn" style="flex: 1; font-weight: 700;">Nie teraz</button>
-            <button type="button" class="btn primary" id="visitToCalcYesBtn" style="flex: 1.5; font-weight: 800;">🧮 Rozlicz w Kalkulatorze</button>
+    <div class="form-card" style="width: 92%; max-width: 420px; height: auto; background: #fff; padding: 18px; border-radius: 12px; border-top: 5px solid #2e7d32; box-shadow: 0 10px 25px rgba(0,0,0,0.25); text-align: center;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <h3 style="margin: 0; color: #1b5e20; font-size: 17px;">✅ Wizyta zrealizowana</h3>
+            <button type="button" class="btn ghost small" id="visitToActionCloseXBtn" style="padding: 2px 8px;">✕</button>
+        </div>
+        <p id="visitToCalcConfirmText" style="font-size: 14px; color: #444; margin: 0 0 14px 0; line-height: 1.45;"></p>
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+            <button type="button" class="btn" id="visitGoToCalcBtn" style="width: 100%; background: #fff3e0; border: 1.5px solid #e67e22; color: #d35400; font-weight: 800; font-size: 15px; padding: 11px;">
+                🧮 Otwórz Kalkulator Wizyty
+            </button>
+            <button type="button" class="btn" id="visitGoToCardBtn" style="width: 100%; background: #e8f5e9; border: 1.5px solid #2e7d32; color: #1b5e20; font-weight: 800; font-size: 15px; padding: 11px;">
+                📝 Otwórz Kartę Leczenia
+            </button>
+            <button type="button" class="btn" id="visitGoToSwiBtn" style="width: 100%; background: #f3e5f5; border: 1.5px solid #8e44ad; color: #6a1b9a; font-weight: 800; font-size: 15px; padding: 11px;">
+                🐮 Wystaw Świadectwo Inseminacji
+            </button>
+            <button type="button" class="btn ghost" id="visitToCalcNoBtn" style="width: 100%; margin-top: 4px; font-weight: 700; font-size: 14px; padding: 9px;">
+                Nie teraz (zostań w kalendarzu)
+            </button>
         </div>
     </div>
 </div>
-
 <script>
 /* ======================================================== */
 /* ✅ ETAP 4: ZNACZNIK HISTORII W WIERSZU KARTY, GŁOS,      */
@@ -31991,96 +32003,196 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
         setTimeout(injectUsgBtns, 500);
     }
 
+   // --------------------------------------------------------
+    // OTWIERANIE KARTY ORAZ ŚWIADECTWA INSEMINACJI Z WPISANYM KLIENTEM
     // --------------------------------------------------------
-    // ZWYKŁA WIZYTA Z KALENDARZA: "OZNACZ JAKO ZROBIONE" -> KALKULATOR
+    async function openCardWithClientFromVisit(clientName) {
+        if (!clientName) return;
+        if (typeof showSection === 'function') {
+            showSection('karta');
+        } else {
+            openKartaLeczeniaSection();
+        }
+        const mModal = document.getElementById('metodaModal');
+        if (mModal) mModal.style.display = 'none';
+
+        await new Promise(r => setTimeout(r, 180));
+        const clientData = await fetchClientDocByName(clientName);
+        const ok = await populateCardClientDetails(clientName, clientData);
+        if (!ok) return;
+
+        // Synchronizuj też Krok 1 formularza na wypadek przełączenia w tryb formularza
+        const fKlient = document.getElementById('formKlient');
+        const fAdres = document.getElementById('formAdres');
+        const fStado = document.getElementById('formNrStada');
+        if (fKlient) fKlient.value = clientName;
+        if (fAdres) fAdres.value = document.getElementById('adresKlienta')?.textContent || clientData.adres || '';
+        if (fStado) fStado.value = document.getElementById('nrStada')?.textContent || clientData.nrStada || '';
+
+        setTimeout(refreshAllCardHistoryBadges, 120);
+    }
+
+    async function openSwiadectwoWithClient(clientName) {
+        if (!clientName) return;
+        if (typeof showSection === 'function') {
+            showSection('swiadectwo');
+        }
+
+        await new Promise(r => setTimeout(r, 200));
+        const clientData = await fetchClientDocByName(clientName);
+        const swiInput = document.getElementById('swiKlientInput');
+
+        if (swiInput) {
+            const hiddenModalsBefore = Array.from(document.querySelectorAll('[id*="Modal"], [id*="modal"], .product-search-modal, .modal'))
+                .filter(m => getComputedStyle(m).display === 'none');
+
+            swiInput.click();
+
+            const openedModal = hiddenModalsBefore.find(m => getComputedStyle(m).display !== 'none');
+            if (openedModal) {
+                openedModal.style.opacity = '0';
+                openedModal.style.pointerEvents = 'none';
+
+                let matched = false;
+                for (let attempt = 0; attempt < 15; attempt++) {
+                    const items = openedModal.querySelectorAll('.client-search-item, [onclick], li, div[style*="cursor: pointer"], div[style*="cursor:pointer"]');
+                    for (const item of items) {
+                        if (item.querySelector('input, button')) continue;
+                        const strongTxt = (item.querySelector('strong, b')?.textContent || '').trim();
+                        const firstLine = (item.textContent || '').split('\n')[0].trim();
+                        if (strongTxt === clientName || firstLine === clientName) {
+                            item.click();
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if (matched) break;
+                    await new Promise(r => setTimeout(r, 55));
+                }
+
+                openedModal.style.opacity = '';
+                openedModal.style.pointerEvents = '';
+                if (getComputedStyle(openedModal).display !== 'none') {
+                    openedModal.style.display = 'none';
+                }
+            }
+
+            if (swiInput.value.trim() !== clientName) {
+                swiInput.value = clientName;
+                swiInput.dispatchEvent(new Event('input', { bubbles: true }));
+                swiInput.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        }
+
+        const adresEl = document.getElementById('swiKlientAdres');
+        const stadoEl = document.getElementById('swiKlientStado');
+        const adresStr = clientData.adres || [clientData.ulica, clientData.kodPocztowy || clientData.kod, clientData.miejscowosc].filter(Boolean).join(' ').trim();
+
+        if (adresEl && (!adresEl.textContent.trim() || adresEl.textContent.trim() === '...') && adresStr) {
+            adresEl.textContent = adresStr;
+        }
+        if (stadoEl && (!stadoEl.textContent.trim() || stadoEl.textContent.trim() === '...') && clientData.nrStada) {
+            stadoEl.textContent = clientData.nrStada;
+        }
+    }
+
+    // --------------------------------------------------------
+    // WIZYTA Z KALENDARZA: "ZREALIZOWANA" -> WYBÓR DALSZEJ AKCJI
     // --------------------------------------------------------
     const visitConfirmModal = document.getElementById('visitToCalcConfirmModal');
     const visitConfirmText = document.getElementById('visitToCalcConfirmText');
-    const visitConfirmYesBtn = document.getElementById('visitToCalcYesBtn');
+    const visitGoToCalcBtn = document.getElementById('visitGoToCalcBtn');
+    const visitGoToCardBtn = document.getElementById('visitGoToCardBtn');
+    const visitGoToSwiBtn = document.getElementById('visitGoToSwiBtn');
     const visitConfirmNoBtn = document.getElementById('visitToCalcNoBtn');
-    let pendingVisitCalcClient = '';
+    const visitCloseXBtn = document.getElementById('visitToActionCloseXBtn');
+    let pendingVisitClientName = '';
 
     function closeVisitConfirmModal() {
-        pendingVisitCalcClient = '';
+        pendingVisitClientName = '';
         if (visitConfirmModal) visitConfirmModal.style.display = 'none';
     }
 
     visitConfirmNoBtn?.addEventListener('click', closeVisitConfirmModal);
+    visitCloseXBtn?.addEventListener('click', closeVisitConfirmModal);
     visitConfirmModal?.addEventListener('click', (ev) => {
         if (ev.target === visitConfirmModal) closeVisitConfirmModal();
     });
-    visitConfirmYesBtn?.addEventListener('click', () => {
-        const targetClient = pendingVisitCalcClient;
+
+    visitGoToCalcBtn?.addEventListener('click', () => {
+        const targetClient = pendingVisitClientName;
         closeVisitConfirmModal();
-        if (targetClient) {
-            openCalculatorWithClient(targetClient);
-        }
+        if (targetClient) openCalculatorWithClient(targetClient);
     });
 
-    function promptCalculatorForCompletedVisit(clientName) {
+    visitGoToCardBtn?.addEventListener('click', () => {
+        const targetClient = pendingVisitClientName;
+        closeVisitConfirmModal();
+        if (targetClient) openCardWithClientFromVisit(targetClient);
+    });
+
+    visitGoToSwiBtn?.addEventListener('click', () => {
+        const targetClient = pendingVisitClientName;
+        closeVisitConfirmModal();
+        if (targetClient) openSwiadectwoWithClient(targetClient);
+    });
+
+    function promptActionForCompletedVisit(clientName) {
         if (!clientName || !visitConfirmModal) return;
-        pendingVisitCalcClient = clientName;
+        pendingVisitClientName = clientName;
         if (visitConfirmText) {
-            visitConfirmText.innerHTML = `Czy chcesz od razu rozliczyć klienta <b style="color:#1b5e20;">${clientName}</b> w Kalkulatorze?`;
+            visitConfirmText.innerHTML = `Dokąd chcesz przenieść klienta <b style="color:#1b5e20;">${clientName}</b>?`;
         }
         visitConfirmModal.style.display = 'flex';
     }
 
     document.addEventListener('click', (e) => {
+        // 1. Kliknięcie szybkiego przycisku zmiany statusu na kafelku wizyty w Kalendarzu
         const visitItem = e.target.closest('.visit-item');
         if (visitItem) {
-            // Sprawdzenie, czy wizyta NIE była już wcześniej oznaczona jako wykonana
-            const infoEl = visitItem.querySelector('.visit-item-info');
-            const strongEl = visitItem.querySelector('.visit-item-info strong');
             const alreadyDone =
+                visitItem.dataset.status === 'Zrealizowana' ||
                 visitItem.classList.contains('done') ||
                 visitItem.classList.contains('completed') ||
-                visitItem.classList.contains('zrobione') ||
-                parseFloat(getComputedStyle(visitItem).opacity || '1') < 0.75 ||
-                (infoEl && getComputedStyle(infoEl).textDecorationLine.includes('line-through')) ||
-                (strongEl && getComputedStyle(strongEl).textDecorationLine.includes('line-through'));
+                parseFloat(getComputedStyle(visitItem).opacity || '1') < 0.75;
 
             if (alreadyDone) return;
 
-            const cb = e.target.closest('input[type="checkbox"]');
-            if (cb && visitItem.contains(cb) && cb.checked) {
+            const strongEl = visitItem.querySelector('.visit-item-info strong');
+            const quickStatusBtn = e.target.closest('.btn-quick-status');
+            if (quickStatusBtn && visitItem.contains(quickStatusBtn)) {
                 const cName = strongEl?.textContent?.trim() || '';
-                if (cName) setTimeout(() => promptCalculatorForCompletedVisit(cName), 180);
+                if (cName) setTimeout(() => promptActionForCompletedVisit(cName), 180);
                 return;
             }
 
             const btn = e.target.closest('button, a, [role="button"]');
-            if (!btn || !visitItem.contains(btn) || btn.classList.contains('btn-serial-usg')) return;
+            if (!btn || !visitItem.contains(btn) || btn.classList.contains('btn-serial-usg') || btn.classList.contains('btn-edit-visit')) return;
 
             const meta = [
                 btn.textContent || '',
                 btn.getAttribute('title') || '',
-                btn.getAttribute('aria-label') || '',
-                btn.getAttribute('onclick') || '',
-                btn.className || '',
-                btn.innerHTML || ''
+                btn.className || ''
             ].join(' ').toLowerCase();
 
-            if (/edytuj|edit|usuń|usun|delete|trash|nawiguj|gps|map|zadzwoń|zadzwon|tel:|sms|seryjne|cofnij|przywróć|przywroc|niezrobion|niewykonan/.test(meta)) {
+            if (/edytuj|usuń|usun|delete|nawiguj|gps|map|zadzwoń|zadzwon|tel:|sms|seryjne|cofnij/.test(meta)) {
                 return;
             }
 
-            if (/zrobion|wykonan|zakończ|zakoncz|ukończ|ukoncz|complete|done|bi-check|fa-check|✅|✔|☑/.test(meta)) {
+            if (/zrealiz|zrobion|wykonan|zakończ|zakoncz|complete|done|✅|✔|☑/.test(meta)) {
                 const cName = strongEl?.textContent?.trim() || '';
-                if (cName) setTimeout(() => promptCalculatorForCompletedVisit(cName), 180);
+                if (cName) setTimeout(() => promptActionForCompletedVisit(cName), 180);
             }
             return;
         }
 
-        // Dodatkowa obsługa, gdyby przycisk "Oznacz jako zrobione" został kliknięty wewnątrz modala edycji wizyty
-        const modalBtn = e.target.closest('button');
-        if (modalBtn) {
-            const btnTxt = (modalBtn.textContent || '').toLowerCase();
-            if (btnTxt.includes('oznacz jako zrobione') || btnTxt.includes('oznacz jako wykonane')) {
-                const parentModal = modalBtn.closest('[id*="Modal"], [id*="modal"], .modal, form');
-                const cInp = parentModal?.querySelector('input[id*="Klient" i], input[id*="Client" i], select[id*="Klient" i]');
-                const cName = (cInp?.value || '').trim();
-                if (cName) setTimeout(() => promptCalculatorForCompletedVisit(cName), 180);
+        // 2. Zapis wizyty ze statusem "Zrealizowana" z poziomu modala edycji wizyty (#visitFormModal)
+        const saveVisitBtn = e.target.closest('#saveVisitBtn');
+        if (saveVisitBtn) {
+            const statusVal = document.getElementById('visitFormStatus')?.value || '';
+            const cName = (document.getElementById('visitFormKlient')?.value || '').trim();
+            if (statusVal === 'Zrealizowana' && cName) {
+                setTimeout(() => promptActionForCompletedVisit(cName), 220);
             }
         }
     }, true);
