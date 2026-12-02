@@ -757,8 +757,6 @@ function getActiveWithdrawalBadge(animal) {
     return '';
 }
 
-// --- NOWA LOGIKA STATUSÓW ---
-function getDetailedStatus(a) {
 
 // --- NOWA LOGIKA STATUSÓW ---
 function getDetailedStatus(a) {
