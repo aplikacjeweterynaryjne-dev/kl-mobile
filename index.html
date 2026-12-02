@@ -5642,13 +5642,13 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
 
     <div class="calc-steps-nav">
         <div class="step-indicator active" id="indSwi1">1. Posiadacz</div>
-        <div class="step-indicator" id="indSwi2">2. Krowa</div>
+        <div class="step-indicator" id="indSwi2">2. Krowy</div>
         <div class="step-indicator" id="indSwi3">3. Buhaj</div>
         <div class="step-indicator" id="indSwi4">4. Zabieg</div>
         <div class="step-indicator" id="indSwi5">5. Finał</div>
     </div>
 
-<div id="swiStep1" class="calc-step active">
+    <div id="swiStep1" class="calc-step active">
         <div style="background: #f7f7f7; padding: 15px; border-radius: 8px; border: 1px solid #eee;">
             <div class="form-row">
                 <label>Klient (Posiadacz samicy):</label>
@@ -5663,14 +5663,27 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
             </div>
         </div>
         <div class="step-actions" style="text-align: right; margin-top: 20px;">
-            <button class="btn primary" onclick="goToSwiStep(2)">Dalej ➜</button>
+            <button type="button" class="btn primary" onclick="goToSwiStep(2)">Dalej ➜</button>
         </div>
     </div>
 
-<div id="swiStep2" class="calc-step">
+    <div id="swiStep2" class="calc-step">
+        <!-- ZBIORCZY WYBIERAK ZE STADA HODOWCY (widoczny gdy klient ma Panel Hodowcy) -->
+        <div id="swiHerdMultiPickerBox" style="display: none; background: #f4fbf5; padding: 12px; border-radius: 10px; border: 1px solid #b7dfb9; margin-bottom: 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap;">
+                <strong style="color: #1b5e20; font-size: 14px;">📋 Szybki wybór ze stada (Inseminacja zbiorcza):</strong>
+                <span id="swiHerdSelectedCounterBadge" style="background: #2e7d32; color: #fff; font-size: 12px; font-weight: 800; padding: 3px 9px; border-radius: 12px;">Wybrano: 0</span>
+            </div>
+            <input type="search" id="swiHerdPickerSearch" placeholder="🔍 Filtruj po kolczyku lub nr stanowiska..." oninput="renderSwiHerdMultiPicker()" style="width: 100%; padding: 8px 10px; font-size: 14px; border: 1px solid #9ccc9c; border-radius: 7px; background: #fff; box-sizing: border-box; margin-bottom: 8px;">
+            <div id="swiHerdPickerList" style="max-height: 210px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; padding-right: 2px;"></div>
+        </div>
+
+        <!-- POJEDYNCZA SZTUKA / RĘCZNE DOPISYWANIE -->
         <div style="background: #f0f8ff; padding: 15px; border-radius: 8px; border: 1px solid #bcd;">
-            
-            <!-- ✅ Szukanie po stanowisku / lokalizacji z panelu klienta -->
+            <div style="font-size: 12.5px; font-weight: 700; color: #1565c0; margin-bottom: 8px;">
+                ✍️ Wpisz sztukę (dla 1 szt. możesz od razu kliknąć „Dalej ➜”, dla wielu kliknij „➕ Dodaj do listy”):
+            </div>
+
             <div class="form-row" id="swiLocationSearchRow" style="display: none; background: #e8f5e9; padding: 10px; border-radius: 6px; border: 1px solid #c8e6c9; margin-bottom: 12px;">
                 <label style="color: #2e7d32; font-size: 14px;">📍 Szukaj krowy po stanowisku / lokalizacji:</label>
                 <div style="display: flex; gap: 8px; align-items: center;">
@@ -5683,7 +5696,7 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
             <div class="form-row">
                 <label>Nr kolczyka krowy:</label>
                 <div style="display: flex; gap: 8px; align-items: center;">
-                    <input type="text" id="swiKolczykInput" list="swiKolczykiList" placeholder="Wybierz z listy lub wpisz..." oninput="checkSwiCowCardAvailability()" style="flex: 1;">
+                    <input type="text" id="swiKolczykInput" list="swiKolczykiList" placeholder="Wybierz z listy lub wpisz..." oninput="handleSwiSingleTagInput()" style="flex: 1;">
                     <button type="button" id="swiViewCowCardBtn" class="btn primary small" style="display: none; background-color: #2980b9; border-color: #2471a3; margin: 0; white-space: nowrap; height: 42px; font-weight: bold;" onclick="openCowCardInOverlay()">🐄 Karta</button>
                 </div>
                 <datalist id="swiKolczykiList"></datalist>
@@ -5691,37 +5704,65 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
 
             <div class="form-row">
                 <label>Nazwa krowy, rasa:</label>
-                <input type="text" id="swiNazwaRasaInput" placeholder="np. Krasula (HO)">
+                <input type="text" id="swiNazwaRasaInput" placeholder="np. HO, MM, Krasula (HO)">
             </div>
             <div class="form-row">
                 <label>Data ostatniego wycielenia:</label>
                 <input type="date" id="swiOstWycielenieInput">
             </div>
+
+            <button type="button" class="btn small" onclick="addManualCowToSwiBatch()" style="width: 100%; background: #e3f2fd; border: 1.5px solid #2980b9; color: #0d47a1; font-weight: 800; padding: 10px; font-size: 14px; margin-top: 4px;">
+                ➕ Dodaj sztukę do listy zbiorczej
+            </button>
         </div>
+
+        <!-- LISTA WYBRANYCH KRÓW DO ZBIORCZEJ INSEMINACJI -->
+        <div id="swiSelectedCowsBox" style="display: none; margin-top: 14px; background: #fff; border: 1.5px solid #2e7d32; border-radius: 10px; padding: 12px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <strong style="color: #1b5e20; font-size: 14.5px;">✅ Wybrane sztuki (<span id="swiSelectedCowsCount">0</span>):</strong>
+                <button type="button" class="btn ghost small" onclick="clearSwiBatchCows()" style="padding: 3px 8px; font-size: 12px; color: #c0392b; border-color: #ef9a9a;">Wyczyść listę</button>
+            </div>
+            <div id="swiSelectedCowsList" style="display: flex; flex-direction: column; gap: 8px;"></div>
+        </div>
+
         <div class="step-actions" style="display: flex; justify-content: space-between; margin-top: 20px;">
-            <button class="btn ghost" onclick="goToSwiStep(1)">⬅ Wróć</button>
-            <button class="btn primary" onclick="goToSwiStep(3)">Dalej ➜</button>
+            <button type="button" class="btn ghost" onclick="goToSwiStep(1)">⬅ Wróć</button>
+            <button type="button" class="btn primary" id="swiStep2NextBtn" onclick="goToSwiStep(3)">Dalej ➜</button>
         </div>
     </div>
 
     <div id="swiStep3" class="calc-step">
         <div style="background: #fff3e0; padding: 15px; border-radius: 8px; border: 1px solid #ffe0b2;">
             <div class="form-row">
-                <label>Wybierz nasienie z magazynu:</label>
+                <label style="color: #d35400;">🧬 Główny buhaj z magazynu (domyślny dla wybranych krów):</label>
                 <select id="swiBuhajSelect" style="width:100%; padding:8px; font-size:16px;">
                     <option value="">-- Wybierz buhaja --</option>
                 </select>
             </div>
             <hr style="margin: 15px 0;">
-            <div class="form-row"><label>Nazwa buhaja, rasa</label><input type="text" id="swiBuhajNazwa"></div>
+            <div class="form-row"><label>Nazwa buhaja, rasa</label><input type="text" id="swiBuhajNazwa" oninput="updateSwiStockSummaryUI()"></div>
             <div class="form-row"><label>Numer identyfikacyjny</label><input type="text" id="swiBuhajNrIdent"></div>
             <div class="form-row"><label>Numer weterynaryjny prod.</label><input type="text" id="swiBuhajNrWet"></div>
             <div class="form-row"><label>Data produkcji nasienia</label><input type="date" id="swiBuhajDataProd"></div>
             <div class="form-row"><label>Dostawca nasienia</label><input type="text" id="swiBuhajDostawca"></div>
         </div>
+
+        <!-- INDYWIDUALNA PODMIANA NASIENIA DLA POSZCZEGÓLNYCH KRÓW (gdy > 1 krowa) -->
+        <div id="swiBatchBullsBox" style="display: none; margin-top: 14px; background: #fff; border: 1px solid #dcdcdc; border-left: 4px solid #8e44ad; border-radius: 8px; padding: 12px;">
+            <div style="font-weight: 800; font-size: 14px; color: #6a1b9a; margin-bottom: 4px;">
+                🐄 Nasienie dla poszczególnych krów:
+            </div>
+            <div style="font-size: 12px; color: #666; margin-bottom: 10px;">
+                Domyślnie wszystkie sztuki mają przypisanego <b>Głównego buhaja</b>. Zmień tylko przy tych krowach, u których użyto innego nasienia (np. mięsnego).
+            </div>
+            <div id="swiBatchBullsList" style="display: flex; flex-direction: column; gap: 8px;"></div>
+        </div>
+
+        <div id="swiBatchStockSummary" style="margin-top: 12px; padding: 9px 12px; border-radius: 8px; background: #f4f7f6; border: 1px solid #ddd; font-size: 12.5px; color: #333;"></div>
+
         <div class="step-actions" style="display: flex; justify-content: space-between; margin-top: 20px;">
-            <button class="btn ghost" onclick="goToSwiStep(2)">⬅ Wróć</button>
-            <button class="btn primary" onclick="goToSwiStep(4)">Dalej ➜</button>
+            <button type="button" class="btn ghost" onclick="goToSwiStep(2)">⬅ Wróć</button>
+            <button type="button" class="btn primary" onclick="goToSwiStep(4)">Dalej ➜</button>
         </div>
     </div>
 
@@ -5729,28 +5770,43 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
         <div style="background: #e8f5e9; padding: 15px; border-radius: 8px; border: 1px solid #c8e6c9;">
             <div class="form-row">
                 <label>Data zabiegu:</label>
-                <input type="date" id="swiDataZabieguInput" onchange="calcSwiDates()">
+                <input type="date" id="swiDataZabieguInput" onchange="handleSwiDateChange()">
             </div>
-            <div class="form-row">
-                <label>Numer zabiegu:</label>
-                <div style="display: flex; gap: 10px; align-items: center;">
-                    <select id="swiNrZabieguSelect" style="flex:1; padding:8px; font-size:16px; font-weight:bold;">
-                        <option value="1">1</option>
-                        <option value="2">2</option>
-                        <option value="3">3 i kolejne</option>
-                    </select>
-                    <button class="btn small" onclick="autoCalcZabieg()" title="Oblicz na podst. archiwum" style="background:#27ae60; color:white;">🔄 Automat</button>
+
+            <!-- WIDOK POJEDYNCZEJ SZTUKI -->
+            <div id="swiSingleProcBox">
+                <div class="form-row">
+                    <label>Numer zabiegu:</label>
+                    <div style="display: flex; gap: 10px; align-items: center;">
+                        <select id="swiNrZabieguSelect" onchange="syncSingleProcToBatch()" style="flex:1; padding:8px; font-size:16px; font-weight:bold;">
+                            <option value="1">1</option>
+                            <option value="2">2</option>
+                            <option value="3">3 i kolejne</option>
+                        </select>
+                        <button type="button" class="btn small" onclick="autoCalcZabieg()" title="Oblicz na podst. archiwum" style="background:#27ae60; color:white;">🔄 Automat</button>
+                    </div>
+                    <small style="color:#666;">Automat szuka kryć tej krowy (ost. 180 dni).</small>
                 </div>
-                <small style="color:#666;">Automat szuka kryć tej krowy (ost. 180 dni).</small>
+                <div class="form-row">
+                    <label>Reinseminacja:</label>
+                    <select id="swiInseminacjaSelect" onchange="syncSingleProcToBatch()" style="width:100%; padding:8px; font-size:16px;">
+                        <option value="Nie" selected>Nie</option>
+                        <option value="Tak">Tak</option>
+                    </select>
+                </div>
             </div>
-            <div class="form-row">
-                <label>Reinseminacja:</label>
-                <select id="swiInseminacjaSelect" style="width:100%; padding:8px; font-size:16px;">
-                    <option value="Nie" selected>Nie</option>
-                    <option value="Tak">Tak</option>
-                </select>
+
+            <!-- WIDOK WIELU SZTUK (INSEMINACJA ZBIORCZA) -->
+            <div id="swiBatchProcBox" style="display: none; margin-top: 10px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap;">
+                    <strong style="font-size: 13.5px; color: #1b5e20;">Parametry zabiegu dla poszczególnych sztuk:</strong>
+                    <button type="button" class="btn small" onclick="autoCalcZabieg(true)" style="background: #27ae60; color: #fff; font-weight: 700; font-size: 12px;">
+                        🔄 Automat dla wszystkich (180 dni)
+                    </button>
+                </div>
+                <div id="swiBatchProcList" style="display: flex; flex-direction: column; gap: 6px;"></div>
             </div>
-            
+
             <hr style="margin: 15px 0;">
             <h4 style="margin:0 0 10px 0; color:#2e7d32;">Prognozy:</h4>
             <div style="font-size: 15px; line-height: 1.6;">
@@ -5760,31 +5816,35 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
             </div>
         </div>
         <div class="step-actions" style="display: flex; justify-content: space-between; margin-top: 20px;">
-            <button class="btn ghost" onclick="goToSwiStep(3)">⬅ Wróć</button>
-            <button class="btn primary" onclick="goToSwiStep(5)">Podsumowanie ➜</button>
+            <button type="button" class="btn ghost" onclick="goToSwiStep(3)">⬅ Wróć</button>
+            <button type="button" class="btn primary" onclick="goToSwiStep(5)">Podsumowanie ➜</button>
         </div>
     </div>
 
     <div id="swiStep5" class="calc-step">
         <h3 style="text-align: center;">Podsumowanie</h3>
         <div style="background: #fdfdfd; padding: 15px; border-radius: 8px; border: 1px solid #ccc; text-align: center;">
-            <div style="font-size: 14px; color: #555;">Nr Zaświadczenia:</div>
-            <div id="swiNrDokumentuDisplay" style="font-size: 22px; font-weight: 800; color: #2c3e50; margin: 10px 0;">GENEROWANIE...</div>
+            <div id="swiNrDokumentuLabel" style="font-size: 14px; color: #555;">Nr Zaświadczenia:</div>
+            <div id="swiNrDokumentuDisplay" style="font-size: 20px; font-weight: 800; color: #2c3e50; margin: 10px 0;">GENEROWANIE...</div>
+            <div id="swiFinalSummaryList" style="text-align: left; margin-top: 10px; border-top: 1px dashed #ddd; padding-top: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px;"></div>
         </div>
 
         <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 20px;">
-            <button class="btn" style="width: 100%; background: #e3f2fd; border-color: #bbdefb; font-size: 18px; padding: 10px; color: #0d47a1; font-weight: bold;" onclick="goToCalcFromSwiadectwo()">
+            <button type="button" class="btn" style="width: 100%; background: #e3f2fd; border-color: #bbdefb; font-size: 18px; padding: 10px; color: #0d47a1; font-weight: bold;" onclick="goToCalcFromSwiadectwo()">
                 🧮 Rozlicz w Kalkulatorze
             </button>
-            <button class="btn" style="width: 100%; background: #dcdcdc; font-size: 18px; padding: 10px;" onclick="previewSwiadectwo()">
-                🧾 Podgląd (Wydruk 110mm)
+            <button type="button" class="btn" style="width: 100%; background: #dcdcdc; font-size: 18px; padding: 10px;" onclick="previewSwiadectwo()">
+                🧾 Podgląd / Wydruk (110mm)
             </button>
-            <button class="btn primary" style="width: 100%; font-size: 22px; padding: 15px;" onclick="saveSwiadectwo()">
+            <button type="button" id="swiSaveMainBtn" class="btn primary" style="width: 100%; font-size: 20px; padding: 15px;" onclick="saveSwiadectwo()">
                 💾 ZAPISZ W ARCHIWUM
+            </button>
+            <button type="button" id="swiStartNewAfterSaveBtn" class="btn" style="display: none; width: 100%; background: #34495e; color: #fff; font-size: 16px; padding: 12px; font-weight: 700;" onclick="initSwiadectwoWizard()">
+                ➕ Rozpocznij nowe świadectwo (Wyczyść)
             </button>
         </div>
         <div class="step-actions" style="text-align: left; margin-top: 20px;">
-            <button class="btn ghost" onclick="goToSwiStep(4)">⬅ Wróć do edycji</button>
+            <button type="button" class="btn ghost" id="swiBackFromStep5Btn" onclick="goToSwiStep(4)">⬅ Wróć do edycji</button>
         </div>
     </div>
 </div>
@@ -28396,15 +28456,58 @@ async function saveSemenDetails() {
 
 let currentSwiData = { nextCounter: 1, currentMonth: 1, currentYear: 2026, initials: "" };
 
+// --- STAN ZBIORCZEJ INSEMINACJI ---
+let swiBatchCows = [];               // Lista wybranych krów w bieżącej sesji
+let lastLoadedSwiClient = '';        // Ostatnio załadowany klient (zapobiega przypadkowemu resetowi)
+let lastSavedSwiBatch = null;        // Zapisana paczka świadectw (do wielokrotnego wydruku bez duplikatów)
+let currentTagFetchId = 0;
+let currentSwiClientUid = null;      // UID hodowcy (jeśli ma panel klienta)
+let currentSwiClientAnimals = [];    // Pełna lista sztuk hodowcy (z lokalizacjami)
+
+function escSwiHtml(val) {
+    return String(val || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function createSwiCowEntry({ tag, rasa = '', wycielenie = '', animalId = null, location = '' }) {
+    return {
+        uidKey: 'swicow_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        animalId: animalId || null,
+        tag: String(tag || '').trim().toUpperCase(),
+        rasa: String(rasa || '').trim(),
+        wycielenie: wycielenie || '',
+        location: location || '',
+        bullMode: 'main', // 'main' | 'magazyn' | 'custom'
+        semenId: '',
+        customBull: {
+            nazwa: '',
+            nrIdent: '',
+            nrWet: '',
+            dataProd: '',
+            dostawca: ''
+        },
+        showBullDetails: false,
+        nrZabiegu: '1',
+        reinseminacja: 'Nie',
+        histCount180: null,
+        autoCalcDate: ''
+    };
+}
+
 function initSwiadectwoWizard() {
-    goToSwiStep(1);
-    
-    // ✅ Wymuś załadowanie magazynu, jeśli lista jest pusta
-    if (!currentSemenData || currentSemenData.pozycje.length === 0) {
+    swiBatchCows = [];
+    lastLoadedSwiClient = '';
+    lastSavedSwiBatch = null;
+    currentSwiClientUid = null;
+    currentSwiClientAnimals = [];
+
+    if (!currentSemenData || !currentSemenData.pozycje || currentSemenData.pozycje.length === 0) {
         if (typeof loadSemenData === 'function') loadSemenData();
     }
-    
-    // ✅ Wstaw dzisiejszą datę idealnie w formacie YYYY-MM-DD
+
     const dateInput = document.getElementById('swiDataZabieguInput');
     if (dateInput) {
         const d = new Date();
@@ -28413,55 +28516,109 @@ function initSwiadectwoWizard() {
     }
     calcSwiDates();
 
+    // Reset pól formularza
+    ['swiKolczykInput', 'swiNazwaRasaInput', 'swiOstWycielenieInput', 'swiLocationInput',
+     'swiBuhajNazwa', 'swiBuhajNrIdent', 'swiBuhajNrWet', 'swiBuhajDataProd', 'swiBuhajDostawca'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+    if (document.getElementById('swiNrZabieguSelect')) document.getElementById('swiNrZabieguSelect').value = '1';
+    if (document.getElementById('swiInseminacjaSelect')) document.getElementById('swiInseminacjaSelect').value = 'Nie';
+    if (document.getElementById('swiHerdPickerSearch')) document.getElementById('swiHerdPickerSearch').value = '';
+    if (document.getElementById('swiHerdMultiPickerBox')) document.getElementById('swiHerdMultiPickerBox').style.display = 'none';
+    if (document.getElementById('swiLocationSearchRow')) document.getElementById('swiLocationSearchRow').style.display = 'none';
+    if (document.getElementById('swiOpenClientPanelBtn')) document.getElementById('swiOpenClientPanelBtn').style.display = 'none';
+    if (document.getElementById('swiViewCowCardBtn')) document.getElementById('swiViewCowCardBtn').style.display = 'none';
+    if (document.getElementById('swiLocationMatchInfo')) document.getElementById('swiLocationMatchInfo').textContent = '';
+
+    resetSwiSaveButtonsUI();
+    renderSwiSelectedCowsList();
+
     const klientInp = document.getElementById('swiKlientInput');
-    if(klientInp) {
+    if (klientInp) {
         klientInp.value = '';
-        document.getElementById('swiKlientAdres').textContent = "...";
-        document.getElementById('swiKlientStado').textContent = "...";
-        klientInp.onclick = (e) => { e.preventDefault(); openUniversalClientModal(klientInp); };
-        
-        klientInp.addEventListener('input', () => {
-            const val = klientInp.value;
+        if (document.getElementById('swiKlientAdres')) document.getElementById('swiKlientAdres').textContent = '...';
+        if (document.getElementById('swiKlientStado')) document.getElementById('swiKlientStado').textContent = '...';
+
+        klientInp.onclick = (e) => {
+            e.preventDefault();
+            if (typeof openUniversalClientModal === 'function') openUniversalClientModal(klientInp);
+        };
+
+        klientInp.oninput = () => {
+            const val = klientInp.value.trim();
             const dlist = document.getElementById('klientList');
-            if(dlist) {
+            if (dlist) {
                 const opt = Array.from(dlist.options).find(o => o.value === val);
-                if(opt) {
+                if (opt) {
                     document.getElementById('swiKlientAdres').textContent = opt.dataset.adres || 'Brak';
                     document.getElementById('swiKlientStado').textContent = opt.dataset.nrstada || 'Brak';
                 }
             }
-            populateSwiCowList(val);
-        });
+            if (val !== lastLoadedSwiClient) {
+                lastLoadedSwiClient = val;
+                swiBatchCows = [];
+                lastSavedSwiBatch = null;
+                resetSwiSaveButtonsUI();
+                renderSwiSelectedCowsList();
+                populateSwiCowList(val);
+            }
+        };
     }
-    // ✅ Opóźnienie na załadowanie danych z Firebase do listy wyboru byków
+
+    goToSwiStep(1);
     setTimeout(refreshSwiSemenList, 400);
 }
 
-// ✅ POKAZYWANIE STANU W LIŚCIE ROZWIJANEJ W ŚWIADECTWACH
+function resetSwiSaveButtonsUI() {
+    const saveBtn = document.getElementById('swiSaveMainBtn');
+    const newBtn = document.getElementById('swiStartNewAfterSaveBtn');
+    const backBtn = document.getElementById('swiBackFromStep5Btn');
+    if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.style.display = 'block';
+        const cnt = swiBatchCows.length;
+        saveBtn.textContent = cnt > 1 ? `💾 ZAPISZ WSZYSTKIE W ARCHIWUM (${cnt} szt.)` : '💾 ZAPISZ W ARCHIWUM';
+    }
+    if (newBtn) newBtn.style.display = 'none';
+    if (backBtn) backBtn.style.display = 'inline-block';
+}
+
+// ✅ POKAZYWANIE STANU W LIŚCIE ROZWIJANEJ W ŚWIADECTWACH (z zachowaniem wybranego buhaja)
 function refreshSwiSemenList() {
     const buhajSelect = document.getElementById('swiBuhajSelect');
-    if(!buhajSelect) return;
+    if (!buhajSelect) return;
+    const prevValue = buhajSelect.value;
+
     buhajSelect.innerHTML = '<option value="">-- Wybierz buhaja z magazynu --</option>';
-    if (currentSemenData && currentSemenData.pozycje) {
+    if (typeof currentSemenData !== 'undefined' && currentSemenData && Array.isArray(currentSemenData.pozycje)) {
         currentSemenData.pozycje.forEach(p => {
-            let stockInfo = "";
-            // Pokazujemy stan magazynowy w nawiasie (jeśli włączono opcję)
-            if (p.trackStock) {
+            let stockInfo = '';
+            if (p.trackStock && currentUserProfile) {
                 const myStock = (p.stanyOsobiste && p.stanyOsobiste[currentUserProfile.uid]) ? p.stanyOsobiste[currentUserProfile.uid] : 0;
                 stockInfo = ` (Stan: ${myStock} szt.)`;
             }
             buhajSelect.add(new Option(p.nazwa + stockInfo, p.id));
         });
     }
+
+    if (prevValue && Array.from(buhajSelect.options).some(o => o.value === prevValue)) {
+        buhajSelect.value = prevValue;
+    }
+
     buhajSelect.onchange = () => {
-        const item = currentSemenData.pozycje.find(x => x.id === buhajSelect.value);
-        if(item) {
-            document.getElementById('swiBuhajNazwa').value = item.rasa_nazwa || item.nazwa;
+        const item = (currentSemenData && currentSemenData.pozycje)
+            ? currentSemenData.pozycje.find(x => x.id === buhajSelect.value)
+            : null;
+        if (item) {
+            document.getElementById('swiBuhajNazwa').value = item.rasa_nazwa || item.nazwa || '';
             document.getElementById('swiBuhajNrIdent').value = item.nr_ident || '';
             document.getElementById('swiBuhajNrWet').value = item.nr_wet || '';
             document.getElementById('swiBuhajDataProd').value = item.data_prod || '';
             document.getElementById('swiBuhajDostawca').value = item.dostawca || '';
         }
+        renderSwiBatchBullsSection();
+        updateSwiStockSummaryUI();
     };
 }
 
@@ -28469,19 +28626,75 @@ function refreshSwiSemenList() {
 // 1. ZARZĄDZANIE WIDOKIEM KROKÓW (WIZARD)
 // ============================================================================
 function goToSwiStep(stepNum) {
-    for(let i=1; i<=5; i++) {
-        document.getElementById('swiStep'+i).classList.remove('active');
-        document.getElementById('indSwi'+i).classList.remove('active');
+    // Walidacja przy wyjściu z Kroku 1
+    if (stepNum > 1) {
+        const kl = (document.getElementById('swiKlientInput')?.value || '').trim();
+        if (!kl) {
+            alert('Wybierz najpierw klienta (posiadacza samicy) w Kroku 1.');
+            return;
+        }
     }
-    document.getElementById('swiStep'+stepNum).classList.add('active');
-    document.getElementById('indSwi'+stepNum).classList.add('active');
 
-    if(stepNum === 5) generateSwiNumber();
+    // Automatyczne ujęcie wpisanej sztuki przy przejściu z Kroku 2 dalej
+    if (stepNum >= 3) {
+        const typedTag = (document.getElementById('swiKolczykInput')?.value || '').trim().toUpperCase();
+        const typedRasa = (document.getElementById('swiNazwaRasaInput')?.value || '').trim();
+        const typedWyc = document.getElementById('swiOstWycielenieInput')?.value || '';
+
+        if (typedTag) {
+            const existing = swiBatchCows.find(c => c.tag === typedTag);
+            if (!existing) {
+                const matchedAnimal = currentSwiClientAnimals.find(a => a.tag && a.tag.trim().toUpperCase() === typedTag);
+                swiBatchCows.push(createSwiCowEntry({
+                    tag: typedTag,
+                    rasa: typedRasa,
+                    wycielenie: typedWyc || (matchedAnimal?.lastCalving || ''),
+                    animalId: matchedAnimal ? matchedAnimal.id : null,
+                    location: matchedAnimal ? (matchedAnimal.location || '') : ''
+                }));
+                if (swiBatchCows.length > 1) {
+                    document.getElementById('swiKolczykInput').value = '';
+                    document.getElementById('swiOstWycielenieInput').value = '';
+                    checkSwiCowCardAvailability();
+                }
+            } else if (swiBatchCows.length === 1) {
+                existing.rasa = typedRasa;
+                existing.wycielenie = typedWyc;
+            }
+            renderSwiSelectedCowsList();
+            renderSwiHerdMultiPicker();
+        }
+
+        if (swiBatchCows.length === 0) {
+            alert('Wybierz przynajmniej jedną krowę ze stada lub wpisz numer kolczyka!');
+            return;
+        }
+    }
+
+    for (let i = 1; i <= 5; i++) {
+        document.getElementById('swiStep' + i)?.classList.remove('active');
+        document.getElementById('indSwi' + i)?.classList.remove('active');
+    }
+    document.getElementById('swiStep' + stepNum)?.classList.add('active');
+    document.getElementById('indSwi' + stepNum)?.classList.add('active');
+
+    if (stepNum === 3) {
+        refreshSwiSemenList();
+        renderSwiBatchBullsSection();
+        updateSwiStockSummaryUI();
+    } else if (stepNum === 4) {
+        calcSwiDates();
+        renderSwiStep4Section();
+        autoCalcZabieg(false); // Ciche auto-wyliczenie nr zabiegu w tle dla nowych sztuk
+    } else if (stepNum === 5) {
+        if (!lastSavedSwiBatch) {
+            resetSwiSaveButtonsUI();
+            generateSwiNumber();
+        } else {
+            renderSwiFinalSummaryList();
+        }
+    }
 }
-
-let currentTagFetchId = 0; 
-let currentSwiClientUid = null;      // UID hodowcy (jeśli ma panel klienta)
-let currentSwiClientAnimals = [];    // Pełna lista sztuk hodowcy (z lokalizacjami)
 
 // --- FUNKCJE PŁYWAJĄCEGO OKNA PANELU KLIENTA (Z MINIMALIZACJĄ) ---
 window.openClientPanelInOverlay = function(customUid = null, customUrl = null) {
@@ -28494,9 +28707,7 @@ window.openClientPanelInOverlay = function(customUid = null, customUrl = null) {
     const titleEl = document.getElementById('clientPanelOverlayTitle');
 
     const targetUrl = customUrl || `panel-klienta.html?simulatedUid=${uidToOpen}`;
-    
-    // Jeśli otwieramy inny adres (np. innego klienta lub konkretną krowę), przeładuj iframe
-    if (!iframe.src.endsWith(targetUrl)) {
+    if (iframe && !iframe.src.endsWith(targetUrl)) {
         iframe.src = targetUrl;
     }
 
@@ -28525,13 +28736,19 @@ window.closeClientPanelOverlay = function() {
     const iframe = document.getElementById('clientPanelIframe');
     if (overlay) overlay.style.display = 'none';
     if (minBar) minBar.style.display = 'none';
-    if (iframe) iframe.src = ''; // Czyścimy pamięć
+    if (iframe) iframe.src = '';
+};
+
+window.openCowCardByAnimalId = function(animalId) {
+    if (!currentSwiClientUid || !animalId) return;
+    openClientPanelInOverlay(currentSwiClientUid, `panel-klienta.html?simulatedUid=${currentSwiClientUid}&openAnimalId=${animalId}`);
 };
 
 // --- WYSZUKIWANIE KROWY PO STANOWISKU / LOKALIZACJI W ŚWIADECTWIE ---
 window.findCowByLocationInSwi = function(locQuery) {
     const infoEl = document.getElementById('swiLocationMatchInfo');
     const tagInput = document.getElementById('swiKolczykInput');
+    const wycInput = document.getElementById('swiOstWycielenieInput');
     if (!infoEl || !tagInput) return;
 
     const search = (locQuery || '').toLowerCase().trim();
@@ -28540,7 +28757,6 @@ window.findCowByLocationInSwi = function(locQuery) {
         return;
     }
 
-    // Szukamy dokładnego dopasowania stanowiska lub całego słowa/liczby (np. "13" -> "13" lub "Stanowisko 13")
     const matches = currentSwiClientAnimals.filter(a => {
         if (!a.location) return false;
         const locLower = a.location.toLowerCase().trim();
@@ -28552,6 +28768,7 @@ window.findCowByLocationInSwi = function(locQuery) {
     if (matches.length === 1) {
         const found = matches[0];
         tagInput.value = found.tag;
+        if (wycInput && found.lastCalving) wycInput.value = found.lastCalving;
         infoEl.textContent = `✅ Znaleziono: ${found.tag} (Lokalizacja: ${found.location})`;
         infoEl.style.color = '#27ae60';
         checkSwiCowCardAvailability();
@@ -28562,6 +28779,19 @@ window.findCowByLocationInSwi = function(locQuery) {
     } else {
         infoEl.textContent = '❌ Brak krowy na tym stanowisku.';
         infoEl.style.color = '#c0392b';
+    }
+};
+
+window.handleSwiSingleTagInput = function() {
+    checkSwiCowCardAvailability();
+    const tagInput = document.getElementById('swiKolczykInput');
+    const wycInput = document.getElementById('swiOstWycielenieInput');
+    if (!tagInput || !wycInput) return;
+
+    const tagVal = tagInput.value.trim().toUpperCase();
+    const foundAnimal = currentSwiClientAnimals.find(a => a.tag && a.tag.trim().toUpperCase() === tagVal);
+    if (foundAnimal && foundAnimal.lastCalving && !wycInput.value) {
+        wycInput.value = foundAnimal.lastCalving;
     }
 };
 
@@ -28577,7 +28807,7 @@ window.checkSwiCowCardAvailability = function() {
         return;
     }
 
-    const foundAnimal = currentSwiClientAnimals.find(a => a.tag && a.tag.toUpperCase() === tagVal);
+    const foundAnimal = currentSwiClientAnimals.find(a => a.tag && a.tag.trim().toUpperCase() === tagVal);
     if (foundAnimal) {
         cardBtn.style.display = 'inline-block';
         cardBtn.dataset.animalId = foundAnimal.id;
@@ -28591,32 +28821,247 @@ window.openCowCardInOverlay = function() {
     const cardBtn = document.getElementById('swiViewCowCardBtn');
     const animalId = cardBtn ? cardBtn.dataset.animalId : '';
     if (!currentSwiClientUid || !animalId) return;
-
-    openClientPanelInOverlay(currentSwiClientUid, `panel-klienta.html?simulatedUid=${currentSwiClientUid}&openAnimalId=${animalId}`);
+    openCowCardByAnimalId(animalId);
 };
+
+// ============================================================================
+// 2. OBSŁUGA LISTY ZBIORCZEJ KRÓW (KROK 2)
+// ============================================================================
+window.toggleHerdCowInSwiBatch = function(animalId) {
+    const animal = currentSwiClientAnimals.find(a => a.id === animalId);
+    if (!animal || !animal.tag) return;
+
+    const tagUpper = animal.tag.trim().toUpperCase();
+    const idx = swiBatchCows.findIndex(c => c.tag === tagUpper);
+
+    if (idx >= 0) {
+        swiBatchCows.splice(idx, 1);
+    } else {
+        const defaultRasa = (document.getElementById('swiNazwaRasaInput')?.value || '').trim();
+        swiBatchCows.push(createSwiCowEntry({
+            tag: tagUpper,
+            rasa: defaultRasa,
+            wycielenie: animal.lastCalving || '',
+            animalId: animal.id,
+            location: animal.location || ''
+        }));
+    }
+
+    lastSavedSwiBatch = null;
+    renderSwiHerdMultiPicker();
+    renderSwiSelectedCowsList();
+};
+
+window.addManualCowToSwiBatch = function() {
+    const tagInp = document.getElementById('swiKolczykInput');
+    const rasaInp = document.getElementById('swiNazwaRasaInput');
+    const wycInp = document.getElementById('swiOstWycielenieInput');
+    if (!tagInp) return;
+
+    const tagVal = tagInp.value.trim().toUpperCase();
+    if (!tagVal) {
+        alert('Wpisz najpierw numer kolczyka krowy!');
+        tagInp.focus();
+        return;
+    }
+
+    const rasaVal = (rasaInp?.value || '').trim();
+    const wycVal = wycInp?.value || '';
+    const matchedAnimal = currentSwiClientAnimals.find(a => a.tag && a.tag.trim().toUpperCase() === tagVal);
+
+    const existing = swiBatchCows.find(c => c.tag === tagVal);
+    if (existing) {
+        if (rasaVal) existing.rasa = rasaVal;
+        if (wycVal) existing.wycielenie = wycVal;
+        if (typeof showToast === 'function') showToast(`Zaktualizowano sztukę ${tagVal} na liście.`, 'info');
+    } else {
+        swiBatchCows.push(createSwiCowEntry({
+            tag: tagVal,
+            rasa: rasaVal,
+            wycielenie: wycVal || (matchedAnimal?.lastCalving || ''),
+            animalId: matchedAnimal ? matchedAnimal.id : null,
+            location: matchedAnimal ? (matchedAnimal.location || '') : ''
+        }));
+        if (typeof showToast === 'function') showToast(`Dodano ${tagVal} (${swiBatchCows.length} szt. na liście)`, 'success');
+    }
+
+    tagInp.value = '';
+    if (wycInp) wycInp.value = '';
+    if (document.getElementById('swiLocationInput')) document.getElementById('swiLocationInput').value = '';
+    if (document.getElementById('swiLocationMatchInfo')) document.getElementById('swiLocationMatchInfo').textContent = '';
+    checkSwiCowCardAvailability();
+
+    lastSavedSwiBatch = null;
+    renderSwiHerdMultiPicker();
+    renderSwiSelectedCowsList();
+    tagInp.focus();
+};
+
+window.removeSwiBatchCow = function(uidKey) {
+    swiBatchCows = swiBatchCows.filter(c => c.uidKey !== uidKey);
+    lastSavedSwiBatch = null;
+    renderSwiHerdMultiPicker();
+    renderSwiSelectedCowsList();
+};
+
+window.clearSwiBatchCows = function() {
+    if (swiBatchCows.length > 0 && !confirm('Wyczyścić listę wybranych sztuk?')) return;
+    swiBatchCows = [];
+    lastSavedSwiBatch = null;
+    renderSwiHerdMultiPicker();
+    renderSwiSelectedCowsList();
+};
+
+window.updateSwiBatchCowField = function(uidKey, field, val) {
+    const cow = swiBatchCows.find(c => c.uidKey === uidKey);
+    if (!cow) return;
+    cow[field] = val;
+    lastSavedSwiBatch = null;
+};
+
+window.renderSwiHerdMultiPicker = function() {
+    const box = document.getElementById('swiHerdMultiPickerBox');
+    const listEl = document.getElementById('swiHerdPickerList');
+    const badgeEl = document.getElementById('swiHerdSelectedCounterBadge');
+    if (!box || !listEl) return;
+
+    if (!currentSwiClientUid || currentSwiClientAnimals.length === 0) {
+        box.style.display = 'none';
+        return;
+    }
+
+    box.style.display = 'block';
+    if (badgeEl) badgeEl.textContent = `Wybrano: ${swiBatchCows.length}`;
+
+    const q = (document.getElementById('swiHerdPickerSearch')?.value || '').toLowerCase().trim();
+    const selectedSet = new Set(swiBatchCows.map(c => c.tag));
+
+    const filtered = currentSwiClientAnimals.filter(a => {
+        if (!a.tag) return false;
+        if (!q) return true;
+        const tagMatch = a.tag.toLowerCase().includes(q);
+        const locLower = String(a.location || '').toLowerCase().trim();
+        const locMatch = locLower === q || locLower.split(/[\s,.-]+/).includes(q) || locLower.includes(q);
+        return tagMatch || locMatch;
+    });
+
+    // Sortowanie: najpierw sztuki niepotwierdzone jako cielne (gotowe do krycia), potem po stanowisku/kolczyku
+    filtered.sort((a, b) => {
+        const readyA = (!a.isPregnantConfirmed && !a.isDriedOff) ? 0 : 1;
+        const readyB = (!b.isPregnantConfirmed && !b.isDriedOff) ? 0 : 1;
+        if (readyA !== readyB) return readyA - readyB;
+        return String(a.location || '9999').localeCompare(String(b.location || '9999'), undefined, { numeric: true })
+            || String(a.tag).localeCompare(String(b.tag));
+    });
+
+    if (filtered.length === 0) {
+        listEl.innerHTML = '<div style="text-align:center; padding:10px; color:#777; font-size:12.5px;">Brak sztuk spełniających filtr.</div>';
+        return;
+    }
+
+    listEl.innerHTML = filtered.map(a => {
+        const tagUp = a.tag.trim().toUpperCase();
+        const isSel = selectedSet.has(tagUp);
+        const locBadge = a.location ? `<span style="background:#e8f5e9; color:#1b5e20; padding:1px 6px; border-radius:4px; font-size:11px; font-weight:700;">Stan. ${escSwiHtml(a.location)}</span>` : '';
+        let stateBadge = '';
+        if (a.isDriedOff) stateBadge = `<span style="color:#7f8c8d; font-size:11px; font-weight:700;">❄️ Zasuszona</span>`;
+        else if (a.isPregnantConfirmed) stateBadge = `<span style="color:#27ae60; font-size:11px; font-weight:700;">✅ Cielna</span>`;
+        else if (a.usgStatus === 'negative') stateBadge = `<span style="color:#c0392b; font-size:11px; font-weight:700;">❌ Pusta</span>`;
+        else if (a.lastInsemination) stateBadge = `<span style="color:#d35400; font-size:11px; font-weight:700;">💉 Kryta ${escSwiHtml(a.lastInsemination)}</span>`;
+
+        return `
+            <div onclick="toggleHerdCowInSwiBatch('${escSwiHtml(a.id)}')" style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; border-radius:7px; cursor:pointer; border:${isSel ? '1.5px solid #2e7d32' : '1px solid #e0e0e0'}; background:${isSel ? '#e8f5e9' : '#fff'};">
+                <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
+                    <input type="checkbox" ${isSel ? 'checked' : ''} onclick="event.stopPropagation(); toggleHerdCowInSwiBatch('${escSwiHtml(a.id)}')" style="width:20px; height:20px; accent-color:#2e7d32; flex-shrink:0; cursor:pointer;">
+                    <div style="min-width:0;">
+                        <div style="font-weight:800; font-size:14px; color:#222; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <span>${escSwiHtml(tagUp)}</span>
+                            ${locBadge}
+                            ${stateBadge}
+                        </div>
+                        <div style="font-size:11px; color:#666;">
+                            ${a.type === 'jalowka' ? 'Jałówka' : 'Krowa'}${a.lastCalving ? ` • Ost. wycielenie: ${escSwiHtml(a.lastCalving)}` : ''}
+                        </div>
+                    </div>
+                </div>
+                <button type="button" class="btn small" onclick="event.stopPropagation(); openCowCardByAnimalId('${escSwiHtml(a.id)}')" style="background:#2980b9; color:#fff; border:none; padding:4px 8px; font-size:11.5px; font-weight:700; flex-shrink:0;">🐄 Karta</button>
+            </div>
+        `;
+    }).join('');
+};
+
+function renderSwiSelectedCowsList() {
+    const box = document.getElementById('swiSelectedCowsBox');
+    const listEl = document.getElementById('swiSelectedCowsList');
+    const countEl = document.getElementById('swiSelectedCowsCount');
+    const nextBtn = document.getElementById('swiStep2NextBtn');
+    const badgeEl = document.getElementById('swiHerdSelectedCounterBadge');
+
+    if (badgeEl) badgeEl.textContent = `Wybrano: ${swiBatchCows.length}`;
+    if (nextBtn) {
+        nextBtn.textContent = swiBatchCows.length > 1
+            ? `Dalej (${swiBatchCows.length} szt.) ➜`
+            : 'Dalej ➜';
+    }
+
+    if (!box || !listEl) return;
+    if (swiBatchCows.length === 0) {
+        box.style.display = 'none';
+        listEl.innerHTML = '';
+        return;
+    }
+
+    box.style.display = 'block';
+    if (countEl) countEl.textContent = swiBatchCows.length;
+
+    listEl.innerHTML = swiBatchCows.map((cow, idx) => `
+        <div style="border: 1px solid #d0e4d2; background: #fafdfa; border-radius: 8px; padding: 8px 10px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px;">
+                <strong style="font-size: 14px; color: #1b5e20;">
+                    ${idx + 1}. 🐄 ${escSwiHtml(cow.tag)}
+                    ${cow.location ? `<span style="font-size:11.5px; color:#2980b9; font-weight:700;">(Stan. ${escSwiHtml(cow.location)})</span>` : ''}
+                </strong>
+                <div style="display: flex; gap: 5px; align-items: center;">
+                    ${cow.animalId && currentSwiClientUid ? `<button type="button" class="btn small" onclick="openCowCardByAnimalId('${escSwiHtml(cow.animalId)}')" style="background:#2980b9; color:#fff; border:none; padding:3px 7px; font-size:11px;">🐄 Karta</button>` : ''}
+                    <button type="button" class="btn warn small" onclick="removeSwiBatchCow('${cow.uidKey}')" style="padding: 2px 8px; font-size: 12px;">✕</button>
+                </div>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+                <div>
+                    <label style="font-size: 11px; color: #555; display: block;">Nazwa / rasa:</label>
+                    <input type="text" value="${escSwiHtml(cow.rasa)}" placeholder="np. HO" oninput="updateSwiBatchCowField('${cow.uidKey}', 'rasa', this.value)" style="width: 100%; padding: 5px 7px; font-size: 13px; border: 1px solid #ccc; border-radius: 5px; box-sizing: border-box;">
+                </div>
+                <div>
+                    <label style="font-size: 11px; color: #555; display: block;">Ost. wycielenie:</label>
+                    <input type="date" value="${escSwiHtml(cow.wycielenie)}" onchange="updateSwiBatchCowField('${cow.uidKey}', 'wycielenie', this.value)" style="width: 100%; padding: 5px 7px; font-size: 13px; border: 1px solid #ccc; border-radius: 5px; box-sizing: border-box;">
+                </div>
+            </div>
+        </div>
+    `).join('');
+}
 
 // --- GŁÓWNA FUNKCJA ŁADUJĄCA STADO KLIENTA DO ŚWIADECTWA ---
 async function populateSwiCowList(klientName) {
     if (typeof klientName !== 'string') return;
     klientName = klientName.trim();
-    
+
     const swiKolczykiList = document.getElementById('swiKolczykiList');
     const swiLocationsList = document.getElementById('swiLocationsList');
     const locSearchRow = document.getElementById('swiLocationSearchRow');
     const openPanelBtn = document.getElementById('swiOpenClientPanelBtn');
     const cardBtn = document.getElementById('swiViewCowCardBtn');
+    const multiBox = document.getElementById('swiHerdMultiPickerBox');
 
-    // Reset stanu poprzedniego klienta
     currentSwiClientUid = null;
     currentSwiClientAnimals = [];
     if (locSearchRow) locSearchRow.style.display = 'none';
     if (openPanelBtn) openPanelBtn.style.display = 'none';
     if (cardBtn) cardBtn.style.display = 'none';
+    if (multiBox) multiBox.style.display = 'none';
     if (document.getElementById('swiLocationInput')) document.getElementById('swiLocationInput').value = '';
     if (document.getElementById('swiLocationMatchInfo')) document.getElementById('swiLocationMatchInfo').textContent = '';
 
     if (!swiKolczykiList) return;
-
     if (!klientName || !currentUserProfile || !currentUserProfile['ID lecznicy']) {
         swiKolczykiList.innerHTML = '';
         return;
@@ -28626,7 +29071,7 @@ async function populateSwiCowList(klientName) {
     swiKolczykiList.innerHTML = '<option value="">Szukam krów klienta...</option>';
 
     setTimeout(async () => {
-        if (fetchId !== currentTagFetchId) return; 
+        if (fetchId !== currentTagFetchId) return;
 
         try {
             const uniqueTags = new Map();
@@ -28635,7 +29080,7 @@ async function populateSwiCowList(klientName) {
             const klientQuery = await db.collection("klienci")
                 .where("idLecznicy", "==", currentUserProfile['ID lecznicy'])
                 .where("nazwa", "==", klientName).limit(1).get();
-            
+
             let nrStadaZBazy = null;
             if (!klientQuery.empty) {
                 nrStadaZBazy = klientQuery.docs[0].data().nrStada;
@@ -28643,14 +29088,13 @@ async function populateSwiCowList(klientName) {
 
             if (nrStadaZBazy && nrStadaZBazy.trim() !== '' && nrStadaZBazy !== '---') {
                 const searchStadaArr = nrStadaZBazy.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
-                
                 const konfigSnap = await db.collection("konfiguracja").get();
                 konfigSnap.forEach(doc => {
                     const d = doc.data();
                     if (d.numer_gospodarstwa) {
                         const dbStadaArr = d.numer_gospodarstwa.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
                         if (searchStadaArr.some(stado => dbStadaArr.includes(stado))) {
-                            rolnikUid = d.uid; 
+                            rolnikUid = d.uid;
                         }
                     }
                 });
@@ -28670,30 +29114,30 @@ async function populateSwiCowList(klientName) {
                     if (data.tag && data.type !== 'byk') {
                         currentSwiClientAnimals.push(data);
                         const locLabel = data.location ? ` [Stanowisko: ${data.location}]` : '';
-                        uniqueTags.set(data.tag.toUpperCase(), `Ze Stada${locLabel}`);
+                        uniqueTags.set(data.tag.trim().toUpperCase(), `Ze Stada${locLabel}`);
                         if (data.location && data.location.trim() !== '') {
                             uniqueLocations.add(data.location.trim());
                         }
                     }
                 });
 
-                // Pokaż pole szukania po stanowisku, jeśli klient ma panel
                 if (locSearchRow) {
                     locSearchRow.style.display = 'block';
                     if (swiLocationsList) {
                         swiLocationsList.innerHTML = '';
-                        Array.from(uniqueLocations).sort().forEach(loc => {
+                        Array.from(uniqueLocations).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).forEach(loc => {
                             swiLocationsList.appendChild(new Option(loc, loc));
                         });
                     }
                 }
+                renderSwiHerdMultiPicker();
             }
 
             if (fetchId !== currentTagFetchId) return;
 
             const dateLimit = new Date();
             dateLimit.setDate(dateLimit.getDate() - 360);
-            
+
             const archiveQuery = await db.collection("archiwumSwiadectwa")
                 .where("id_lecznicy", "==", currentUserProfile['ID lecznicy'])
                 .where("klient", "==", klientName).get();
@@ -28703,7 +29147,7 @@ async function populateSwiCowList(klientName) {
                 if (data.krowaKolczyk && data.createdAt) {
                     const docDate = data.createdAt.toDate ? data.createdAt.toDate() : new Date(data.createdAt);
                     if (docDate >= dateLimit) {
-                        const tagUpper = data.krowaKolczyk.toUpperCase();
+                        const tagUpper = data.krowaKolczyk.trim().toUpperCase();
                         if (!uniqueTags.has(tagUpper)) {
                             uniqueTags.set(tagUpper, "Z Archiwum");
                         }
@@ -28729,68 +29173,411 @@ async function populateSwiCowList(klientName) {
             console.error("Błąd ładowania podpowiedzi kolczyków:", error);
             swiKolczykiList.innerHTML = '';
         }
-    }, 400);
-}
-
-if (document.getElementById('swiKlientInput')) {
-    document.getElementById('swiKlientInput').addEventListener('input', function() {
-        populateSwiCowList(this.value);
-    });
+    }, 300);
 }
 
 // ============================================================================
-// 3. SYMULACJE DAT WYCIELENIA I ZABIEGÓW
+// 2B. OBSŁUGA BUHAJÓW — GŁÓWNY ORAZ WYJĄTKI PER KROWA (KROK 3)
+// ============================================================================
+function resolveBullForSwiCow(cow) {
+    if (!cow || cow.bullMode === 'main') {
+        return {
+            semenId: document.getElementById('swiBuhajSelect')?.value || '',
+            nazwa: (document.getElementById('swiBuhajNazwa')?.value || '').trim(),
+            nrIdent: (document.getElementById('swiBuhajNrIdent')?.value || '').trim(),
+            nrWet: (document.getElementById('swiBuhajNrWet')?.value || '').trim(),
+            dataProd: document.getElementById('swiBuhajDataProd')?.value || '',
+            dostawca: (document.getElementById('swiBuhajDostawca')?.value || '').trim()
+        };
+    }
+    return {
+        semenId: cow.bullMode === 'magazyn' ? (cow.semenId || '') : '',
+        nazwa: (cow.customBull?.nazwa || '').trim(),
+        nrIdent: (cow.customBull?.nrIdent || '').trim(),
+        nrWet: (cow.customBull?.nrWet || '').trim(),
+        dataProd: cow.customBull?.dataProd || '',
+        dostawca: (cow.customBull?.dostawca || '').trim()
+    };
+}
+
+window.handleCowBullSelectChange = function(uidKey, selectedVal) {
+    const cow = swiBatchCows.find(c => c.uidKey === uidKey);
+    if (!cow) return;
+
+    if (selectedVal === '__MAIN__') {
+        cow.bullMode = 'main';
+        cow.semenId = '';
+        cow.showBullDetails = false;
+    } else if (selectedVal === '__CUSTOM__') {
+        cow.bullMode = 'custom';
+        cow.semenId = '';
+        cow.showBullDetails = true;
+    } else if (selectedVal.startsWith('mag_')) {
+        const sId = selectedVal.slice(4);
+        const item = (currentSemenData && currentSemenData.pozycje)
+            ? currentSemenData.pozycje.find(p => p.id === sId)
+            : null;
+        cow.bullMode = 'magazyn';
+        cow.semenId = sId;
+        cow.showBullDetails = false;
+        if (item) {
+            cow.customBull = {
+                nazwa: item.rasa_nazwa || item.nazwa || '',
+                nrIdent: item.nr_ident || '',
+                nrWet: item.nr_wet || '',
+                dataProd: item.data_prod || '',
+                dostawca: item.dostawca || ''
+            };
+        }
+    }
+
+    lastSavedSwiBatch = null;
+    renderSwiBatchBullsSection();
+    updateSwiStockSummaryUI();
+};
+
+window.toggleCowBullDetailsEditor = function(uidKey) {
+    const cow = swiBatchCows.find(c => c.uidKey === uidKey);
+    if (!cow) return;
+    cow.showBullDetails = !cow.showBullDetails;
+    renderSwiBatchBullsSection();
+};
+
+window.updateCowCustomBullField = function(uidKey, field, val) {
+    const cow = swiBatchCows.find(c => c.uidKey === uidKey);
+    if (!cow || !cow.customBull) return;
+    cow.customBull[field] = val;
+    lastSavedSwiBatch = null;
+    if (field === 'nazwa') updateSwiStockSummaryUI();
+};
+
+function renderSwiBatchBullsSection() {
+    const box = document.getElementById('swiBatchBullsBox');
+    const listEl = document.getElementById('swiBatchBullsList');
+    if (!box || !listEl) return;
+
+    if (swiBatchCows.length <= 1) {
+        box.style.display = 'none';
+        listEl.innerHTML = '';
+        return;
+    }
+
+    box.style.display = 'block';
+    const pozycje = (currentSemenData && Array.isArray(currentSemenData.pozycje)) ? currentSemenData.pozycje : [];
+
+    listEl.innerHTML = swiBatchCows.map((cow, idx) => {
+        const currentSelectVal = cow.bullMode === 'main'
+            ? '__MAIN__'
+            : (cow.bullMode === 'custom' ? '__CUSTOM__' : `mag_${cow.semenId}`);
+
+        let optionsHtml = `<option value="__MAIN__" ${currentSelectVal === '__MAIN__' ? 'selected' : ''}>🔗 Główny buhaj (ustawiony wyżej)</option>`;
+        pozycje.forEach(p => {
+            let stockTxt = '';
+            if (p.trackStock && currentUserProfile) {
+                const st = (p.stanyOsobiste && p.stanyOsobiste[currentUserProfile.uid]) ? p.stanyOsobiste[currentUserProfile.uid] : 0;
+                stockTxt = ` (Stan: ${st})`;
+            }
+            const val = `mag_${p.id}`;
+            optionsHtml += `<option value="${escSwiHtml(val)}" ${currentSelectVal === val ? 'selected' : ''}>🧬 ${escSwiHtml(p.nazwa)}${stockTxt}</option>`;
+        });
+        optionsHtml += `<option value="__CUSTOM__" ${currentSelectVal === '__CUSTOM__' ? 'selected' : ''}>✍️ Inny buhaj (wpisz ręcznie)</option>`;
+
+        const isOverride = cow.bullMode !== 'main';
+        const showEditor = isOverride && (cow.bullMode === 'custom' || cow.showBullDetails);
+
+        return `
+            <div style="padding: 9px 10px; border-radius: 7px; border: ${isOverride ? '1.5px solid #8e44ad' : '1px solid #e0e0e0'}; background: ${isOverride ? '#faf5ff' : '#fafafa'};">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <strong style="font-size: 13.5px; color: #222;">${idx + 1}. 🐄 ${escSwiHtml(cow.tag)}</strong>
+                    ${cow.bullMode === 'magazyn' ? `<button type="button" class="btn ghost small" onclick="toggleCowBullDetailsEditor('${cow.uidKey}')" style="padding: 2px 7px; font-size: 11px;">${cow.showBullDetails ? 'Ukryj dane ▲' : '✏️ Edytuj dane buhaja'}</button>` : ''}
+                </div>
+                <select onchange="handleCowBullSelectChange('${cow.uidKey}', this.value)" style="width: 100%; margin-top: 6px; padding: 7px; font-size: 13.5px; border-radius: 6px; border: 1px solid #ccc; background: #fff;">
+                    ${optionsHtml}
+                </select>
+                ${showEditor ? `
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed #ce93d8;">
+                        <div style="grid-column: 1 / -1;">
+                            <label style="font-size:11px; color:#555;">Nazwa buhaja, rasa:</label>
+                            <input type="text" value="${escSwiHtml(cow.customBull.nazwa)}" oninput="updateCowCustomBullField('${cow.uidKey}', 'nazwa', this.value)" style="width:100%; padding:5px 7px; font-size:13px;">
+                        </div>
+                        <div>
+                            <label style="font-size:11px; color:#555;">Nr ident. buhaja:</label>
+                            <input type="text" value="${escSwiHtml(cow.customBull.nrIdent)}" oninput="updateCowCustomBullField('${cow.uidKey}', 'nrIdent', this.value)" style="width:100%; padding:5px 7px; font-size:13px;">
+                        </div>
+                        <div>
+                            <label style="font-size:11px; color:#555;">Nr wet. producenta:</label>
+                            <input type="text" value="${escSwiHtml(cow.customBull.nrWet)}" oninput="updateCowCustomBullField('${cow.uidKey}', 'nrWet', this.value)" style="width:100%; padding:5px 7px; font-size:13px;">
+                        </div>
+                        <div>
+                            <label style="font-size:11px; color:#555;">Data produkcji:</label>
+                            <input type="date" value="${escSwiHtml(cow.customBull.dataProd)}" onchange="updateCowCustomBullField('${cow.uidKey}', 'dataProd', this.value)" style="width:100%; padding:5px 7px; font-size:13px;">
+                        </div>
+                        <div>
+                            <label style="font-size:11px; color:#555;">Dostawca:</label>
+                            <input type="text" value="${escSwiHtml(cow.customBull.dostawca)}" oninput="updateCowCustomBullField('${cow.uidKey}', 'dostawca', this.value)" style="width:100%; padding:5px 7px; font-size:13px;">
+                        </div>
+                    </div>
+                ` : ''}
+            </div>
+        `;
+    }).join('');
+}
+
+function updateSwiStockSummaryUI() {
+    const summaryEl = document.getElementById('swiBatchStockSummary');
+    if (!summaryEl) return;
+
+    if (swiBatchCows.length === 0) {
+        summaryEl.style.display = 'none';
+        return;
+    }
+
+    const usageByBullLabel = new Map();
+    const demandBySemenId = new Map();
+
+    swiBatchCows.forEach(cow => {
+        const b = resolveBullForSwiCow(cow);
+        const label = b.nazwa || '(Nie wybrano buhaja)';
+        usageByBullLabel.set(label, (usageByBullLabel.get(label) || 0) + 1);
+        if (b.semenId) {
+            demandBySemenId.set(b.semenId, (demandBySemenId.get(b.semenId) || 0) + 1);
+        }
+    });
+
+    let stockWarnings = [];
+    if (currentSemenData && Array.isArray(currentSemenData.pozycje) && currentUserProfile) {
+        demandBySemenId.forEach((needed, sId) => {
+            const item = currentSemenData.pozycje.find(p => p.id === sId);
+            if (item && item.trackStock) {
+                const avail = (item.stanyOsobiste && item.stanyOsobiste[currentUserProfile.uid]) ? item.stanyOsobiste[currentUserProfile.uid] : 0;
+                if (avail < needed) {
+                    stockWarnings.push(`❌ Brak wystarczającego stanu dla <b>${escSwiHtml(item.nazwa)}</b> (potrzeba: ${needed} szt., Twój stan: ${avail} szt.)`);
+                }
+            }
+        });
+    }
+
+    const parts = [];
+    usageByBullLabel.forEach((cnt, name) => {
+        parts.push(`<b>${escSwiHtml(name)}</b>: ${cnt} szt.`);
+    });
+
+    summaryEl.style.display = 'block';
+    summaryEl.style.background = stockWarnings.length > 0 ? '#fdecea' : '#f4f7f6';
+    summaryEl.style.borderColor = stockWarnings.length > 0 ? '#ef9a9a' : '#ddd';
+    summaryEl.innerHTML = `
+        <div>📊 <b>Łączne zużycie nasienia (${swiBatchCows.length} szt.):</b> ${parts.join(' • ')}</div>
+        ${stockWarnings.length > 0 ? `<div style="color:#c0392b; margin-top:4px;">${stockWarnings.join('<br>')}</div>` : ''}
+    `;
+}
+
+// ============================================================================
+// 3. SYMULACJE DAT WYCIELENIA I PARAMETRY ZABIEGÓW (KROK 4)
 // ============================================================================
 function calcSwiDates() {
-    const dStr = document.getElementById('swiDataZabieguInput').value;
-    if(!dStr) return;
+    const dStr = document.getElementById('swiDataZabieguInput')?.value;
+    if (!dStr) return;
     const baseD = new Date(dStr);
     const addD = (days) => {
         const nd = new Date(baseD);
         nd.setDate(nd.getDate() + days);
         return nd.toLocaleDateString('pl-PL');
     };
-    document.getElementById('swiProgUsg').textContent = addD(35);
-    document.getElementById('swiProgZasuszenie').textContent = addD(225);
-    document.getElementById('swiProgWycielenie').textContent = addD(281);
+    if (document.getElementById('swiProgUsg')) document.getElementById('swiProgUsg').textContent = addD(35);
+    if (document.getElementById('swiProgZasuszenie')) document.getElementById('swiProgZasuszenie').textContent = addD(225);
+    if (document.getElementById('swiProgWycielenie')) document.getElementById('swiProgWycielenie').textContent = addD(281);
 }
 
-async function autoCalcZabieg() {
-    const kolczyk = document.getElementById('swiKolczykInput').value.trim();
-    if(!kolczyk) return alert("Wpisz najpierw numer kolczyka krowy w kroku 2!");
+window.handleSwiDateChange = function() {
+    calcSwiDates();
+    lastSavedSwiBatch = null;
+    if (document.getElementById('swiStep4')?.classList.contains('active')) {
+        autoCalcZabieg(false);
+    }
+};
 
-    const dStr = document.getElementById('swiDataZabieguInput').value;
+window.syncSingleProcToBatch = function() {
+    if (swiBatchCows.length === 1) {
+        swiBatchCows[0].nrZabiegu = document.getElementById('swiNrZabieguSelect')?.value || '1';
+        swiBatchCows[0].reinseminacja = document.getElementById('swiInseminacjaSelect')?.value || 'Nie';
+        lastSavedSwiBatch = null;
+    }
+};
+
+window.updateSwiCowProcField = function(uidKey, field, val) {
+    const cow = swiBatchCows.find(c => c.uidKey === uidKey);
+    if (!cow) return;
+    cow[field] = val;
+    if (swiBatchCows.length === 1) {
+        if (field === 'nrZabiegu' && document.getElementById('swiNrZabieguSelect')) {
+            document.getElementById('swiNrZabieguSelect').value = val;
+        }
+        if (field === 'reinseminacja' && document.getElementById('swiInseminacjaSelect')) {
+            document.getElementById('swiInseminacjaSelect').value = val;
+        }
+    }
+    lastSavedSwiBatch = null;
+};
+
+function renderSwiStep4Section() {
+    const singleBox = document.getElementById('swiSingleProcBox');
+    const batchBox = document.getElementById('swiBatchProcBox');
+    const batchList = document.getElementById('swiBatchProcList');
+    if (!singleBox || !batchBox || !batchList) return;
+
+    if (swiBatchCows.length <= 1) {
+        singleBox.style.display = 'block';
+        batchBox.style.display = 'none';
+        if (swiBatchCows.length === 1) {
+            document.getElementById('swiNrZabieguSelect').value = swiBatchCows[0].nrZabiegu || '1';
+            document.getElementById('swiInseminacjaSelect').value = swiBatchCows[0].reinseminacja || 'Nie';
+        }
+        return;
+    }
+
+    singleBox.style.display = 'none';
+    batchBox.style.display = 'block';
+
+    batchList.innerHTML = swiBatchCows.map((cow, idx) => {
+        const histInfo = cow.histCount180 !== null ? `<small style="color:#555;">(ost. 180d: ${cow.histCount180})</small>` : '';
+        return `
+            <div style="background: #fff; border: 1px solid #c8e6c9; border-radius: 7px; padding: 8px 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <div style="font-weight: 800; font-size: 13.5px; color: #1b5e20; min-width: 130px;">
+                    ${idx + 1}. 🐄 ${escSwiHtml(cow.tag)} ${histInfo}
+                </div>
+                <div style="display: flex; gap: 8px; align-items: center;">
+                    <label style="font-size: 12px; margin: 0;">Zabieg:
+                        <select onchange="updateSwiCowProcField('${cow.uidKey}', 'nrZabiegu', this.value)" style="padding: 4px 6px; font-size: 13px; font-weight: 700; width: auto;">
+                            <option value="1" ${cow.nrZabiegu === '1' ? 'selected' : ''}>1</option>
+                            <option value="2" ${cow.nrZabiegu === '2' ? 'selected' : ''}>2</option>
+                            <option value="3" ${cow.nrZabiegu === '3' ? 'selected' : ''}>3+</option>
+                        </select>
+                    </label>
+                    <label style="font-size: 12px; margin: 0;">Reins.:
+                        <select onchange="updateSwiCowProcField('${cow.uidKey}', 'reinseminacja', this.value)" style="padding: 4px 6px; font-size: 13px; width: auto;">
+                            <option value="Nie" ${cow.reinseminacja === 'Nie' ? 'selected' : ''}>Nie</option>
+                            <option value="Tak" ${cow.reinseminacja === 'Tak' ? 'selected' : ''}>Tak</option>
+                        </select>
+                    </label>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+async function autoCalcZabieg(forceManualToast = true) {
+    if (swiBatchCows.length === 0) {
+        const singleTag = (document.getElementById('swiKolczykInput')?.value || '').trim().toUpperCase();
+        if (!singleTag) {
+            if (forceManualToast) alert("Wybierz najpierw krowę w Kroku 2!");
+            return;
+        }
+        swiBatchCows.push(createSwiCowEntry({ tag: singleTag }));
+    }
+
+    const dStr = document.getElementById('swiDataZabieguInput')?.value;
+    if (!dStr || !currentUserProfile) return;
+
+    const cowsToCalc = forceManualToast
+        ? swiBatchCows
+        : swiBatchCows.filter(c => c.autoCalcDate !== dStr);
+    if (cowsToCalc.length === 0) return;
+
     const baseD = new Date(dStr);
-    baseD.setDate(baseD.getDate() - 180); 
+    baseD.setDate(baseD.getDate() - 180);
     const limitDateStr = baseD.toISOString().split('T')[0];
+    const klientName = (document.getElementById('swiKlientInput')?.value || '').trim();
 
     try {
-        const q = db.collection("archiwumSwiadectwa")
-                    .where("krowaKolczyk", "==", kolczyk)
-                    .where("dataZabiegu", ">=", limitDateStr);
-        
-        const snap = await q.get();
-        const count = snap.size; 
-        
-        const select = document.getElementById('swiNrZabieguSelect');
-        if(count === 0) select.value = "1";
-        else if (count === 1) select.value = "2";
-        else select.value = "3";
-        
-        if(typeof showToast === 'function') showToast(`Znaleziono ${count} zabiegów w ost. 180 dniach. Ustawiono nr zabiegu na ${select.value}.`, "success");
-    } catch(e) {
-        console.error(e);
+        // Jedno zbiorcze zapytanie dla klienta w danej lecznicy (odporne na brak indeksów złożonych)
+        const snap = await db.collection("archiwumSwiadectwa")
+            .where("id_lecznicy", "==", currentUserProfile['ID lecznicy'])
+            .where("klient", "==", klientName)
+            .get();
+
+        const countsByTag = new Map();
+        snap.forEach(doc => {
+            const d = doc.data();
+            if (d.krowaKolczyk && d.dataZabiegu && d.dataZabiegu >= limitDateStr && d.dataZabiegu <= dStr) {
+                const tUp = d.krowaKolczyk.trim().toUpperCase();
+                countsByTag.set(tUp, (countsByTag.get(tUp) || 0) + 1);
+            }
+        });
+
+        cowsToCalc.forEach(cow => {
+            const count = countsByTag.get(cow.tag) || 0;
+            cow.histCount180 = count;
+            cow.nrZabiegu = count === 0 ? '1' : (count === 1 ? '2' : '3');
+            cow.autoCalcDate = dStr;
+        });
+
+        renderSwiStep4Section();
+
+        if (forceManualToast && typeof showToast === 'function') {
+            if (swiBatchCows.length === 1) {
+                showToast(`Znaleziono ${swiBatchCows[0].histCount180} zabiegów w ost. 180 dniach. Ustawiono nr zabiegu na ${swiBatchCows[0].nrZabiegu}.`, "success");
+            } else {
+                showToast(`Przeliczono automatycznie numery zabiegów dla ${swiBatchCows.length} szt.`, "success");
+            }
+        }
+    } catch (e) {
+        console.error("Błąd autoCalcZabieg:", e);
     }
 }
 
 // ============================================================================
-// 4. GENEROWANIE NUMERU ŚWIADECTWA (BEZ LIMITU INDEKSÓW)
+// 4. GENEROWANIE NUMERÓW ŚWIADECTW I PODSUMOWANIE (KROK 5)
 // ============================================================================
+function formatSingleSwiNumber(counter) {
+    return `SWI-${counter}/${currentSwiData.currentMonth}/${currentSwiData.currentYear}/${currentSwiData.initials}`;
+}
+
+function renderSwiFinalSummaryList() {
+    const labelEl = document.getElementById('swiNrDokumentuLabel');
+    const displayEl = document.getElementById('swiNrDokumentuDisplay');
+    const listEl = document.getElementById('swiFinalSummaryList');
+    if (!displayEl || !listEl) return;
+
+    const items = lastSavedSwiBatch || swiBatchCows.map((cow, idx) => {
+        const bull = resolveBullForSwiCow(cow);
+        return {
+            nrDokumentu: formatSingleSwiNumber(currentSwiData.nextCounter + idx),
+            krowaKolczyk: cow.tag,
+            buhajNazwa: bull.nazwa || 'Brak wybranego buhaja!',
+            nrZabiegu: cow.nrZabiegu || '1',
+            inseminacja: cow.reinseminacja || 'Nie'
+        };
+    });
+
+    if (items.length <= 1) {
+        if (labelEl) labelEl.textContent = 'Nr Zaświadczenia:';
+        displayEl.textContent = items[0] ? items[0].nrDokumentu : '---';
+    } else {
+        if (labelEl) labelEl.textContent = `Pakiet zbiorczy (${items.length} zaświadczeń):`;
+        displayEl.textContent = `${items[0].nrDokumentu}  ➔  ${items[items.length - 1].nrDokumentu}`;
+    }
+
+    listEl.innerHTML = items.map((it, i) => `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 8px; background:#f8f9fa; border-radius:6px; border:1px solid #eee; flex-wrap:wrap;">
+            <div>
+                <span style="font-weight:800; color:#2980b9;">${escSwiHtml(it.nrDokumentu)}</span>
+                — <strong style="color:#1b5e20;">🐄 ${escSwiHtml(it.krowaKolczyk)}</strong>
+            </div>
+            <div style="font-size:12px; color:#444;">
+                🧬 <b>${escSwiHtml(it.buhajNazwa)}</b> • Zab. ${escSwiHtml(it.nrZabiegu)}${it.inseminacja === 'Tak' ? ' (Reins.)' : ''}
+            </div>
+        </div>
+    `).join('');
+}
+
 async function generateSwiNumber() {
     const d = new Date();
     currentSwiData.currentMonth = d.getMonth() + 1;
     currentSwiData.currentYear = d.getFullYear();
     currentSwiData.initials = currentUserProfile.Inicjaly || 'NN';
+
+    const displayEl = document.getElementById('swiNrDokumentuDisplay');
+    if (displayEl) displayEl.textContent = 'GENEROWANIE...';
 
     try {
         const q = db.collection("archiwumSwiadectwa")
@@ -28800,358 +29587,512 @@ async function generateSwiNumber() {
 
         const snapshot = await q.get();
         let maxCounter = 0;
-        
+
         snapshot.docs.forEach(doc => {
             const c = parseInt(doc.data().counter, 10);
             if (!isNaN(c) && c > maxCounter) {
                 maxCounter = c;
             }
         });
-        
-        currentSwiData.nextCounter = maxCounter + 1;
-        const nr = `SWI-${currentSwiData.nextCounter}/${currentSwiData.currentMonth}/${currentSwiData.currentYear}/${currentSwiData.initials}`;
-        document.getElementById('swiNrDokumentuDisplay').textContent = nr;
 
-    } catch(e) {
+        currentSwiData.nextCounter = maxCounter + 1;
+        renderSwiFinalSummaryList();
+    } catch (e) {
         console.error("Błąd numeracji:", e);
-        document.getElementById('swiNrDokumentuDisplay').textContent = `SWI-X/${currentSwiData.currentMonth}/${currentSwiData.currentYear}`;
+        if (displayEl) displayEl.textContent = `SWI-X/${currentSwiData.currentMonth}/${currentSwiData.currentYear}`;
     }
 }
 
 // ============================================================================
-// 5. ZAPIS ŚWIADECTWA Z AUTOMATYCZNĄ SYNCHRONIZACJĄ STADA KLIENTA
+// 5. ZBIORCZY ZAPIS ŚWIADECTW + MAGAZYN NASIENIA + PANEL HODOWCY
 // ============================================================================
 async function saveSwiadectwo() {
-    const nrDok = document.getElementById('swiNrDokumentuDisplay').textContent;
-    if(nrDok.includes("X") || nrDok.includes("GENEROWANIE")) return alert("Błąd numeru, nie można zapisać.");
-
-    // WALIDACJA STANU MAGAZYNOWEGO NASIENIA
-    const buhajSelectId = document.getElementById('swiBuhajSelect').value;
-    let selectedSemenItem = null;
-    
-    if (buhajSelectId && typeof currentSemenData !== 'undefined' && currentSemenData && currentSemenData.pozycje) {
-        selectedSemenItem = currentSemenData.pozycje.find(p => p.id === buhajSelectId);
+    if (lastSavedSwiBatch) {
+        alert("Ta paczka świadectw została już zapisana w archiwum! Możesz ją wydrukować lub kliknąć „Rozpocznij nowe świadectwo”.");
+        return;
     }
 
-    if (selectedSemenItem && selectedSemenItem.trackStock) {
-        const myUid = currentUserProfile.uid;
-        const myStock = (selectedSemenItem.stanyOsobiste && selectedSemenItem.stanyOsobiste[myUid]) ? selectedSemenItem.stanyOsobiste[myUid] : 0;
-        
-        if (myStock <= 0) {
-            alert(`❌ BŁĄD MAGAZYNU NASIENIA!\n\nBrak nasienia "${selectedSemenItem.nazwa}" na Twoim koncie.`);
+    const nrDisplay = document.getElementById('swiNrDokumentuDisplay')?.textContent || '';
+    if (nrDisplay.includes("X") || nrDisplay.includes("GENEROWANIE")) {
+        return alert("Błąd numeru zaświadczenia, poczekaj na wygenerowanie numeracji.");
+    }
+
+    if (swiBatchCows.length === 0) {
+        return alert("Brak wybranych krów do zapisu!");
+    }
+
+    const klientName = (document.getElementById('swiKlientInput')?.value || '').trim();
+    const klientAdres = document.getElementById('swiKlientAdres')?.textContent || '';
+    const klientStado = document.getElementById('swiKlientStado')?.textContent || '';
+    const dataZabiegu = document.getElementById('swiDataZabieguInput')?.value || '';
+
+    if (!klientName || !dataZabiegu) {
+        return alert("Uzupełnij klienta oraz datę zabiegu!");
+    }
+
+    // 1. Walidacja przypisanych buhajów i zliczenie słomek z Magazynu Nasienia
+    const demandBySemenId = new Map();
+    for (const cow of swiBatchCows) {
+        const b = resolveBullForSwiCow(cow);
+        if (!b.nazwa) {
+            alert(`❌ Brak wybranego buhaja dla krowy ${cow.tag}!\nWróć do Kroku 3 i uzupełnij nasienie.`);
             return;
+        }
+        if (b.semenId) {
+            demandBySemenId.set(b.semenId, (demandBySemenId.get(b.semenId) || 0) + 1);
         }
     }
 
-    const dataObj = {
-        nrDokumentu: nrDok,
-        lekarz_uid: currentUserProfile.uid,
-        lekarz_nazwisko: `${currentUserProfile.Imie} ${currentUserProfile.Nazwisko}`,
-        id_lecznicy: currentUserProfile['ID lecznicy'],
-        rok: currentSwiData.currentYear,
-        miesiac: currentSwiData.currentMonth,
-        counter: currentSwiData.nextCounter,
-        createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-        
-        klient: document.getElementById('swiKlientInput').value,
-        klientAdres: document.getElementById('swiKlientAdres').textContent,
-        klientStado: document.getElementById('swiKlientStado').textContent,
-        
-        krowaKolczyk: document.getElementById('swiKolczykInput').value.trim(),
-        krowaRasa: document.getElementById('swiNazwaRasaInput').value,
-        krowaWycielenie: document.getElementById('swiOstWycielenieInput').value,
-        
-        buhajNazwa: document.getElementById('swiBuhajNazwa').value,
-        buhajNrIdent: document.getElementById('swiBuhajNrIdent').value,
-        buhajNrWet: document.getElementById('swiBuhajNrWet').value,
-        buhajDataProd: document.getElementById('swiBuhajDataProd').value,
-        buhajDostawca: document.getElementById('swiBuhajDostawca').value,
+    const myUid = currentUserProfile.uid;
+    if (typeof currentSemenData !== 'undefined' && currentSemenData && Array.isArray(currentSemenData.pozycje)) {
+        for (const [sId, neededQty] of demandBySemenId.entries()) {
+            const semenItem = currentSemenData.pozycje.find(p => p.id === sId);
+            if (semenItem && semenItem.trackStock) {
+                const myStock = (semenItem.stanyOsobiste && semenItem.stanyOsobiste[myUid]) ? semenItem.stanyOsobiste[myUid] : 0;
+                if (myStock < neededQty) {
+                    alert(`❌ BŁĄD MAGAZYNU NASIENIA!\n\nDla buhaja "${semenItem.nazwa}" potrzebujesz ${neededQty} szt., a na Twoim koncie dostępnych jest tylko ${myStock} szt.`);
+                    return;
+                }
+            }
+        }
+    }
 
-        nrZabiegu: document.getElementById('swiNrZabieguSelect').value,
-        dataZabiegu: document.getElementById('swiDataZabieguInput').value,
-        inseminacjaTakNie: document.getElementById('swiInseminacjaSelect').value
-    };
+    const saveBtn = document.getElementById('swiSaveMainBtn');
+    if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = '⏳ Zapisywanie...';
+    }
 
     try {
         const batch = db.batch();
-        let rolnikUidDoSprawdzenia = null; 
-        
-        // Zapis dokumentu świadectwa w Archiwum Weta
-        const newDocRef = db.collection("archiwumSwiadectwa").doc();
-        batch.set(newDocRef, dataObj);
+        let rolnikUidDoSprawdzenia = currentSwiClientUid || null;
 
-        // Pobranie z magazynu weterynarza
-        if (selectedSemenItem && selectedSemenItem.trackStock) {
-            selectedSemenItem.stanyOsobiste[currentUserProfile.uid] -= 1; 
-            const clinicId = currentUserProfile['ID lecznicy'];
-            const semenMagRef = db.collection('nasienie_magazyn').doc(clinicId);
-            batch.set(semenMagRef, currentSemenData); 
+        // 2. Ustalenie UID hodowcy (jednorazowo dla całej paczki)
+        if (!rolnikUidDoSprawdzenia) {
+            let prawdziwyNrStada = klientStado;
+            if (!prawdziwyNrStada || prawdziwyNrStada === '---' || prawdziwyNrStada === '...') {
+                const klientBazaQuery = await db.collection("klienci")
+                    .where("idLecznicy", "==", currentUserProfile['ID lecznicy'])
+                    .where("nazwa", "==", klientName).limit(1).get();
+                if (!klientBazaQuery.empty) {
+                    prawdziwyNrStada = klientBazaQuery.docs[0].data().nrStada;
+                }
+            }
+            if (prawdziwyNrStada && prawdziwyNrStada.trim() !== '') {
+                const searchStadaArr = prawdziwyNrStada.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
+                const konfigSnap = await db.collection("konfiguracja").get();
+                konfigSnap.forEach(doc => {
+                    const d = doc.data();
+                    if (d.numer_gospodarstwa) {
+                        const dbStadaArr = d.numer_gospodarstwa.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
+                        if (searchStadaArr.some(stado => dbStadaArr.includes(stado))) {
+                            rolnikUidDoSprawdzenia = d.uid;
+                        }
+                    }
+                });
+            }
         }
 
-        // --- AKTUALIZACJA / TWORZENIE KROWY U KLIENTA ---
-        if (dataObj.krowaKolczyk && dataObj.dataZabiegu) {
-            try {
-                const kolczykUpper = dataObj.krowaKolczyk.toUpperCase(); 
-                
-                // 1. Zdobądź niezawodnie numer stada bezpośrednio z bazy
-                let prawdziwyNrStada = dataObj.klientStado;
-                if (!prawdziwyNrStada || prawdziwyNrStada === '---') {
-                    const klientBazaQuery = await db.collection("klienci")
-                        .where("idLecznicy", "==", currentUserProfile['ID lecznicy'])
-                        .where("nazwa", "==", dataObj.klient).limit(1).get();
-                    if (!klientBazaQuery.empty) {
-                        prawdziwyNrStada = klientBazaQuery.docs[0].data().nrStada;
-                    }
-                }
-                
-                // 2. Szukamy UID klienta, uwzględniając podział na numery po przecinku
-                if (prawdziwyNrStada && prawdziwyNrStada.trim() !== '') {
-                    const searchStadaArr = prawdziwyNrStada.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
-                    
-                    const konfigSnap = await db.collection("konfiguracja").get();
-                    konfigSnap.forEach(doc => {
-                        const d = doc.data();
-                        if (d.numer_gospodarstwa) {
-                            const dbStadaArr = d.numer_gospodarstwa.split(',').map(s => s.replace(/\s/g, '').toUpperCase()).filter(Boolean);
-                            const isMatch = searchStadaArr.some(stado => dbStadaArr.includes(stado));
-                            if (isMatch) {
-                                rolnikUidDoSprawdzenia = d.uid; 
-                            }
-                        }
-                    });
-                }
+        // Pobranie aktualnych sztuk rolnika jednym zapytaniem
+        const existingFarmerAnimalsByTag = new Map();
+        const allFarmerDocs = [];
+        if (rolnikUidDoSprawdzenia) {
+            const stadoSnap = await db.collection("animals").where("ownerUid", "==", rolnikUidDoSprawdzenia).get();
+            stadoSnap.forEach(doc => {
+                allFarmerDocs.push(doc);
+                const t = (doc.data().tag || '').trim().toUpperCase();
+                if (t) existingFarmerAnimalsByTag.set(t, doc);
+            });
+        }
 
+        const todayActivityISO = new Date().toISOString().split('T')[0];
+        const savedPrintDocs = [];
+        const inseminatedTagsSet = new Set();
+
+        // 3. Generowanie i zapis każdego świadectwa oraz aktualizacja każdej krowy u hodowcy
+        for (let i = 0; i < swiBatchCows.length; i++) {
+            const cow = swiBatchCows[i];
+            const bull = resolveBullForSwiCow(cow);
+            const counterVal = currentSwiData.nextCounter + i;
+            const nrDok = formatSingleSwiNumber(counterVal);
+            const kolczykUpper = cow.tag.trim().toUpperCase();
+            inseminatedTagsSet.add(kolczykUpper);
+
+            const dataObj = {
+                nrDokumentu: nrDok,
+                lekarz_uid: currentUserProfile.uid,
+                lekarz_nazwisko: `${currentUserProfile.Imie} ${currentUserProfile.Nazwisko}`,
+                id_lecznicy: currentUserProfile['ID lecznicy'],
+                rok: currentSwiData.currentYear,
+                miesiac: currentSwiData.currentMonth,
+                counter: counterVal,
+                createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+
+                klient: klientName,
+                klientAdres: klientAdres,
+                klientStado: klientStado,
+
+                krowaKolczyk: kolczykUpper,
+                krowaRasa: cow.rasa || '',
+                krowaWycielenie: cow.wycielenie || '',
+
+                buhajNazwa: bull.nazwa,
+                buhajNrIdent: bull.nrIdent,
+                buhajNrWet: bull.nrWet,
+                buhajDataProd: bull.dataProd,
+                buhajDostawca: bull.dostawca,
+
+                nrZabiegu: cow.nrZabiegu || '1',
+                dataZabiegu: dataZabiegu,
+                inseminacjaTakNie: cow.reinseminacja || 'Nie'
+            };
+
+            const newDocRef = db.collection("archiwumSwiadectwa").doc();
+            batch.set(newDocRef, dataObj);
+
+            savedPrintDocs.push({
+                ...dataObj,
+                inseminacja: dataObj.inseminacjaTakNie,
+                vetNazwisko: dataObj.lekarz_nazwisko,
+                vetLecznica: currentUserProfile['Nazwa lecznicy'] || '',
+                vetTel: currentUserProfile['Nr telefonu'] || ''
+            });
+
+            // Synchronizacja ze stadem w Panelu Hodowcy
+            if (kolczykUpper && dataZabiegu) {
                 const nowyWpisHistorii = {
-                    date: dataObj.dataZabiegu,
-                    time: "", 
-                    bull: dataObj.buhajNazwa || '',
+                    date: dataZabiegu,
+                    time: "",
+                    bull: bull.nazwa || '',
                     note: 'Zacielenie (Weterynarz)',
                     added: new Date().toISOString()
                 };
 
-                // 3. Aktualizujemy lub tworzymy krowę
                 if (rolnikUidDoSprawdzenia) {
-                    const krowaQuery = await db.collection("animals")
-                        .where("ownerUid", "==", rolnikUidDoSprawdzenia)
-                        .where("tag", "==", kolczykUpper)
-                        .get();
-
-                    if (!krowaQuery.empty) {
-                        // Zaktualizuj, jeśli krowa istnieje
-                        const krowaDoc = krowaQuery.docs[0];
-                        const daneKrowy = krowaDoc.data();
+                    const existingCowDoc = existingFarmerAnimalsByTag.get(kolczykUpper);
+                    if (existingCowDoc) {
+                        const daneKrowy = existingCowDoc.data();
                         const obecnaData = daneKrowy.lastInsemination;
-
-                        if (!obecnaData || new Date(dataObj.dataZabiegu) >= new Date(obecnaData)) {
-                            batch.update(krowaDoc.ref, {
-                                lastInsemination: dataObj.dataZabiegu,
-                                semen: dataObj.buhajNazwa || daneKrowy.semen || '',
-                                isPregnantConfirmed: false,
-                                usgStatus: 'pending',
-                                lastActivityDate: new Date().toISOString().split('T')[0],
-                                historyInsemination: firebase.firestore.FieldValue.arrayUnion(nowyWpisHistorii)
-                            });
+                        const updatePayload = {
+                            lastActivityDate: todayActivityISO,
+                            historyInsemination: firebase.firestore.FieldValue.arrayUnion(nowyWpisHistorii)
+                        };
+                        if (!obecnaData || new Date(dataZabiegu) >= new Date(obecnaData)) {
+                            updatePayload.lastInsemination = dataZabiegu;
+                            updatePayload.semen = bull.nazwa || daneKrowy.semen || '';
+                            updatePayload.isPregnantConfirmed = false;
+                            updatePayload.usgStatus = 'pending';
                         }
+                        if (cow.wycielenie && !daneKrowy.lastCalving) {
+                            updatePayload.lastCalving = cow.wycielenie;
+                        }
+                        batch.update(existingCowDoc.ref, updatePayload);
                     } else {
-                        // Utwórz NOWĄ krowę u rolnika, jeśli weterynarz wpisał jej kolczyk
                         const nowaKrowaRef = db.collection("animals").doc();
                         batch.set(nowaKrowaRef, {
                             ownerUid: rolnikUidDoSprawdzenia,
-                            tag: kolczykUpper, 
+                            tag: kolczykUpper,
                             type: 'krowa',
+                            spec: 'mleko',
                             dob: '',
-                            location: '',
+                            location: cow.location || '',
                             motherTag: '',
                             fatherSemen: '',
-                            lastCalving: dataObj.krowaWycielenie || null,
-                            lastInsemination: dataObj.dataZabiegu,
-                            semen: dataObj.buhajNazwa || '',
+                            lastCalving: cow.wycielenie || null,
+                            lastInsemination: dataZabiegu,
+                            semen: bull.nazwa || '',
                             isPregnantConfirmed: false,
                             usgStatus: 'pending',
                             isDriedOff: false,
                             historyInsemination: [nowyWpisHistorii],
-                            historyCalving: [],
+                            historyCalving: cow.wycielenie ? [{ date: cow.wycielenie, note: 'Wpis z zaświadczenia' }] : [],
                             createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-                            lastActivityDate: new Date().toISOString().split('T')[0]
+                            lastActivityDate: todayActivityISO
                         });
                     }
                 } else {
-                    // FALLBACK: Krowa starsza, dodana bez ownerUid (działamy ryzykownie globalnie)
-                    const krowaGlobalQuery = await db.collection("animals").where("tag", "==", kolczykUpper).get();
+                    const krowaGlobalQuery = await db.collection("animals").where("tag", "==", kolczykUpper).limit(1).get();
                     if (!krowaGlobalQuery.empty) {
                         const krowaDoc = krowaGlobalQuery.docs[0];
-                        rolnikUidDoSprawdzenia = krowaDoc.data().ownerUid; 
-                        
+                        rolnikUidDoSprawdzenia = krowaDoc.data().ownerUid;
                         batch.update(krowaDoc.ref, {
-                            lastInsemination: dataObj.dataZabiegu,
-                            semen: dataObj.buhajNazwa || krowaDoc.data().semen || '',
+                            lastInsemination: dataZabiegu,
+                            semen: bull.nazwa || krowaDoc.data().semen || '',
                             isPregnantConfirmed: false,
                             usgStatus: 'pending',
-                            lastActivityDate: new Date().toISOString().split('T')[0],
+                            lastActivityDate: todayActivityISO,
                             historyInsemination: firebase.firestore.FieldValue.arrayUnion(nowyWpisHistorii)
                         });
                     }
                 }
-            } catch (err) {
-                console.warn("Błąd integracji ze stadem klienta:", err);
             }
         }
-        
-        await batch.commit();
 
-        // --- INTELIGENTNA ANALIZA USG KLIENTA ---
-        let alertUsgMsg = "";
-        if (rolnikUidDoSprawdzenia) {
-            try {
-                const stadoQuery = await db.collection("animals").where("ownerUid", "==", rolnikUidDoSprawdzenia).get();
-                let doUsgCount = 0;
-                const dzisiaj = new Date();
-                dzisiaj.setHours(0,0,0,0);
-
-                stadoQuery.forEach(doc => {
-                    const k = doc.data();
-                    if (k.usgStatus === 'pending' && !k.isPregnantConfirmed && k.lastInsemination) {
-                        const dataZac = new Date(k.lastInsemination);
-                        const diffDays = Math.floor((dzisiaj - dataZac) / (1000 * 60 * 60 * 24));
-                        if (diffDays >= 35) { 
-                            doUsgCount++;
-                        }
-                    }
-                });
-
-                if (doUsgCount > 0) {
-                    alertUsgMsg = `\n\n💡 WSKAZÓWKA BIZNESOWA:\nTen klient używa Panelu Hodowcy. W jego stadzie jest obecnie ${doUsgCount} sztuk gotowych do badania USG (powyżej 35 dni od inseminacji).\n\nZaproponuj mu wykonanie badania przy okazji dzisiejszej wizyty!`;
+        // 4. Zdjęcie zużytych słomek z Magazynu Nasienia (zbiorczo dla wszystkich buhajów)
+        let stockModified = false;
+        if (typeof currentSemenData !== 'undefined' && currentSemenData && Array.isArray(currentSemenData.pozycje)) {
+            for (const [sId, neededQty] of demandBySemenId.entries()) {
+                const semenItem = currentSemenData.pozycje.find(p => p.id === sId);
+                if (semenItem && semenItem.trackStock) {
+                    if (!semenItem.stanyOsobiste) semenItem.stanyOsobiste = {};
+                    semenItem.stanyOsobiste[myUid] = (semenItem.stanyOsobiste[myUid] || 0) - neededQty;
+                    stockModified = true;
                 }
-            } catch (err) {
-                console.warn("Nie udało się pobrać statystyk USG:", err);
+            }
+            if (stockModified) {
+                const clinicId = currentUserProfile['ID lecznicy'];
+                const semenMagRef = db.collection('nasienie_magazyn').doc(clinicId);
+                batch.set(semenMagRef, currentSemenData);
             }
         }
 
-        if(typeof showToast === 'function') showToast("Zapisano pomyślnie!", "success");
-        
-        // Zamykanie / Opróżnianie świadectwa
-        if (confirm(`Świadectwo zostało zapisane w archiwum!${alertUsgMsg}\n\nCzy chcesz wyczyścić formularz i rozpocząć wypisywanie KOLEJNEGO świadectwa?\n(Kliknij "Anuluj", aby zostać w obecnym i móc je np. wydrukować)`)) {
-            initSwiadectwoWizard(); 
+        await batch.commit();
+        lastSavedSwiBatch = savedPrintDocs;
+        renderSwiFinalSummaryList();
+
+        // Zabezpieczenie przycisków przed podwójnym zapisem tej samej paczki
+        if (saveBtn) saveBtn.style.display = 'none';
+        const newBtn = document.getElementById('swiStartNewAfterSaveBtn');
+        if (newBtn) newBtn.style.display = 'block';
+        const backBtn = document.getElementById('swiBackFromStep5Btn');
+        if (backBtn) backBtn.style.display = 'none';
+
+        // 5. Inteligentna wskazówka biznesowa o sztukach do USG (z pominięciem właśnie unasiennionych)
+        let alertUsgMsg = '';
+        if (allFarmerDocs.length > 0) {
+            let doUsgCount = 0;
+            const dzisiaj = new Date();
+            dzisiaj.setHours(0, 0, 0, 0);
+
+            allFarmerDocs.forEach(doc => {
+                const k = doc.data();
+                const tUp = (k.tag || '').trim().toUpperCase();
+                if (inseminatedTagsSet.has(tUp)) return;
+                if (k.usgStatus === 'pending' && !k.isPregnantConfirmed && k.lastInsemination) {
+                    const dataZac = new Date(k.lastInsemination);
+                    const diffDays = Math.floor((dzisiaj - dataZac) / (1000 * 60 * 60 * 24));
+                    if (diffDays >= 35) doUsgCount++;
+                }
+            });
+
+            if (doUsgCount > 0) {
+                alertUsgMsg = `\n\n💡 WSKAZÓWKA BIZNESOWA:\nTen klient używa Panelu Hodowcy. W jego stadzie jest obecnie ${doUsgCount} innych sztuk gotowych do badania USG (powyżej 35 dni od inseminacji).`;
+            }
         }
-        
-    } catch(e) {
-        alert("Błąd zapisu! Sprawdź reguły Firebase.");
+
+        if (typeof showToast === 'function') {
+            showToast(`Zapisano pomyślnie (${savedPrintDocs.length} szt.)!`, "success");
+        }
+
+        const labelDone = savedPrintDocs.length === 1
+            ? 'Świadectwo zostało zapisane w archiwum!'
+            : `Zapisano pomyślnie ${savedPrintDocs.length} świadectw w archiwum!`;
+
+        if (confirm(`${labelDone}${alertUsgMsg}\n\nCzy chcesz od razu wyczyścić formularz pod kolejnego klienta?\n(Kliknij „Anuluj”, aby zostać tutaj i wydrukować świadectwa na 110mm lub przejść do Kalkulatora)`)) {
+            initSwiadectwoWizard();
+        }
+    } catch (e) {
         console.error(e);
+        alert("Błąd zapisu! Sprawdź połączenie lub reguły Firebase.");
+        resetSwiSaveButtonsUI();
     }
 }
-// ✅ MODYFIKACJA: Funkcja pobiera dane z pól i przekazuje do uniwersalnego druku
+
+// ✅ PRZEJŚCIE DO KALKULATORA Z POJEDYNCZEGO LUB ZBIORCZEGO ŚWIADECTWA
+window.goToCalcFromSwiadectwo = function() {
+    const klientName = (document.getElementById('swiKlientInput')?.value || '').trim();
+    const dataZab = document.getElementById('swiDataZabieguInput')?.value || '';
+    const cowsCount = swiBatchCows.length;
+    const tagsStr = swiBatchCows.map(c => c.tag).join(', ');
+
+    if (typeof showSection === 'function') showSection('kalkulator');
+
+    setTimeout(() => {
+        const calcKlient = document.getElementById('calcKlientInput');
+        if (calcKlient && klientName) {
+            calcKlient.value = klientName;
+            calcKlient.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        const calcData = document.getElementById('calcDataInput');
+        if (calcData && dataZab) {
+            calcData.value = dataZab;
+        }
+        const calcCzynnosci = document.getElementById('calcCzynnosciInput');
+        if (calcCzynnosci && cowsCount > 0) {
+            const note = cowsCount === 1
+                ? `Inseminacja (${tagsStr})`
+                : `Inseminacja - ${cowsCount} szt. (${tagsStr})`;
+            const existing = calcCzynnosci.value.trim();
+            if (!existing) {
+                calcCzynnosci.value = note;
+            } else if (!existing.includes(note)) {
+                calcCzynnosci.value = `${existing}; ${note}`;
+            }
+        }
+        if (typeof showToast === 'function' && cowsCount > 0) {
+            showToast(`Przeniesiono do Kalkulatora (${cowsCount} szt.)`, 'info');
+        }
+    }, 200);
+};
+
+// ✅ PODGLĄD I DRUK 110MM (obsługuje 1 lub wiele świadectw naraz)
 function previewSwiadectwo() {
-    const data = {
-        nrDokumentu: document.getElementById('swiNrDokumentuDisplay').textContent,
-        klient: document.getElementById('swiKlientInput').value,
-        klientAdres: document.getElementById('swiKlientAdres').textContent,
-        klientStado: document.getElementById('swiKlientStado').textContent,
-        krowaKolczyk: document.getElementById('swiKolczykInput').value,
-        krowaRasa: document.getElementById('swiNazwaRasaInput').value,
-        krowaWycielenie: document.getElementById('swiOstWycielenieInput').value,
-        buhajNazwa: document.getElementById('swiBuhajNazwa').value,
-        buhajNrIdent: document.getElementById('swiBuhajNrIdent').value,
-        buhajNrWet: document.getElementById('swiBuhajNrWet').value,
-        buhajDataProd: document.getElementById('swiBuhajDataProd').value,
-        buhajDostawca: document.getElementById('swiBuhajDostawca').value,
-        nrZabiegu: document.getElementById('swiNrZabieguSelect').value,
-        dataZabiegu: document.getElementById('swiDataZabieguInput').value,
-        inseminacja: document.getElementById('swiInseminacjaSelect').value,
-        vetNazwisko: `${currentUserProfile.Imie} ${currentUserProfile.Nazwisko}`,
-        vetLecznica: currentUserProfile['Nazwa lecznicy'],
-        vetTel: currentUserProfile['Nr telefonu'] || ''
-    };
-    renderDirectSwiPrint(data);
+    if (lastSavedSwiBatch && lastSavedSwiBatch.length > 0) {
+        renderDirectSwiPrint(lastSavedSwiBatch);
+        return;
+    }
+
+    const klientName = document.getElementById('swiKlientInput')?.value || '';
+    const klientAdres = document.getElementById('swiKlientAdres')?.textContent || '';
+    const klientStado = document.getElementById('swiKlientStado')?.textContent || '';
+    const dataZabiegu = document.getElementById('swiDataZabieguInput')?.value || '';
+
+    const docsToPreview = swiBatchCows.map((cow, idx) => {
+        const bull = resolveBullForSwiCow(cow);
+        return {
+            nrDokumentu: formatSingleSwiNumber((currentSwiData.nextCounter || 1) + idx),
+            klient: klientName,
+            klientAdres: klientAdres,
+            klientStado: klientStado,
+            krowaKolczyk: cow.tag,
+            krowaRasa: cow.rasa || '',
+            krowaWycielenie: cow.wycielenie || '',
+            buhajNazwa: bull.nazwa || '',
+            buhajNrIdent: bull.nrIdent || '',
+            buhajNrWet: bull.nrWet || '',
+            buhajDataProd: bull.dataProd || '',
+            buhajDostawca: bull.dostawca || '',
+            nrZabiegu: cow.nrZabiegu || '1',
+            dataZabiegu: dataZabiegu,
+            inseminacja: cow.reinseminacja || 'Nie',
+            vetNazwisko: `${currentUserProfile.Imie} ${currentUserProfile.Nazwisko}`,
+            vetLecznica: currentUserProfile['Nazwa lecznicy'] || '',
+            vetTel: currentUserProfile['Nr telefonu'] || ''
+        };
+    });
+
+    if (docsToPreview.length === 0) {
+        return alert("Brak danych do podglądu!");
+    }
+    renderDirectSwiPrint(docsToPreview);
 }
 
-// ✅ NOWA FUNKCJA UNIWERSALNA: Renderuje okno druku
-function renderDirectSwiPrint(d) {
-    // Obliczanie dat prognozowanych
-    const baseD = new Date(d.dataZabiegu);
-    const addDays = (days) => {
-        const nd = new Date(baseD);
-        nd.setDate(nd.getDate() + days);
-        return nd.toLocaleDateString('pl-PL');
+// ✅ UNIWERSALNA FUNKCJA DRUKU: działa zarówno z Archiwum (1 obiekt), jak i ze Zbiorczego Kreatora (tablica obiektów)
+function renderDirectSwiPrint(inputData) {
+    const items = Array.isArray(inputData) ? inputData : [inputData];
+    if (items.length === 0) return;
+
+    const buildSingleTicketHTML = (d) => {
+        const baseD = d.dataZabiegu ? new Date(d.dataZabiegu) : new Date();
+        const addDaysLocal = (days) => {
+            const nd = new Date(baseD);
+            nd.setDate(nd.getDate() + days);
+            return isNaN(nd.getTime()) ? '---' : nd.toLocaleDateString('pl-PL');
+        };
+
+        const progUsg = addDaysLocal(35);
+        const progZasuszenie = addDaysLocal(225);
+        const progWycielenie = addDaysLocal(281);
+        const reinsVal = d.inseminacja || d.inseminacjaTakNie || 'Nie';
+
+        return `
+            <div class="receipt-page">
+                <h2 style="font-size: 11pt !important; text-align: center; margin-bottom: 5px;">ZAŚWIADCZENIE UNASIENNIANIA KROWY</h2>
+                <div style="font-size: 9pt; text-align: center; border-bottom: 2px solid #000; padding-bottom: 5px; margin-bottom: 10px;">NR: <strong>${escSwiHtml(d.nrDokumentu)}</strong></div>
+
+                <h3 style="font-size: 9pt; background: #eee; padding: 3px; border-bottom: 1px solid #000;">POSIADACZ SAMICY</h3>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Posiadacz samicy:</strong> ${escSwiHtml(d.klient)}</p>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Adres gospodarstwa:</strong> ${escSwiHtml(d.klientAdres)}</p>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Nr stada:</strong> ${escSwiHtml(d.klientStado)}</p>
+
+                <h3 style="font-size: 9pt; background: #eee; padding: 3px; border-bottom: 1px solid #000; margin-top: 10px;">KROWA (${escSwiHtml(d.krowaKolczyk)})</h3>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Nazwa krowy, rasa:</strong> ${escSwiHtml(d.krowaRasa || '---')}</p>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Nr identyfikacyjny:</strong> ${escSwiHtml(d.krowaKolczyk)}</p>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Data ost. wycielenia:</strong> ${escSwiHtml(d.krowaWycielenie || '---')}</p>
+
+                <h3 style="font-size: 9pt; background: #eee; padding: 3px; border-bottom: 1px solid #000; margin-top: 10px;">BUHAJ (${escSwiHtml(d.buhajNazwa)})</h3>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Nazwa buhaja, rasa:</strong> ${escSwiHtml(d.buhajNazwa)}</p>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Nr identyfikacyjny buhaja:</strong> ${escSwiHtml(d.buhajNrIdent || '---')}</p>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Nr weterynaryjny producenta:</strong> ${escSwiHtml(d.buhajNrWet || '---')}</p>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Data produkcji nasienia:</strong> ${escSwiHtml(d.buhajDataProd || '---')}</p>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Dostawca nasienia:</strong> ${escSwiHtml(d.buhajDostawca || '---')}</p>
+
+                <h3 style="font-size: 9pt; background: #eee; padding: 3px; border-bottom: 1px solid #000; margin-top: 10px;">ZABIEG (${escSwiHtml(d.dataZabiegu)})</h3>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Numer zabiegu:</strong> ${escSwiHtml(d.nrZabiegu)}</p>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Reinseminacja:</strong> ${escSwiHtml(reinsVal)}</p>
+
+                <div style="margin-top: 8px; padding: 5px; border: 1px dashed #999; font-size: 8pt; line-height: 1.4;">
+                    <strong>PROGNOZY:</strong><br>
+                    🔍 Zalecane USG (+35 dni): <strong>${progUsg}</strong><br>
+                    ❄️ Zasuszenie (+225 dni): <strong>${progZasuszenie}</strong><br>
+                    🍼 Wycielenie (+281 dni): <strong>${progWycielenie}</strong>
+                </div>
+
+                <h3 style="font-size: 9pt; background: #eee; padding: 3px; border-bottom: 1px solid #000; margin-top: 10px;">INSEMINATOR / LEKARZ</h3>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Wystawił:</strong> ${escSwiHtml(d.vetNazwisko)}</p>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Lecznica:</strong> ${escSwiHtml(d.vetLecznica)}</p>
+                <p style="font-size: 8pt; margin: 2px 0;"><strong>Telefon:</strong> ${escSwiHtml(d.vetTel)}</p>
+
+                <div style="margin-top: 28px; text-align: right; border-top: 1px dotted #000; padding-top: 5px;">
+                    <p style="font-size: 7pt; font-style: italic;">Podpis Lekarza/Inseminatora</p>
+                </div>
+            </div>
+        `;
     };
 
-    const progUsg = addDays(35);
-    const progZasuszenie = addDays(225);
-    const progWycielenie = addDays(281);
+    const allTicketsHtml = items.map((item, idx) => {
+        const ticket = buildSingleTicketHTML(item);
+        const cutLine = (idx < items.length - 1)
+            ? `<div class="cut-separator">✂ - - - - - - - - - - - - - - - - - - - - - - -</div>`
+            : '';
+        return ticket + cutLine;
+    }).join('');
 
-    const htmlContent = `
-        <h2 style="font-size: 11pt !important; text-align: center; margin-bottom: 5px;">ZAŚWIADCZENIE UNASIENNIANIA KROWY</h2>
-        <div style="font-size: 9pt; text-align: center; border-bottom: 2px solid #000; padding-bottom: 5px; margin-bottom: 10px;">NR: <strong>${d.nrDokumentu}</strong></div>
-        
-        <h3 style="font-size: 9pt; background: #eee; padding: 3px; border-bottom: 1px solid #000;">POSIADACZ SAMICY</h3>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Posiadacz samicy:</strong> ${d.klient}</p>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Adres gospodarstwa:</strong> ${d.klientAdres}</p>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Nr stada:</strong> ${d.klientStado}</p>
-        
-        <h3 style="font-size: 9pt; background: #eee; padding: 3px; border-bottom: 1px solid #000; margin-top: 10px;">KROWA (${d.krowaKolczyk})</h3>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Nazwa krowy, rasa:</strong> ${d.krowaRasa}</p>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Nr identyfikacyjny:</strong> ${d.krowaKolczyk}</p>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Data ost. wycielenia:</strong> ${d.krowaWycielenie}</p>
-        
-        <h3 style="font-size: 9pt; background: #eee; padding: 3px; border-bottom: 1px solid #000; margin-top: 10px;">BUHAJ (${d.buhajNazwa})</h3>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Nazwa buhaja, rasa:</strong> ${d.buhajNazwa}</p>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Nr identyfikacyjny buhaja:</strong> ${d.buhajNrIdent}</p>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Nr weterynaryjny producenta:</strong> ${d.buhajNrWet}</p>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Data produkcji nasienia:</strong> ${d.buhajDataProd}</p>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Dostawca nasienia:</strong> ${d.buhajDostawca}</p>
-        
-        <h3 style="font-size: 9pt; background: #eee; padding: 3px; border-bottom: 1px solid #000; margin-top: 10px;">ZABIEG (${d.dataZabiegu})</h3>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Numer zabiegu:</strong> ${d.nrZabiegu}</p>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Reinseminacja:</strong> ${d.inseminacja}</p>
-        
-        <div style="margin-top: 8px; padding: 5px; border: 1px dashed #999; font-size: 8pt; line-height: 1.4;">
-            <strong>PROGNOZY:</strong><br>
-            🔍 Zalecane USG (+35 dni): <strong>${progUsg}</strong><br>
-            ❄️ Zasuszenie (+225 dni): <strong>${progZasuszenie}</strong><br>
-            🍼 Wycielenie (+281 dni): <strong>${progWycielenie}</strong>
-        </div>
+    const printWindow = window.open('', '_blank', 'width=620,height=820,scrollbars=yes,resizable=yes');
+    if (!printWindow) {
+        alert("Zablokowano wyskakujące okno druku. Zezwól na pop-up w przeglądarce.");
+        return;
+    }
 
-        <h3 style="font-size: 9pt; background: #eee; padding: 3px; border-bottom: 1px solid #000; margin-top: 10px;">INSEMINATOR / LEKARZ</h3>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Wystawił:</strong> ${d.vetNazwisko}</p>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Lecznica:</strong> ${d.vetLecznica}</p>
-        <p style="font-size: 8pt; margin: 2px 0;"><strong>Telefon:</strong> ${d.vetTel}</p>
-        
-        <div style="margin-top: 30px; text-align: right; border-top: 1px dotted #000; padding-top: 5px;">
-            <p style="font-size: 7pt; font-style: italic;">Podpis Lekarza/Inseminatora</p>
-        </div>
-    `;
-
-    const printWindow = window.open('', '_blank', 'width=600,height=800,scrollbars=yes,resizable=yes');
     printWindow.document.write(`
         <!DOCTYPE html>
         <html lang="pl">
         <head>
             <meta charset="utf-8">
-            <title>Podgląd Świadectwa Inseminacji</title>
+            <title>Podgląd Świadectw Inseminacji (${items.length})</title>
             <style>
-                body { 
-                    font-family: 'Courier New', Courier, monospace; 
-                    background-color: #525659; 
-                    margin: 0; padding: 0; 
-                    display: flex; flex-direction: column; align-items: center; 
+                body {
+                    font-family: 'Courier New', Courier, monospace;
+                    background-color: #525659;
+                    margin: 0; padding: 0;
+                    display: flex; flex-direction: column; align-items: center;
                     min-height: 100vh;
                 }
-                .print-controls { 
-                    width: 100%; padding: 12px; text-align: center; background-color: #333; 
+                .print-controls {
+                    width: 100%; padding: 12px; text-align: center; background-color: #333; color: #fff;
                     position: sticky; top: 0; z-index: 1000; box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+                    display: flex; justify-content: center; align-items: center; gap: 12px; flex-wrap: wrap;
                 }
-                .print-controls button { 
-                    padding: 10px 25px; font-size: 16px; cursor: pointer; border-radius: 6px; 
+                .print-controls button {
+                    padding: 9px 20px; font-size: 15px; cursor: pointer; border-radius: 6px;
                     border: 1px solid #777; font-weight: bold; color: white; background-color: #4CAF50;
                 }
-                .receipt-page { 
-                    background-color: #ffffff; 
+                .receipt-page {
+                    background-color: #ffffff;
                     color: #000;
-                    width: 100mm; 
-                    padding: 8mm; 
-                    margin: 20px auto; 
-                    box-sizing: border-box; 
+                    width: 100mm;
+                    padding: 8mm;
+                    margin: 16px auto;
+                    box-sizing: border-box;
                     box-shadow: 0 5px 30px rgba(0,0,0,0.5);
                     font-size: 10pt;
+                    page-break-inside: avoid;
+                }
+                .cut-separator {
+                    color: #ddd;
+                    font-size: 10pt;
+                    text-align: center;
+                    margin: 4px 0;
                 }
                 h2 { font-size: 12pt !important; text-align: center; margin-bottom: 5px; font-weight: bold; }
                 h3 { font-size: 10pt !important; background: #eee; padding: 3px; border-bottom: 1px solid #000; margin-top: 10px; }
@@ -29159,12 +30100,27 @@ function renderDirectSwiPrint(d) {
                 @media print {
                     body { background-color: white !important; display: block !important; margin: 0 !important; }
                     .print-controls { display: none !important; }
-                    .receipt-page { 
-                        width: 80mm !important; 
-                        margin: 0 !important; 
-                        padding: 2mm !important;
-                        box-shadow: none !important; 
+                    .receipt-page {
+                        width: 80mm !important;
+                        margin: 0 !important;
+                        padding: 2mm 2mm 6mm 2mm !important;
+                        box-shadow: none !important;
                         font-size: 8pt !important;
+                    }
+                    .cut-separator {
+                        width: 80mm !important;
+                        color: #000 !important;
+                        font-size: 8pt !important;
+                        margin: 3mm 0 5mm 0 !important;
+                    }
+                    body.page-break-mode .receipt-page {
+                        page-break-after: always;
+                    }
+                    body.page-break-mode .receipt-page:last-of-type {
+                        page-break-after: auto;
+                    }
+                    body.page-break-mode .cut-separator {
+                        display: none !important;
                     }
                     @page { size: 110mm auto; margin: 0; }
                 }
@@ -29172,16 +30128,20 @@ function renderDirectSwiPrint(d) {
         </head>
         <body>
             <div class="print-controls">
-                <button onclick="window.print()">🖨️ Drukuj Świadectwo</button>
-                <button onclick="window.close()" style="background-color: #f44336; margin-left: 10px;">Zamknij</button>
+                <button onclick="window.print()">🖨️ Drukuj (${items.length} szt.)</button>
+                ${items.length > 1 ? `
+                <label style="font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 5px;">
+                    <input type="checkbox" onchange="document.body.classList.toggle('page-break-mode', this.checked)" style="width:17px; height:17px;">
+                    Osobna strona dla każdego świadectwa
+                </label>` : ''}
+                <button onclick="window.close()" style="background-color: #f44336;">Zamknij</button>
             </div>
-            <div class="receipt-page">${htmlContent}</div>
+            ${allTicketsHtml}
         </body>
         </html>
     `);
     printWindow.document.close();
 }
-
 
 // --- NOWE ARCHIWUM ŚWIADECTW (DRUK + CZYSZCZENIE 365 DNI) ---
 
