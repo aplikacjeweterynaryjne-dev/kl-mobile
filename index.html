@@ -30705,8 +30705,63 @@ if (celInput) {
 </script>
 
 <!-- ========================================== -->
-<!-- 🩺 TRYB SERYJNE USG (JEDEN KCIUK)          -->
+<!-- 🩺 TRYB SERYJNE USG + PODGLĄD HISTORII     -->
 <!-- ========================================== -->
+<style>
+    @media screen {
+        .vet-cow-hist-badge {
+            display: inline-flex;
+            align-items: center;
+            margin-top: 4px;
+            padding: 2px 8px;
+            background: #fff8e1;
+            border: 1px solid #f39c12;
+            color: #b76e00;
+            border-radius: 10px;
+            font-size: 11.5px;
+            font-weight: 800;
+            cursor: pointer;
+            user-select: none;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+        }
+        .vet-cow-hist-badge:hover {
+            background: #ffecb3;
+        }
+        .vet-cow-hist-badge:active {
+            transform: scale(0.96);
+        }
+        .vet-cow-hist-badge::before {
+            content: attr(data-badge);
+        }
+    }
+    @media print {
+        .vet-cow-hist-badge,
+        #cowHistoryQuickModal,
+        #serialUsgModal {
+            display: none !important;
+        }
+    }
+</style>
+
+<div id="cowHistoryQuickModal" style="position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: none; z-index: 21500; justify-content: center; align-items: center;">
+    <div class="form-card" style="width: 92%; max-width: 460px; background: #fff; padding: 16px; border-radius: 12px; border-top: 5px solid #f39c12; max-height: 85vh; display: flex; flex-direction: column; box-shadow: 0 10px 25px rgba(0,0,0,0.25);">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <h3 id="cowQuickHistTitle" style="margin: 0; font-size: 16px; color: #b76e00;">📋 Historia leczenia sztuki</h3>
+            <button type="button" class="btn ghost small" id="closeCowQuickHistTopBtn">✕</button>
+        </div>
+        <div id="cowQuickHistSummary" style="background: #fff8e1; border: 1px solid #ffe082; border-radius: 8px; padding: 8px 10px; font-size: 12.5px; margin-bottom: 10px; line-height: 1.4;"></div>
+        <div id="cowQuickHistList" style="overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px;"></div>
+        <div style="display: flex; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #eee;">
+            <button type="button" id="speakCowQuickHistBtn" class="btn small" style="flex: 1; background: #2980b9; color: white; border: none; font-weight: 700; padding: 10px;">
+                🔊 Czytaj głosowo
+            </button>
+            <button type="button" id="closeCowQuickHistBtn" class="btn ghost small" style="flex: 1; padding: 10px; font-weight: 700;">
+                Zamknij
+            </button>
+        </div>
+    </div>
+</div>
+
 <div id="serialUsgModal" style="position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: none; z-index: 21000; justify-content: center; align-items: center;">
     <div class="form-card" style="width: 95%; max-width: 520px; background: #fff; padding: 18px; border-radius: 12px; border-top: 5px solid #2e7d32; max-height: 92vh; display: flex; flex-direction: column;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
@@ -30734,24 +30789,50 @@ if (celInput) {
 
 <script>
 /* ======================================================== */
-/* ✅ ETAP 4: HISTORIA SZTUKI + GŁOS / ODCZYT, SERYJNE USG,  */
-/*    ORAZ CZERWONA TARCZA KARENCJI U HODOWCY               */
+/* ✅ ETAP 4: ZNACZNIK HISTORII W WIERSZU KARTY, GŁOS,      */
+/*    SERYJNE USG ORAZ CZERWONA TARCZA KARENCJI U HODOWCY   */
 /* ======================================================== */
 
 document.addEventListener('DOMContentLoaded', function initStage4Features() {
     function extractTagKey(raw) {
         if (!raw) return '';
-        const plMatch = String(raw).toUpperCase().replace(/\s+/g, '').match(/(PL\d{12})/);
+        const upper = String(raw).toUpperCase().replace(/\[STANOWISKO:[^\]]*\]/g, '').trim();
+        const noSpaces = upper.replace(/\s+/g, '');
+        const plMatch = noSpaces.match(/(PL\d{12})/);
         if (plMatch) return plMatch[1];
-        const digitsMatch = String(raw).replace(/\s+/g, '').match(/(\d{4,14})/);
-        return digitsMatch ? digitsMatch[1] : String(raw).trim().toUpperCase();
+        const digitsMatch = noSpaces.match(/(\d{4,14})/);
+        return digitsMatch ? digitsMatch[1] : upper;
     }
 
-    function speakHistorySummary(spokenText) {
+    function isSameCowTag(tagA, tagB) {
+        if (!tagA || !tagB) return false;
+        if (tagA === tagB) return true;
+        const isPlA = /^PL\d{12}$/.test(tagA);
+        const isPlB = /^PL\d{12}$/.test(tagB);
+        if (isPlA && isPlB) return tagA === tagB;
+        if (isPlA && /^\d{4,12}$/.test(tagB)) return tagA.endsWith(tagB);
+        if (isPlB && /^\d{4,12}$/.test(tagA)) return tagB.endsWith(tagA);
+        if (tagA.length >= 3 && tagB.length >= 3) {
+            return tagA.includes(tagB) || tagB.includes(tagA);
+        }
+        return false;
+    }
+
+    function stopAnySpeech() {
+        if (window.speechSynthesis && window.speechSynthesis.speaking) {
+            try { window.speechSynthesis.cancel(); } catch (e) {}
+        }
+    }
+
+    function speakHistorySummary(spokenText, statusElement) {
         if (!spokenText) return;
+        if (window.speechSynthesis && window.speechSynthesis.speaking) {
+            stopAnySpeech();
+            return;
+        }
         if (window.VetVoiceEngine && typeof window.VetVoiceEngine.speak === 'function') {
             window.VetVoiceEngine.speak(spokenText, {
-                statusEl: document.getElementById('animalDescLocationStatus'),
+                statusEl: statusElement || document.getElementById('animalDescLocationStatus'),
                 forceSpeak: true
             });
         } else if (window.speechSynthesis) {
@@ -30764,6 +30845,197 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
         }
     }
 
+    const cleanCell = (val) => {
+        if (!val) return '';
+        let txt = String(val);
+        if (txt.includes('<')) {
+            const tmp = document.createElement('div');
+            tmp.innerHTML = txt;
+            const inp = tmp.querySelector('input, textarea');
+            txt = inp ? (inp.value + ' ' + (tmp.textContent || '')) : (tmp.textContent || '');
+        }
+        return txt.replace('📅', '').trim();
+    };
+
+    // Pamięć podręczna kart wybranego klienta (żeby znaczniki zapalały się ułamek sekundy po wyborze kolczyka)
+    let clientHistoryCache = { clientName: '', fetchedAt: 0, flatRows: [] };
+
+    async function getClientHistoryRows(clientName, forceRefresh = false) {
+        if (!clientName || clientName === "Kliknij, aby wybrać klienta...") return [];
+        const now = Date.now();
+        if (!forceRefresh && clientHistoryCache.clientName === clientName && (now - clientHistoryCache.fetchedAt) < 90000) {
+            return clientHistoryCache.flatRows;
+        }
+
+        const twoYearsAgo = new Date();
+        twoYearsAgo.setFullYear(twoYearsAgo.getFullYear() - 2);
+        const cutoffISO = twoYearsAgo.toISOString().split('T')[0];
+        const clinicId = currentUserProfile ? currentUserProfile['ID lecznicy'] : null;
+
+        try {
+            const snap = await db.collection('archiwumKarty')
+                .where('header.klient', '==', clientName)
+                .get();
+
+            const flatRows = [];
+            snap.forEach(doc => {
+                const d = doc.data() || {};
+                if (clinicId && d.id_lecznicy && d.id_lecznicy !== clinicId) return;
+                const docDate = (d.header && d.header.dataWykonania) ? d.header.dataWykonania : '';
+                if (docDate && docDate < cutoffISO) return;
+
+                const rows = Array.isArray(d.table) ? d.table : [];
+                rows.forEach(r => {
+                    const opisClean = cleanCell(r.opis);
+                    const rowTag = extractTagKey(opisClean);
+                    if (!rowTag) return;
+                    const diag = cleanCell(r.rozpoznanie);
+                    const med = cleanCell(r.lek);
+                    const qtyRaw = cleanCell(r.iloscDawka);
+                    const qty = qtyRaw ? ` (${qtyRaw})` : '';
+                    flatRows.push({
+                        date: docDate || 'brak daty',
+                        rowTag,
+                        diag,
+                        med: med ? `${med}${qty}` : ''
+                    });
+                });
+            });
+
+            flatRows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+            clientHistoryCache = { clientName, fetchedAt: now, flatRows };
+            return flatRows;
+        } catch (err) {
+            console.warn("Błąd pobierania historii klienta:", err);
+            return [];
+        }
+    }
+
+    async function findEntriesForCow(rawDesc) {
+        const key = extractTagKey(rawDesc);
+        const clientName = (document.getElementById('klientSelect')?.value || '').trim();
+        if (!key || key.length < 3 || !clientName || clientName === "Kliknij, aby wybrać klienta...") {
+            return { key, entries: [] };
+        }
+        const allRows = await getClientHistoryRows(clientName);
+        const entries = allRows.filter(r => isSameCowTag(r.rowTag, key));
+        return { key, entries };
+    }
+
+    function buildSpokenText(key, entries) {
+        if (!entries || entries.length === 0) return '';
+        const recent = entries.slice(0, 5);
+        const diags = [...new Set(recent.map(e => e.diag).filter(Boolean))];
+        const meds = [...new Set(recent.map(e => e.med).filter(Boolean))];
+        const diagText = diags.length ? diags.join(', ') : 'brak wpisu';
+        const medText = meds.length ? meds.join(', ') : 'brak leków';
+        return `Sztuka ${key}, ostatni wpis ${recent[0].date}. Rozpoznania: ${diagText}. Zastosowane leczenie: ${medText}.`;
+    }
+
+    // --------------------------------------------------------
+    // SZYBKIE OKIENKO PODGLĄDU PO KLIKNIĘCIU ZNACZNIKA W KARCIE
+    // --------------------------------------------------------
+    const quickModal = document.getElementById('cowHistoryQuickModal');
+    const quickTitle = document.getElementById('cowQuickHistTitle');
+    const quickSummary = document.getElementById('cowQuickHistSummary');
+    const quickList = document.getElementById('cowQuickHistList');
+    const quickSpeakBtn = document.getElementById('speakCowQuickHistBtn');
+    let currentQuickModalSpoken = '';
+
+    function openCowQuickHistoryModal(key, entries) {
+        if (!quickModal || !entries || entries.length === 0) return;
+        const recent = entries.slice(0, 8);
+        const diags = [...new Set(recent.map(e => e.diag).filter(Boolean))];
+        const meds = [...new Set(recent.map(e => e.med).filter(Boolean))];
+
+        if (quickTitle) quickTitle.textContent = `📋 Historia: ${key} (${entries.length})`;
+        if (quickSummary) {
+            quickSummary.innerHTML = `
+                <div><b>Przebyte choroby:</b> ${diags.length ? diags.join(', ') : 'brak wpisu'}</div>
+                <div><b>Zastosowane leki:</b> ${meds.length ? meds.join(', ') : 'brak leków'}</div>
+            `;
+        }
+        if (quickList) {
+            quickList.innerHTML = recent.map(e => `
+                <div style="padding: 7px 9px; border: 1px solid #eee; border-left: 3px solid #2e7d32; border-radius: 6px; background: #fafafa;">
+                    <div style="font-weight: 800; color: #1b5e20; font-size: 12px;">📅 ${e.date}</div>
+                    <div><b>Rozpoznanie:</b> ${e.diag || '—'}</div>
+                    <div><b>Leczenie:</b> ${e.med || '—'}</div>
+                </div>
+            `).join('');
+        }
+        currentQuickModalSpoken = buildSpokenText(key, entries);
+        quickModal.style.display = 'flex';
+    }
+
+    function closeCowQuickHistoryModal() {
+        stopAnySpeech();
+        if (quickModal) quickModal.style.display = 'none';
+    }
+
+    document.getElementById('closeCowQuickHistBtn')?.addEventListener('click', closeCowQuickHistoryModal);
+    document.getElementById('closeCowQuickHistTopBtn')?.addEventListener('click', closeCowQuickHistoryModal);
+    quickModal?.addEventListener('click', (e) => {
+        if (e.target === quickModal) closeCowQuickHistoryModal();
+    });
+    quickSpeakBtn?.addEventListener('click', () => {
+        speakHistorySummary(currentQuickModalSpoken, null);
+    });
+
+    // --------------------------------------------------------
+    // ZNACZNIK "📋 HISTORIA (X)" BEZPOŚREDNIO W WIERSZACH KARTY
+    // --------------------------------------------------------
+    async function refreshAllCardHistoryBadges() {
+        const rows = document.querySelectorAll('#karta tbody tr');
+        if (!rows.length) return;
+
+        const clientName = (document.getElementById('klientSelect')?.value || '').trim();
+        if (!clientName || clientName === "Kliknij, aby wybrać klienta...") {
+            rows.forEach(tr => tr.querySelectorAll('.vet-cow-hist-badge').forEach(b => b.remove()));
+            return;
+        }
+
+        await getClientHistoryRows(clientName);
+
+        for (const tr of rows) {
+            if (tr.cells.length < 8) continue;
+            const descCell = tr.cells[1];
+            if (!descCell) continue;
+
+            const inp = descCell.querySelector('input, textarea');
+            const val = inp ? inp.value.trim() : descCell.textContent.trim();
+            let badge = descCell.querySelector('.vet-cow-hist-badge');
+
+            if (!val) {
+                if (badge) badge.remove();
+                continue;
+            }
+
+            const { key, entries } = await findEntriesForCow(val);
+            if (entries.length > 0) {
+                if (!badge) {
+                    badge = document.createElement('span');
+                    badge.className = 'vet-cow-hist-badge';
+                    badge.title = 'Kliknij, aby podejrzeć historię leczenia tej sztuki';
+                    descCell.appendChild(badge);
+                }
+                // Pusty textContent gwarantuje 0 śladu przy zapisie i wydruku A4!
+                badge.textContent = '';
+                badge.setAttribute('data-badge', `📋 Historia (${entries.length})`);
+                badge.onclick = (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    openCowQuickHistoryModal(key, entries);
+                };
+            } else if (badge) {
+                badge.remove();
+            }
+        }
+    }
+
+    // --------------------------------------------------------
+    // PODGLĄD I MIKROFON WEWNĄTRZ MODALA WYBORU SZTUKI
+    // --------------------------------------------------------
     const historyBox = document.getElementById('animalDescHistorySummary');
     const searchInp = document.getElementById('animalDescSearchInput');
     const locInp = document.getElementById('animalDescLocationInput');
@@ -30775,7 +31047,7 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
     if (speakHistoryBtn) {
         speakHistoryBtn.addEventListener('click', () => {
             if (lastSpokenHistoryText) {
-                speakHistorySummary(lastSpokenHistoryText);
+                speakHistorySummary(lastSpokenHistoryText, document.getElementById('animalDescLocationStatus'));
             } else {
                 const st = document.getElementById('animalDescLocationStatus');
                 if (st) st.textContent = "Najpierw wybierz lub wpisz sztukę z historią.";
@@ -30801,7 +31073,7 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
                             } else if (searchInp) {
                                 searchInp.value = clean;
                                 searchInp.dispatchEvent(new Event('input', { bubbles: true }));
-                                renderAnimalHistorySummary(clean, true);
+                                renderAnimalHistorySummary(clean);
                             }
                         }
                     });
@@ -30810,110 +31082,44 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
         }
     }
 
-    async function renderAnimalHistorySummary(tagOrDesc, autoSpeak = false) {
+    async function renderAnimalHistorySummary(tagOrDesc) {
         if (!historyBox) return;
-        const key = extractTagKey(tagOrDesc);
-        const clientName = (document.getElementById('klientSelect')?.value || '').trim();
         lastSpokenHistoryText = '';
+        const { key, entries } = await findEntriesForCow(tagOrDesc);
 
-        if (!key || key.length < 2 || !clientName || clientName === "Kliknij, aby wybrać klienta...") {
+        if (entries.length === 0) {
             historyBox.style.display = 'none';
             historyBox.innerHTML = '';
             return;
         }
 
-        const twoYearsAgo = new Date();
-        twoYearsAgo.setFullYear(twoYearsAgo.getFullYear() - 2);
-        const cutoffISO = twoYearsAgo.toISOString().split('T')[0];
+        const recent = entries.slice(0, 5);
+        const diags = [...new Set(recent.map(e => e.diag).filter(Boolean))];
+        const meds = [...new Set(recent.map(e => e.med).filter(Boolean))];
+        const diagText = diags.length ? diags.join(', ') : 'brak wpisu';
+        const medText = meds.length ? meds.join(', ') : 'brak leków';
 
-        const cleanCell = (val) => {
-            if (!val) return '';
-            let txt = String(val);
-            if (txt.includes('<')) {
-                const tmp = document.createElement('div');
-                tmp.innerHTML = txt;
-                const inp = tmp.querySelector('input, textarea');
-                txt = inp ? (inp.value + ' ' + (tmp.textContent || '')) : (tmp.textContent || '');
-            }
-            return txt.replace('📅', '').trim();
-        };
+        lastSpokenHistoryText = buildSpokenText(key, entries);
 
-        try {
-            const entries = [];
-            const clinicId = currentUserProfile ? currentUserProfile['ID lecznicy'] : null;
+        const liveBox = document.getElementById('animalDescLiveHerdBox');
+        const showInlineSpeakBtn = !liveBox || liveBox.style.display === 'none';
 
-            const snap = await db.collection('archiwumKarty')
-                .where('header.klient', '==', clientName)
-                .get();
+        historyBox.style.display = 'block';
+        historyBox.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:3px;">
+                <span style="font-weight:800; color:#b76e00;">
+                    📋 Historia sztuki (ostatnie 2 lata — ${entries.length} wpisów):
+                </span>
+                ${showInlineSpeakBtn ? `<button type="button" id="inlineSpeakHistoryBtn" class="btn small" style="background:#2980b9; color:white; border:none; padding:3px 9px; font-size:11.5px; font-weight:700; border-radius:6px; cursor:pointer;">🔊 Czytaj</button>` : ''}
+            </div>
+            <div><b>Rozpoznania:</b> ${diagText}</div>
+            <div><b>Zastosowane leczenie:</b> ${medText}</div>
+            <div style="font-size:11px; color:#666; margin-top:2px;">Ostatni wpis: ${recent[0].date}</div>
+        `;
 
-            snap.forEach(doc => {
-                const d = doc.data() || {};
-                if (clinicId && d.id_lecznicy && d.id_lecznicy !== clinicId) return;
-
-                const docDate = (d.header && d.header.dataWykonania) ? d.header.dataWykonania : '';
-                if (docDate && docDate < cutoffISO) return;
-
-                const rows = Array.isArray(d.table) ? d.table : [];
-                rows.forEach(r => {
-                    const opisClean = cleanCell(r.opis);
-                    const rowTag = extractTagKey(opisClean);
-                    if (rowTag && (rowTag.includes(key) || key.includes(rowTag))) {
-                        const diag = cleanCell(r.rozpoznanie);
-                        const med = cleanCell(r.lek);
-                        const qtyRaw = cleanCell(r.iloscDawka);
-                        const qty = qtyRaw ? ` (${qtyRaw})` : '';
-                        entries.push({
-                            date: docDate || 'brak daty',
-                            diag,
-                            med: med ? `${med}${qty}` : ''
-                        });
-                    }
-                });
-            });
-
-            if (entries.length === 0) {
-                historyBox.style.display = 'none';
-                historyBox.innerHTML = '';
-                return;
-            }
-
-            entries.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-            const recent = entries.slice(0, 5);
-            const diags = [...new Set(recent.map(e => e.diag).filter(Boolean))];
-            const meds = [...new Set(recent.map(e => e.med).filter(Boolean))];
-
-            const diagText = diags.length ? diags.join(', ') : 'brak wpisu';
-            const medText = meds.length ? meds.join(', ') : 'brak leków';
-
-            lastSpokenHistoryText = `Sztuka ${key}, ostatni wpis ${recent[0].date}. Rozpoznania: ${diagText}. Zastosowane leczenie: ${medText}.`;
-const liveBox = document.getElementById('animalDescLiveHerdBox');
-            const showInlineSpeakBtn = !liveBox || liveBox.style.display === 'none';
-
-            historyBox.style.display = 'block';
-            historyBox.innerHTML = `
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:3px;">
-                    <span style="font-weight:800; color:#b76e00;">
-                        📋 Historia sztuki (ostatnie 2 lata — ${entries.length} wpisów):
-                    </span>
-                    ${showInlineSpeakBtn ? `<button type="button" id="inlineSpeakHistoryBtn" class="btn small" style="background:#2980b9; color:white; border:none; padding:3px 9px; font-size:11.5px; font-weight:700; border-radius:6px; cursor:pointer;">🔊 Czytaj</button>` : ''}
-                </div>
-                <div><b>Rozpoznania:</b> ${diagText}</div>
-                <div><b>Zastosowane leczenie:</b> ${medText}</div>
-                <div style="font-size:11px; color:#666; margin-top:2px;">Ostatni wpis: ${recent[0].date}</div>
-            `;
-
-            const inlineBtn = document.getElementById('inlineSpeakHistoryBtn');
-            if (inlineBtn) {
-                inlineBtn.onclick = () => {
-                    if (window.speechSynthesis && window.speechSynthesis.speaking) {
-                        window.speechSynthesis.cancel();
-                    } else {
-                        speakHistorySummary(lastSpokenHistoryText);
-                    }
-                };
-            }
-        } catch (err) {
-            console.warn("Błąd pobierania historii sztuki:", err);
+        const inlineBtn = document.getElementById('inlineSpeakHistoryBtn');
+        if (inlineBtn) {
+            inlineBtn.onclick = () => speakHistorySummary(lastSpokenHistoryText, null);
         }
     }
 
@@ -30953,13 +31159,47 @@ const liveBox = document.getElementById('animalDescLiveHerdBox');
     const origSelectAnimalDesc = window.selectAnimalDesc;
     if (typeof origSelectAnimalDesc === 'function') {
         window.selectAnimalDesc = function(val) {
-            if (window.speechSynthesis && window.speechSynthesis.speaking) {
-                window.speechSynthesis.cancel();
-            }
-            return origSelectAnimalDesc(val);
+            stopAnySpeech();
+            const res = origSelectAnimalDesc.apply(this, arguments);
+            setTimeout(refreshAllCardHistoryBadges, 60);
+            return res;
         };
     }
 
+    // Nasłuch zmian w samej tabeli karty leczenia oraz zmiany klienta
+    let badgeTimer = null;
+    const kartaTable = document.getElementById('karta');
+    if (kartaTable) {
+        kartaTable.addEventListener('input', (e) => {
+            const cell = e.target.closest('td');
+            if (cell && cell.cellIndex === 1) {
+                clearTimeout(badgeTimer);
+                badgeTimer = setTimeout(refreshAllCardHistoryBadges, 250);
+            }
+        });
+        const kartaTbody = kartaTable.querySelector('tbody');
+        if (kartaTbody) {
+            const rowObs = new MutationObserver(() => {
+                clearTimeout(badgeTimer);
+                badgeTimer = setTimeout(refreshAllCardHistoryBadges, 200);
+            });
+            rowObs.observe(kartaTbody, { childList: true });
+        }
+    }
+
+    const klientSelectEl = document.getElementById('klientSelect');
+    if (klientSelectEl) {
+        ['change', 'input'].forEach(evName => {
+            klientSelectEl.addEventListener(evName, () => {
+                clientHistoryCache = { clientName: '', fetchedAt: 0, flatRows: [] };
+                setTimeout(refreshAllCardHistoryBadges, 150);
+            });
+        });
+    }
+
+    // --------------------------------------------------------
+    // CZERWONA TARCZA KARENCJI U HODOWCY PO ZAPISIE KARTY
+    // --------------------------------------------------------
     function extractMaxWithdrawalDays(text) {
         if (!text) return 0;
         const matches = [...String(text).matchAll(/(\d+)\s*(?:dni|dzień|d)/gi)];
@@ -31018,7 +31258,7 @@ const liveBox = document.getElementById('animalDescLiveHerdBox');
                 for (const aDoc of animalsSnap.docs) {
                     const aData = aDoc.data() || {};
                     const aTag = extractTagKey(aData.tag || '');
-                    if (aTag && (aTag === tagKey || aTag.endsWith(tagKey) || tagKey.endsWith(aTag))) {
+                    if (isSameCowTag(aTag, tagKey)) {
                         const prevUntil = aData.withdrawalUntil || '';
                         const finalUntil = prevUntil > untilISO ? prevUntil : untilISO;
                         await aDoc.ref.set({
@@ -31045,6 +31285,7 @@ const liveBox = document.getElementById('animalDescLiveHerdBox');
         if (btn && !btn.dataset.shieldHooked) {
             btn.dataset.shieldHooked = '1';
             btn.addEventListener('click', () => {
+                clientHistoryCache = { clientName: '', fetchedAt: 0, flatRows: [] };
                 const clientName = (document.getElementById('klientSelect')?.value || '').trim();
                 const visitDate = document.getElementById('dataWykonania')?.value || '';
                 const rows = [];
@@ -31061,6 +31302,9 @@ const liveBox = document.getElementById('animalDescLiveHerdBox');
         }
     });
 
+    // --------------------------------------------------------
+    // TRYB "SERYJNE USG" NA JEDEN KCIUK
+    // --------------------------------------------------------
     const usgModal = document.getElementById('serialUsgModal');
     const usgListEl = document.getElementById('serialUsgList');
     let usgResults = { pregnant: 0, open: 0, treat: 0 };
@@ -31259,6 +31503,7 @@ const liveBox = document.getElementById('animalDescLiveHerdBox');
         setTimeout(injectUsgBtns, 500);
     }
 });
+</script>
 </script>
 <!-- ========================================== -->
 <!-- 🤖 ASYSTENT GŁOSOWY AI 11.0 (BLUETOOTH & AUTO FIX) -->
