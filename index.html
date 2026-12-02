@@ -30702,8 +30702,9 @@ if (celInput) {
         setTimeout(applyFefoBadges, 350);
     }
 })();
-    </script>
-    <!-- ========================================== -->
+</script>
+
+<!-- ========================================== -->
 <!-- 🩺 TRYB SERYJNE USG (JEDEN KCIUK)          -->
 <!-- ========================================== -->
 <div id="serialUsgModal" style="position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: none; z-index: 21000; justify-content: center; align-items: center;">
@@ -30730,12 +30731,14 @@ if (celInput) {
         </div>
     </div>
 </div>
-        /* ======================================================== */
+
+<script>
+/* ======================================================== */
 /* ✅ ETAP 4: HISTORIA SZTUKI + GŁOS / ODCZYT, SERYJNE USG,  */
 /*    ORAZ CZERWONA TARCZA KARENCJI U HODOWCY               */
 /* ======================================================== */
 
-(function initStage4Features() {
+document.addEventListener('DOMContentLoaded', function initStage4Features() {
     function extractTagKey(raw) {
         if (!raw) return '';
         const plMatch = String(raw).toUpperCase().replace(/\s+/g, '').match(/(PL\d{12})/);
@@ -30780,26 +30783,31 @@ if (celInput) {
         });
     }
 
-    if (voiceBtn && window.VetVoiceEngine && window.VetVoiceEngine.supported) {
-        voiceBtn.addEventListener('click', () => {
-            window.VetVoiceEngine.listen({
-                statusEl: document.getElementById('animalDescLocationStatus'),
-                onResult: (spoken) => {
-                    const clean = spoken.trim();
-                    const numMatch = clean.match(/\b(\d{1,3})\b/);
-                    if (locInp && numMatch && clean.length <= 25) {
-                        locInp.value = numMatch[1];
-                        locInp.dispatchEvent(new Event('input', { bubbles: true }));
-                    } else if (searchInp) {
-                        searchInp.value = clean;
-                        searchInp.dispatchEvent(new Event('input', { bubbles: true }));
-                        renderAnimalHistorySummary(clean, true);
-                    }
+    if (voiceBtn) {
+        const hasSpeechRec = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+        if (!hasSpeechRec) {
+            voiceBtn.style.display = 'none';
+        } else {
+            voiceBtn.addEventListener('click', () => {
+                if (window.VetVoiceEngine && window.VetVoiceEngine.supported) {
+                    window.VetVoiceEngine.listen({
+                        statusEl: document.getElementById('animalDescLocationStatus'),
+                        onResult: (spoken) => {
+                            const clean = spoken.trim();
+                            const numMatch = clean.match(/\b(\d{1,3})\b/);
+                            if (locInp && numMatch && clean.length <= 25) {
+                                locInp.value = numMatch[1];
+                                locInp.dispatchEvent(new Event('input', { bubbles: true }));
+                            } else if (searchInp) {
+                                searchInp.value = clean;
+                                searchInp.dispatchEvent(new Event('input', { bubbles: true }));
+                                renderAnimalHistorySummary(clean, true);
+                            }
+                        }
+                    });
                 }
             });
-        });
-    } else if (voiceBtn) {
-        voiceBtn.style.display = 'none';
+        }
     }
 
     async function renderAnimalHistorySummary(tagOrDesc, autoSpeak = false) {
@@ -30818,39 +30826,50 @@ if (celInput) {
         twoYearsAgo.setFullYear(twoYearsAgo.getFullYear() - 2);
         const cutoffISO = twoYearsAgo.toISOString().split('T')[0];
 
-        try {
-            const candidateCols = ['kartyLeczenia', 'archiwumKartLeczenia'];
-            const entries = [];
-
-            for (const colName of candidateCols) {
-                try {
-                    const snap = await db.collection(colName)
-                        .where('klient', '==', clientName)
-                        .limit(50)
-                        .get();
-
-                    snap.forEach(doc => {
-                        const d = doc.data() || {};
-                        const docDate = d.data || d.dataWizyty || '';
-                        if (docDate && docDate < cutoffISO) return;
-
-                        const rows = Array.isArray(d.wiersze) ? d.wiersze : (Array.isArray(d.items) ? d.items : []);
-                        rows.forEach(r => {
-                            const rowTag = extractTagKey(r.opis || r.kolczyk || r.zwierze || '');
-                            if (rowTag && (rowTag.includes(key) || key.includes(rowTag))) {
-                                const diag = (r.rozpoznanie || r.diagnoza || '').trim();
-                                const med = (r.lek || r.produkt || '').trim();
-                                const qty = r.ilosc ? ` (${r.ilosc})` : '';
-                                entries.push({
-                                    date: docDate || 'brak daty',
-                                    diag,
-                                    med: med ? `${med}${qty}` : ''
-                                });
-                            }
-                        });
-                    });
-                } catch (colErr) {}
+        const cleanCell = (val) => {
+            if (!val) return '';
+            let txt = String(val);
+            if (txt.includes('<')) {
+                const tmp = document.createElement('div');
+                tmp.innerHTML = txt;
+                const inp = tmp.querySelector('input, textarea');
+                txt = inp ? (inp.value + ' ' + (tmp.textContent || '')) : (tmp.textContent || '');
             }
+            return txt.replace('📅', '').trim();
+        };
+
+        try {
+            const entries = [];
+            const clinicId = currentUserProfile ? currentUserProfile['ID lecznicy'] : null;
+
+            const snap = await db.collection('archiwumKarty')
+                .where('header.klient', '==', clientName)
+                .get();
+
+            snap.forEach(doc => {
+                const d = doc.data() || {};
+                if (clinicId && d.id_lecznicy && d.id_lecznicy !== clinicId) return;
+
+                const docDate = (d.header && d.header.dataWykonania) ? d.header.dataWykonania : '';
+                if (docDate && docDate < cutoffISO) return;
+
+                const rows = Array.isArray(d.table) ? d.table : [];
+                rows.forEach(r => {
+                    const opisClean = cleanCell(r.opis);
+                    const rowTag = extractTagKey(opisClean);
+                    if (rowTag && (rowTag.includes(key) || key.includes(rowTag))) {
+                        const diag = cleanCell(r.rozpoznanie);
+                        const med = cleanCell(r.lek);
+                        const qtyRaw = cleanCell(r.iloscDawka);
+                        const qty = qtyRaw ? ` (${qtyRaw})` : '';
+                        entries.push({
+                            date: docDate || 'brak daty',
+                            diag,
+                            med: med ? `${med}${qty}` : ''
+                        });
+                    }
+                });
+            });
 
             if (entries.length === 0) {
                 historyBox.style.display = 'none';
@@ -30892,6 +30911,35 @@ if (celInput) {
 
     if (searchInp) {
         searchInp.addEventListener('input', () => renderAnimalHistorySummary(searchInp.value, false));
+    }
+
+    if (locInp) {
+        locInp.addEventListener('input', () => {
+            setTimeout(() => {
+                const stTxt = document.getElementById('animalDescLocationStatus')?.textContent || '';
+                if (stTxt.includes('Dopasowano:')) {
+                    renderAnimalHistorySummary(stTxt, false);
+                } else if (!locInp.value.trim() && historyBox) {
+                    historyBox.style.display = 'none';
+                }
+            }, 60);
+        });
+    }
+
+    const prevOpenAnimalModal = window.openAnimalDescModal;
+    if (typeof prevOpenAnimalModal === 'function') {
+        window.openAnimalDescModal = function(targetInput) {
+            if (historyBox) {
+                historyBox.style.display = 'none';
+                historyBox.innerHTML = '';
+            }
+            lastSpokenHistoryText = '';
+            const res = prevOpenAnimalModal.apply(this, arguments);
+            if (targetInput && targetInput.value && targetInput.value.trim()) {
+                renderAnimalHistorySummary(targetInput.value.trim(), false);
+            }
+            return res;
+        };
     }
 
     const origSelectAnimalDesc = window.selectAnimalDesc;
@@ -30959,7 +31007,10 @@ if (celInput) {
 
                 const untilDate = new Date(baseDate);
                 untilDate.setDate(untilDate.getDate() + days);
-                const untilISO = untilDate.toISOString().split('T')[0];
+                const yyyy = untilDate.getFullYear();
+                const mm = String(untilDate.getMonth() + 1).padStart(2, '0');
+                const dd = String(untilDate.getDate()).padStart(2, '0');
+                const untilISO = `${yyyy}-${mm}-${dd}`;
 
                 for (const aDoc of animalsSnap.docs) {
                     const aData = aDoc.data() || {};
@@ -30979,23 +31030,33 @@ if (celInput) {
         }
     }
 
-    const saveCardBtn = document.getElementById('zapiszKarteBtn') || document.querySelector('[onclick*="zapiszKarte"]');
-    if (saveCardBtn) {
-        saveCardBtn.addEventListener('click', () => {
-            const clientName = (document.getElementById('klientSelect')?.value || '').trim();
-            const visitDate = document.getElementById('dataWykonania')?.value || '';
-            const rows = [];
-            document.querySelectorAll('#karta tbody tr').forEach(tr => {
-                if (tr.cells.length >= 8) {
-                    const opis = tr.cells[1]?.querySelector('input')?.value?.trim() || '';
-                    const lek = tr.cells[4]?.querySelector('input')?.value?.trim() || '';
-                    const karencja = tr.cells[7]?.textContent?.trim() || tr.cells[7]?.querySelector('input')?.value?.trim() || '';
-                    if (opis || lek || karencja) rows.push({ opis, lek, karencja });
-                }
-            });
-            setTimeout(() => syncWithdrawalShieldToFarmer(clientName, visitDate, rows), 600);
-        }, true);
-    }
+    const getCellVal = (cell) => {
+        if (!cell) return '';
+        const el = cell.querySelector('input, textarea, select');
+        return el ? el.value.trim() : cell.textContent.trim();
+    };
+
+    const candidateSaveSelectors = ['#zapiszKarteBtn', '#saveCardBtn', '#saveToArchiveBtn', '[onclick*="zapiszKarte"]'];
+    candidateSaveSelectors.forEach(sel => {
+        const btn = document.querySelector(sel);
+        if (btn && !btn.dataset.shieldHooked) {
+            btn.dataset.shieldHooked = '1';
+            btn.addEventListener('click', () => {
+                const clientName = (document.getElementById('klientSelect')?.value || '').trim();
+                const visitDate = document.getElementById('dataWykonania')?.value || '';
+                const rows = [];
+                document.querySelectorAll('#karta tbody tr').forEach(tr => {
+                    if (tr.cells.length >= 8) {
+                        const opis = getCellVal(tr.cells[1]);
+                        const lek = getCellVal(tr.cells[4]);
+                        const karencja = getCellVal(tr.cells[7]);
+                        if (opis || lek || karencja) rows.push({ opis, lek, karencja });
+                    }
+                });
+                setTimeout(() => syncWithdrawalShieldToFarmer(clientName, visitDate, rows), 600);
+            }, true);
+        }
+    });
 
     const usgModal = document.getElementById('serialUsgModal');
     const usgListEl = document.getElementById('serialUsgList');
@@ -31053,7 +31114,7 @@ if (celInput) {
             const cows = [];
             snap.forEach(doc => {
                 const a = { id: doc.id, ...doc.data() };
-                if (a.tag) cows.push(a);
+                if (a.tag && a.type !== 'byk') cows.push(a);
             });
 
             cows.sort((a, b) => String(a.location || '9999').localeCompare(String(b.location || '9999'), undefined, { numeric: true }));
@@ -31069,7 +31130,8 @@ if (celInput) {
                 card.style.cssText = 'border:1px solid #e0e0e0; border-radius:8px; padding:10px; background:#fafafa; display:flex; flex-direction:column; gap:8px;';
 
                 const locBadge = cow.location ? `<span style="background:#e8f5e9; color:#1b5e20; padding:2px 7px; border-radius:5px; font-weight:700;">Stan. ${cow.location}</span>` : '';
-                const statusInfo = cow.reproStatus ? `<small style="color:#666;">${cow.reproStatus}</small>` : '';
+                const currentStateLabel = cow.isPregnantConfirmed ? '✅ Cielna' : (cow.usgStatus === 'negative' ? '❌ Pusta' : (cow.reproStatus || ''));
+                const statusInfo = currentStateLabel ? `<small style="color:#666;">${currentStateLabel}</small>` : '';
 
                 card.innerHTML = `
                     <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -31100,9 +31162,16 @@ if (celInput) {
                         if (act === 'treat') usgResults.treat++;
                         updateUsgCounters();
 
-                        const reproLabel = act === 'pregnant' ? 'Cielna (USG +)' : (act === 'open' ? 'Pusta (USG -)' : 'Leczenie / Torbiel (USG)');
+                        const isPreg = (act === 'pregnant');
+                        const usgStat = isPreg ? 'positive' : 'negative';
+                        const reproLabel = isPreg ? 'Cielna (USG +)' : (act === 'open' ? 'Pusta (USG -)' : 'Leczenie / Torbiel (USG)');
+
                         try {
-                            await db.collection("animals").doc(cow.id).set({ reproStatus: reproLabel }, { merge: true });
+                            await db.collection("animals").doc(cow.id).set({
+                                isPregnantConfirmed: isPreg,
+                                usgStatus: usgStat,
+                                reproStatus: reproLabel
+                            }, { merge: true });
                         } catch (e) {}
                     });
                 });
@@ -31186,7 +31255,7 @@ if (celInput) {
         usgObs.observe(todayVisitList, { childList: true, subtree: true });
         setTimeout(injectUsgBtns, 500);
     }
-})();
+});
 </script>
 <!-- ========================================== -->
 <!-- 🤖 ASYSTENT GŁOSOWY AI 11.0 (BLUETOOTH & AUTO FIX) -->
