@@ -30763,20 +30763,40 @@ if (celInput) {
 </div>
 
 <div id="serialUsgModal" style="position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: none; z-index: 21000; justify-content: center; align-items: center;">
-    <div class="form-card" style="width: 95%; max-width: 520px; background: #fff; padding: 18px; border-radius: 12px; border-top: 5px solid #2e7d32; max-height: 92vh; display: flex; flex-direction: column;">
+    <div class="form-card" style="width: 95%; max-width: 540px; background: #fff; padding: 18px; border-radius: 12px; border-top: 5px solid #2e7d32; max-height: 92vh; display: flex; flex-direction: column;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
             <h3 style="margin: 0; color: #1b5e20; font-size: 18px;">🩺 Seryjne USG — <span id="serialUsgClientTitle">Klient</span></h3>
             <button type="button" class="btn ghost small" id="closeSerialUsgBtn">✕</button>
         </div>
 
-        <div id="serialUsgCounters" style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; font-weight: 700;">
+        <div id="serialUsgCounters" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; font-weight: 700;">
             <span style="background:#e8f5e9; color:#1b5e20; padding:4px 8px; border-radius:6px;">✅ Cielne: <span id="usgCountPregnant">0</span></span>
             <span style="background:#fdecea; color:#c0392b; padding:4px 8px; border-radius:6px;">❌ Puste: <span id="usgCountOpen">0</span></span>
             <span style="background:#fff3e0; color:#d35400; padding:4px 8px; border-radius:6px;">💊 Leczenie: <span id="usgCountTreat">0</span></span>
-            <span style="background:#eef6fb; color:#1565c0; padding:4px 8px; border-radius:6px;">Razem zbadano: <span id="usgCountTotal">0</span></span>
+            <span style="background:#eef6fb; color:#1565c0; padding:4px 8px; border-radius:6px;">Zbadano: <span id="usgCountTotal">0</span></span>
         </div>
 
-        <div id="serialUsgList" style="overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 8px; padding-right: 2px;"></div>
+        <div style="display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap;">
+            <input type="search" id="serialUsgTagFilter" placeholder="🔍 Nr kolczyka..." style="flex: 1; min-width: 110px; padding: 7px 9px; font-size: 13.5px; border: 1px solid #ccc; border-radius: 7px; box-sizing: border-box;">
+            <input type="search" id="serialUsgLocFilter" placeholder="📍 Lokalizacja..." style="flex: 1; min-width: 110px; padding: 7px 9px; font-size: 13.5px; border: 1px solid #ccc; border-radius: 7px; box-sizing: border-box;">
+            <button type="button" id="serialUsgResetFiltersBtn" class="btn ghost small" style="padding: 7px 10px; font-size: 12px; font-weight: 700;">Wyczyść</button>
+        </div>
+
+        <div id="serialUsgScrollArea" style="overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 12px; padding-right: 2px;">
+            <div>
+                <div style="font-size: 12.5px; font-weight: 800; color: #b76e00; background: #fff8e1; border: 1px solid #ffe082; padding: 5px 9px; border-radius: 7px; margin-bottom: 6px;">
+                    🎯 Do badania USG (<span id="usgDueSectionCount">0</span>)
+                </div>
+                <div id="serialUsgDueList" style="display: flex; flex-direction: column; gap: 7px;"></div>
+            </div>
+
+            <div>
+                <div style="font-size: 12.5px; font-weight: 800; color: #2c3e50; background: #f0f4f8; border: 1px solid #d0d7de; padding: 5px 9px; border-radius: 7px; margin-bottom: 6px;">
+                    🐄 Pozostałe sztuki ze stada (<span id="usgOtherSectionCount">0</span>)
+                </div>
+                <div id="serialUsgOtherList" style="display: flex; flex-direction: column; gap: 7px;"></div>
+            </div>
+        </div>
 
         <div style="display: flex; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #eee;">
             <button type="button" class="btn ghost" id="cancelSerialUsgBtn" style="flex: 1;">Zamknij</button>
@@ -31302,35 +31322,199 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
         }
     });
 
-    // --------------------------------------------------------
-    // TRYB "SERYJNE USG" NA JEDEN KCIUK
+// --------------------------------------------------------
+    // TRYB "SERYJNE USG" NA JEDEN KCIUK (2 LISTY + FILTRY)
     // --------------------------------------------------------
     const usgModal = document.getElementById('serialUsgModal');
-    const usgListEl = document.getElementById('serialUsgList');
-    let usgResults = { pregnant: 0, open: 0, treat: 0 };
+    const usgDueListEl = document.getElementById('serialUsgDueList');
+    const usgOtherListEl = document.getElementById('serialUsgOtherList');
+    const usgTagFilterEl = document.getElementById('serialUsgTagFilter');
+    const usgLocFilterEl = document.getElementById('serialUsgLocFilter');
+    const usgResetFiltersBtn = document.getElementById('serialUsgResetFiltersBtn');
+
+    let usgLoadedCows = [];
+    let usgSelectionsByCowId = {}; // { [cowId]: 'pregnant' | 'open' | 'treat' }
+
+    function isCowDueForUsg(cow) {
+        if (!cow || cow.type === 'byk') return false;
+        if (cow.isDriedOff || cow.isPregnantConfirmed) return false;
+        if (cow.usgStatus === 'negative') return false;
+
+        const insStr = cow.lastInsemination || cow.lastInsem || '';
+        if (!insStr) return false;
+
+        const insDate = new Date(insStr);
+        if (isNaN(insDate.getTime())) return false;
+
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        insDate.setHours(0, 0, 0, 0);
+        const daysSinceInsem = Math.floor((today - insDate) / (1000 * 60 * 60 * 24));
+
+        if (cow.usgStatus === 'pending' || cow.usgStatus === 'check') {
+            return daysSinceInsem >= 28;
+        }
+        return daysSinceInsem >= 30;
+    }
 
     function updateUsgCounters() {
-        const total = usgResults.pregnant + usgResults.open + usgResults.treat;
+        let pregnant = 0;
+        let open = 0;
+        let treat = 0;
+
+        Object.values(usgSelectionsByCowId).forEach(act => {
+            if (act === 'pregnant') pregnant++;
+            else if (act === 'open') open++;
+            else if (act === 'treat') treat++;
+        });
+
+        const total = pregnant + open + treat;
         const elP = document.getElementById('usgCountPregnant');
         const elO = document.getElementById('usgCountOpen');
         const elT = document.getElementById('usgCountTreat');
         const elTot = document.getElementById('usgCountTotal');
         const elBtn = document.getElementById('usgCalcBtnCount');
-        if (elP) elP.textContent = usgResults.pregnant;
-        if (elO) elO.textContent = usgResults.open;
-        if (elT) elT.textContent = usgResults.treat;
+
+        if (elP) elP.textContent = pregnant;
+        if (elO) elO.textContent = open;
+        if (elT) elT.textContent = treat;
         if (elTot) elTot.textContent = total;
         if (elBtn) elBtn.textContent = total;
+
+        return { pregnant, open, treat, total };
     }
 
+    function buildUsgCowCard(cow) {
+        const card = document.createElement('div');
+        card.style.cssText = 'border:1px solid #e0e0e0; border-radius:8px; padding:10px; background:#fafafa; display:flex; flex-direction:column; gap:8px;';
+
+        const insDateRaw = cow.lastInsemination || cow.lastInsem || '';
+        const insNote = insDateRaw ? ` <span style="color:#1565c0; font-size:12.5px; font-weight:700;">(${insDateRaw})</span>` : '';
+        const locBadge = cow.location ? `<span style="background:#e8f5e9; color:#1b5e20; padding:2px 7px; border-radius:5px; font-weight:700; white-space:nowrap;">Stan. ${cow.location}</span>` : '';
+        const currentStateLabel = cow.isPregnantConfirmed ? '✅ Cielna' : (cow.usgStatus === 'negative' ? '❌ Pusta' : (cow.reproStatus || ''));
+        const statusInfo = currentStateLabel ? `<small style="color:#666;">${currentStateLabel}</small>` : '';
+
+        card.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+                <strong style="font-size:14.5px; color:#222;">🐄 ${cow.tag}${insNote}</strong>
+                <div style="display:flex; gap:6px; align-items:center;">${statusInfo}${locBadge}</div>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px;">
+                <button type="button" class="btn small usg-act" data-action="pregnant" style="background:#e8f5e9; border-color:#66bb6a; color:#1b5e20; font-weight:700; padding:9px 4px;">✅ Cielna</button>
+                <button type="button" class="btn small usg-act" data-action="open" style="background:#fdecea; border-color:#ef9a9a; color:#c0392b; font-weight:700; padding:9px 4px;">❌ Pusta</button>
+                <button type="button" class="btn small usg-act" data-action="treat" style="background:#fff3e0; border-color:#ffcc80; color:#d35400; font-weight:700; padding:9px 4px;">💊 Leczenie</button>
+            </div>
+        `;
+
+        const chosenAct = usgSelectionsByCowId[cow.id] || '';
+        const allActBtns = card.querySelectorAll('.usg-act');
+
+        allActBtns.forEach(btn => {
+            const act = btn.dataset.action;
+            if (chosenAct) {
+                if (chosenAct === act) {
+                    btn.style.opacity = '1';
+                    btn.style.outline = '2px solid #333';
+                } else {
+                    btn.style.opacity = '0.45';
+                    btn.style.outline = 'none';
+                }
+            }
+
+            btn.addEventListener('click', async () => {
+                if (usgSelectionsByCowId[cow.id] === act) {
+                    delete usgSelectionsByCowId[cow.id];
+                    allActBtns.forEach(b => { b.style.opacity = '1'; b.style.outline = 'none'; });
+                    updateUsgCounters();
+                    return;
+                }
+
+                usgSelectionsByCowId[cow.id] = act;
+                allActBtns.forEach(b => { b.style.opacity = '0.45'; b.style.outline = 'none'; });
+                btn.style.opacity = '1';
+                btn.style.outline = '2px solid #333';
+                updateUsgCounters();
+
+                const isPreg = (act === 'pregnant');
+                const usgStat = isPreg ? 'positive' : 'negative';
+                const reproLabel = isPreg ? 'Cielna (USG +)' : (act === 'open' ? 'Pusta (USG -)' : 'Leczenie / Torbiel (USG)');
+
+                try {
+                    await db.collection("animals").doc(cow.id).set({
+                        isPregnantConfirmed: isPreg,
+                        usgStatus: usgStat,
+                        reproStatus: reproLabel
+                    }, { merge: true });
+                } catch (e) {}
+            });
+        });
+
+        return card;
+    }
+
+    function renderFilteredSerialUsgLists() {
+        if (!usgDueListEl || !usgOtherListEl) return;
+
+        const tagQ = (usgTagFilterEl?.value || '').toLowerCase().trim();
+        const locQ = (usgLocFilterEl?.value || '').toLowerCase().trim();
+
+        const filtered = usgLoadedCows.filter(cow => {
+            if (tagQ && !(cow.tag || '').toLowerCase().includes(tagQ)) {
+                return false;
+            }
+            if (locQ) {
+                if (!cow.location) return false;
+                const locLower = String(cow.location).toLowerCase().trim();
+                const matchesExactOrToken = (locLower === locQ) || locLower.split(/[\s,.-]+/).includes(locQ) || locLower.includes(locQ);
+                if (!matchesExactOrToken) return false;
+            }
+            return true;
+        });
+
+        const dueCows = filtered.filter(isCowDueForUsg);
+        const otherCows = filtered.filter(c => !isCowDueForUsg(c));
+
+        const dueCntEl = document.getElementById('usgDueSectionCount');
+        const otherCntEl = document.getElementById('usgOtherSectionCount');
+        if (dueCntEl) dueCntEl.textContent = dueCows.length;
+        if (otherCntEl) otherCntEl.textContent = otherCows.length;
+
+        usgDueListEl.innerHTML = '';
+        if (dueCows.length === 0) {
+            usgDueListEl.innerHTML = '<div style="text-align:center; padding:10px; color:#888; font-size:12.5px; background:#fafafa; border-radius:7px;">Brak sztuk oczekujących na USG.</div>';
+        } else {
+            dueCows.forEach(c => usgDueListEl.appendChild(buildUsgCowCard(c)));
+        }
+
+        usgOtherListEl.innerHTML = '';
+        if (otherCows.length === 0) {
+            usgOtherListEl.innerHTML = '<div style="text-align:center; padding:10px; color:#888; font-size:12.5px; background:#fafafa; border-radius:7px;">Brak pozostałych sztuk spełniających filtr.</div>';
+        } else {
+            otherCows.forEach(c => usgOtherListEl.appendChild(buildUsgCowCard(c)));
+        }
+    }
+
+    usgTagFilterEl?.addEventListener('input', renderFilteredSerialUsgLists);
+    usgLocFilterEl?.addEventListener('input', renderFilteredSerialUsgLists);
+    usgResetFiltersBtn?.addEventListener('click', () => {
+        if (usgTagFilterEl) usgTagFilterEl.value = '';
+        if (usgLocFilterEl) usgLocFilterEl.value = '';
+        renderFilteredSerialUsgLists();
+    });
+
     window.openSerialUsgForClient = async function(clientName) {
-        if (!clientName || !usgModal || !usgListEl) return;
-        usgResults = { pregnant: 0, open: 0, treat: 0 };
+        if (!clientName || !usgModal || !usgDueListEl || !usgOtherListEl) return;
+
+        usgLoadedCows = [];
+        usgSelectionsByCowId = {};
+        if (usgTagFilterEl) usgTagFilterEl.value = '';
+        if (usgLocFilterEl) usgLocFilterEl.value = '';
         updateUsgCounters();
 
         const titleEl = document.getElementById('serialUsgClientTitle');
         if (titleEl) titleEl.textContent = clientName;
-        usgListEl.innerHTML = '<div style="text-align:center; padding:16px; color:#666;">Ładuję stado z Panelu Hodowcy...</div>';
+        usgDueListEl.innerHTML = '<div style="text-align:center; padding:14px; color:#666;">Ładuję stado z Panelu Hodowcy...</div>';
+        usgOtherListEl.innerHTML = '';
         usgModal.style.display = 'flex';
 
         try {
@@ -31353,7 +31537,7 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
             });
 
             if (!rolnikUid) {
-                usgListEl.innerHTML = '<div style="text-align:center; padding:16px; color:#c0392b;">Ten klient nie ma aktywnego Panelu Hodowcy.</div>';
+                usgDueListEl.innerHTML = '<div style="text-align:center; padding:14px; color:#c0392b;">Ten klient nie ma aktywnego Panelu Hodowcy.</div>';
                 return;
             }
 
@@ -31365,68 +31549,16 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
             });
 
             cows.sort((a, b) => String(a.location || '9999').localeCompare(String(b.location || '9999'), undefined, { numeric: true }));
+            usgLoadedCows = cows;
 
             if (cows.length === 0) {
-                usgListEl.innerHTML = '<div style="text-align:center; padding:16px; color:#666;">Brak sztuk w stadzie.</div>';
+                usgDueListEl.innerHTML = '<div style="text-align:center; padding:14px; color:#666;">Brak sztuk w stadzie.</div>';
                 return;
             }
 
-            usgListEl.innerHTML = '';
-            cows.forEach(cow => {
-                const card = document.createElement('div');
-                card.style.cssText = 'border:1px solid #e0e0e0; border-radius:8px; padding:10px; background:#fafafa; display:flex; flex-direction:column; gap:8px;';
-
-                const locBadge = cow.location ? `<span style="background:#e8f5e9; color:#1b5e20; padding:2px 7px; border-radius:5px; font-weight:700;">Stan. ${cow.location}</span>` : '';
-                const currentStateLabel = cow.isPregnantConfirmed ? '✅ Cielna' : (cow.usgStatus === 'negative' ? '❌ Pusta' : (cow.reproStatus || ''));
-                const statusInfo = currentStateLabel ? `<small style="color:#666;">${currentStateLabel}</small>` : '';
-
-                card.innerHTML = `
-                    <div style="display:flex; justify-content:space-between; align-items:center;">
-                        <strong style="font-size:15px; color:#222;">🐄 ${cow.tag}</strong>
-                        <div style="display:flex; gap:6px; align-items:center;">${statusInfo}${locBadge}</div>
-                    </div>
-                    <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px;">
-                        <button type="button" class="btn small usg-act" data-action="pregnant" style="background:#e8f5e9; border-color:#66bb6a; color:#1b5e20; font-weight:700; padding:9px 4px;">✅ Cielna</button>
-                        <button type="button" class="btn small usg-act" data-action="open" style="background:#fdecea; border-color:#ef9a9a; color:#c0392b; font-weight:700; padding:9px 4px;">❌ Pusta</button>
-                        <button type="button" class="btn small usg-act" data-action="treat" style="background:#fff3e0; border-color:#ffcc80; color:#d35400; font-weight:700; padding:9px 4px;">💊 Leczenie</button>
-                    </div>
-                `;
-
-                card.querySelectorAll('.usg-act').forEach(btn => {
-                    btn.addEventListener('click', async () => {
-                        const act = btn.dataset.action;
-                        card.querySelectorAll('.usg-act').forEach(b => { b.style.opacity = '0.45'; b.style.outline = 'none'; });
-                        btn.style.opacity = '1';
-                        btn.style.outline = '2px solid #333';
-
-                        if (card.dataset.chosen === 'pregnant') usgResults.pregnant--;
-                        if (card.dataset.chosen === 'open') usgResults.open--;
-                        if (card.dataset.chosen === 'treat') usgResults.treat--;
-
-                        card.dataset.chosen = act;
-                        if (act === 'pregnant') usgResults.pregnant++;
-                        if (act === 'open') usgResults.open++;
-                        if (act === 'treat') usgResults.treat++;
-                        updateUsgCounters();
-
-                        const isPreg = (act === 'pregnant');
-                        const usgStat = isPreg ? 'positive' : 'negative';
-                        const reproLabel = isPreg ? 'Cielna (USG +)' : (act === 'open' ? 'Pusta (USG -)' : 'Leczenie / Torbiel (USG)');
-
-                        try {
-                            await db.collection("animals").doc(cow.id).set({
-                                isPregnantConfirmed: isPreg,
-                                usgStatus: usgStat,
-                                reproStatus: reproLabel
-                            }, { merge: true });
-                        } catch (e) {}
-                    });
-                });
-
-                usgListEl.appendChild(card);
-            });
+            renderFilteredSerialUsgLists();
         } catch (err) {
-            usgListEl.innerHTML = '<div style="text-align:center; padding:16px; color:#c0392b;">Błąd ładowania stada.</div>';
+            usgDueListEl.innerHTML = '<div style="text-align:center; padding:14px; color:#c0392b;">Błąd ładowania stada.</div>';
         }
     };
 
@@ -31435,7 +31567,7 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
     document.getElementById('cancelSerialUsgBtn')?.addEventListener('click', closeUsg);
 
     document.getElementById('applySerialUsgToCalcBtn')?.addEventListener('click', () => {
-        const total = usgResults.pregnant + usgResults.open + usgResults.treat;
+        const counts = updateUsgCounters();
         const clientTitle = document.getElementById('serialUsgClientTitle')?.textContent || '';
         closeUsg();
         if (typeof showSection === 'function') showSection('kalkulator');
@@ -31446,8 +31578,8 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
                 calcKlient.value = clientTitle;
                 calcKlient.dispatchEvent(new Event('input', { bubbles: true }));
             }
-            if (total > 0 && typeof showToast === 'function') {
-                showToast(`Zbadano USG: ${total} szt. (${usgResults.pregnant} cielnych, ${usgResults.open} pustych, ${usgResults.treat} leczenie).`, 'success');
+            if (counts.total > 0 && typeof showToast === 'function') {
+                showToast(`Zbadano USG: ${counts.total} szt. (${counts.pregnant} cielnych, ${counts.open} pustych, ${counts.treat} leczenie).`, 'success');
             }
         }, 350);
     });
