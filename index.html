@@ -5769,8 +5769,11 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
     <div id="swiStep4" class="calc-step">
         <div style="background: #e8f5e9; padding: 15px; border-radius: 8px; border: 1px solid #c8e6c9;">
             <div class="form-row">
-                <label>Data zabiegu:</label>
-                <input type="date" id="swiDataZabieguInput" onchange="handleSwiDateChange()">
+                <label>Data i godzina zabiegu:</label>
+                <div style="display: flex; gap: 10px;">
+                    <input type="date" id="swiDataZabieguInput" onchange="handleSwiDateChange()" style="flex: 2;">
+                    <input type="time" id="swiGodzinaZabieguInput" onchange="lastSavedSwiBatch = null;" style="flex: 1; padding: 8px; font-size: 18px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; background: #fff;">
+                </div>
             </div>
 
             <!-- WIDOK POJEDYNCZEJ SZTUKI -->
@@ -28458,6 +28461,7 @@ let currentSwiData = { nextCounter: 1, currentMonth: 1, currentYear: 2026, initi
 
 // --- STAN ZBIORCZEJ INSEMINACJI ---
 let swiBatchCows = [];               // Lista wybranych krów w bieżącej sesji
+let lastSingleSwiMatchedTag = '';    // Zapamiętuje poprzedni kolczyk w polu pojedynczym
 let lastLoadedSwiClient = '';        // Ostatnio załadowany klient (zapobiega przypadkowemu resetowi)
 let lastSavedSwiBatch = null;        // Zapisana paczka świadectw (do wielokrotnego wydruku bez duplikatów)
 let currentTagFetchId = 0;
@@ -28508,11 +28512,17 @@ function initSwiadectwoWizard() {
         if (typeof loadSemenData === 'function') loadSemenData();
     }
 
+   lastSingleSwiMatchedTag = '';
+    const nowLocal = new Date();
     const dateInput = document.getElementById('swiDataZabieguInput');
     if (dateInput) {
-        const d = new Date();
+        const d = new Date(nowLocal);
         d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
         dateInput.value = d.toISOString().split('T')[0];
+    }
+    const timeInput = document.getElementById('swiGodzinaZabieguInput');
+    if (timeInput) {
+        timeInput.value = nowLocal.toTimeString().slice(0, 5);
     }
     calcSwiDates();
 
@@ -28652,9 +28662,11 @@ function goToSwiStep(stepNum) {
                     animalId: matchedAnimal ? matchedAnimal.id : null,
                     location: matchedAnimal ? (matchedAnimal.location || '') : ''
                 }));
-                if (swiBatchCows.length > 1) {
+               if (swiBatchCows.length > 1) {
                     document.getElementById('swiKolczykInput').value = '';
+                    document.getElementById('swiNazwaRasaInput').value = '';
                     document.getElementById('swiOstWycielenieInput').value = '';
+                    lastSingleSwiMatchedTag = '';
                     checkSwiCowCardAvailability();
                 }
             } else if (swiBatchCows.length === 1) {
@@ -28765,10 +28777,15 @@ window.findCowByLocationInSwi = function(locQuery) {
         return tokens.includes(search);
     });
 
-    if (matches.length === 1) {
+ if (matches.length === 1) {
         const found = matches[0];
+        const rasaInput = document.getElementById('swiNazwaRasaInput');
+        if (tagInput.value.trim().toUpperCase() !== found.tag.trim().toUpperCase() && rasaInput) {
+            rasaInput.value = '';
+        }
         tagInput.value = found.tag;
-        if (wycInput && found.lastCalving) wycInput.value = found.lastCalving;
+        lastSingleSwiMatchedTag = found.tag.trim().toUpperCase();
+        if (wycInput) wycInput.value = found.lastCalving || '';
         infoEl.textContent = `✅ Znaleziono: ${found.tag} (Lokalizacja: ${found.location})`;
         infoEl.style.color = '#27ae60';
         checkSwiCowCardAvailability();
@@ -28786,12 +28803,22 @@ window.handleSwiSingleTagInput = function() {
     checkSwiCowCardAvailability();
     const tagInput = document.getElementById('swiKolczykInput');
     const wycInput = document.getElementById('swiOstWycielenieInput');
-    if (!tagInput || !wycInput) return;
+    const rasaInput = document.getElementById('swiNazwaRasaInput');
+    if (!tagInput) return;
 
     const tagVal = tagInput.value.trim().toUpperCase();
+    const dlist = document.getElementById('swiKolczykiList');
+    const isFromDatalist = dlist ? Array.from(dlist.options).some(o => o.value.trim().toUpperCase() === tagVal && tagVal !== '') : false;
     const foundAnimal = currentSwiClientAnimals.find(a => a.tag && a.tag.trim().toUpperCase() === tagVal);
-    if (foundAnimal && foundAnimal.lastCalving && !wycInput.value) {
-        wycInput.value = foundAnimal.lastCalving;
+
+    if (foundAnimal || isFromDatalist) {
+        if (lastSingleSwiMatchedTag && lastSingleSwiMatchedTag !== tagVal) {
+            if (rasaInput) rasaInput.value = '';
+            if (wycInput) wycInput.value = foundAnimal ? (foundAnimal.lastCalving || '') : '';
+        } else if (foundAnimal && foundAnimal.lastCalving && wycInput && !wycInput.value) {
+            wycInput.value = foundAnimal.lastCalving;
+        }
+        lastSingleSwiMatchedTag = tagVal;
     }
 };
 
@@ -28837,14 +28864,19 @@ window.toggleHerdCowInSwiBatch = function(animalId) {
     if (idx >= 0) {
         swiBatchCows.splice(idx, 1);
     } else {
-        const defaultRasa = (document.getElementById('swiNazwaRasaInput')?.value || '').trim();
         swiBatchCows.push(createSwiCowEntry({
             tag: tagUpper,
-            rasa: defaultRasa,
+            rasa: '',
             wycielenie: animal.lastCalving || '',
             animalId: animal.id,
             location: animal.location || ''
         }));
+        // Jeśli pole pojedynczego kolczyka jest puste, wyczyść też pozostałość po poprzedniej nazwie
+        const singleTagInp = document.getElementById('swiKolczykInput');
+        const singleRasaInp = document.getElementById('swiNazwaRasaInput');
+        if (singleTagInp && !singleTagInp.value.trim() && singleRasaInp) {
+            singleRasaInp.value = '';
+        }
     }
 
     lastSavedSwiBatch = null;
@@ -28886,7 +28918,9 @@ window.addManualCowToSwiBatch = function() {
     }
 
     tagInp.value = '';
+    if (rasaInp) rasaInp.value = '';
     if (wycInp) wycInp.value = '';
+    lastSingleSwiMatchedTag = '';
     if (document.getElementById('swiLocationInput')) document.getElementById('swiLocationInput').value = '';
     if (document.getElementById('swiLocationMatchInfo')) document.getElementById('swiLocationMatchInfo').textContent = '';
     checkSwiCowCardAvailability();
@@ -29625,6 +29659,7 @@ async function saveSwiadectwo() {
     const klientAdres = document.getElementById('swiKlientAdres')?.textContent || '';
     const klientStado = document.getElementById('swiKlientStado')?.textContent || '';
     const dataZabiegu = document.getElementById('swiDataZabieguInput')?.value || '';
+    const godzinaZabiegu = document.getElementById('swiGodzinaZabieguInput')?.value || '';
 
     if (!klientName || !dataZabiegu) {
         return alert("Uzupełnij klienta oraz datę zabiegu!");
@@ -29744,6 +29779,7 @@ async function saveSwiadectwo() {
 
                 nrZabiegu: cow.nrZabiegu || '1',
                 dataZabiegu: dataZabiegu,
+                godzinaZabiegu: godzinaZabiegu,
                 inseminacjaTakNie: cow.reinseminacja || 'Nie'
             };
 
@@ -29760,9 +29796,9 @@ async function saveSwiadectwo() {
 
             // Synchronizacja ze stadem w Panelu Hodowcy
             if (kolczykUpper && dataZabiegu) {
-                const nowyWpisHistorii = {
+               const nowyWpisHistorii = {
                     date: dataZabiegu,
-                    time: "",
+                    time: godzinaZabiegu,
                     bull: bull.nazwa || '',
                     note: 'Zacielenie (Weterynarz)',
                     added: new Date().toISOString()
@@ -29946,6 +29982,7 @@ function previewSwiadectwo() {
     const klientAdres = document.getElementById('swiKlientAdres')?.textContent || '';
     const klientStado = document.getElementById('swiKlientStado')?.textContent || '';
     const dataZabiegu = document.getElementById('swiDataZabieguInput')?.value || '';
+    const godzinaZabiegu = document.getElementById('swiGodzinaZabieguInput')?.value || '';
 
     const docsToPreview = swiBatchCows.map((cow, idx) => {
         const bull = resolveBullForSwiCow(cow);
@@ -29964,6 +30001,7 @@ function previewSwiadectwo() {
             buhajDostawca: bull.dostawca || '',
             nrZabiegu: cow.nrZabiegu || '1',
             dataZabiegu: dataZabiegu,
+            godzinaZabiegu: godzinaZabiegu,
             inseminacja: cow.reinseminacja || 'Nie',
             vetNazwisko: `${currentUserProfile.Imie} ${currentUserProfile.Nazwisko}`,
             vetLecznica: currentUserProfile['Nazwa lecznicy'] || '',
@@ -30017,7 +30055,7 @@ function renderDirectSwiPrint(inputData) {
                 <p style="font-size: 8pt; margin: 2px 0;"><strong>Data produkcji nasienia:</strong> ${escSwiHtml(d.buhajDataProd || '---')}</p>
                 <p style="font-size: 8pt; margin: 2px 0;"><strong>Dostawca nasienia:</strong> ${escSwiHtml(d.buhajDostawca || '---')}</p>
 
-                <h3 style="font-size: 9pt; background: #eee; padding: 3px; border-bottom: 1px solid #000; margin-top: 10px;">ZABIEG (${escSwiHtml(d.dataZabiegu)})</h3>
+                <h3 style="font-size: 9pt; background: #eee; padding: 3px; border-bottom: 1px solid #000; margin-top: 10px;">ZABIEG (${escSwiHtml(d.dataZabiegu)}${d.godzinaZabiegu ? ' ' + escSwiHtml(d.godzinaZabiegu) : ''})</h3>
                 <p style="font-size: 8pt; margin: 2px 0;"><strong>Numer zabiegu:</strong> ${escSwiHtml(d.nrZabiegu)}</p>
                 <p style="font-size: 8pt; margin: 2px 0;"><strong>Reinseminacja:</strong> ${escSwiHtml(reinsVal)}</p>
 
@@ -30243,6 +30281,7 @@ async function printSwiadectwoById(docId) {
             buhajDostawca: d.buhajDostawca || '',
             nrZabiegu: d.nrZabiegu,
             dataZabiegu: d.dataZabiegu,
+            godzinaZabiegu: d.godzinaZabiegu || '',
             inseminacja: d.inseminacjaTakNie || 'Nie',
             vetNazwisko: d.lekarz_nazwisko,
             // Pobieramy dane lecznicy z profilu, jeśli brakuje ich w dokumencie
