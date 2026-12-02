@@ -250,6 +250,59 @@ button i.bi,
     font-size: 1.15em;
     vertical-align: -1px;
 }
+        /* ======================================================== */
+/* POWIĘKSZONE ZDJĘCIA W KARCIE ZWIERZĘCIA I FORMULARZACH   */
+/* ======================================================== */
+
+/* Gdy sztuka NIE ma jeszcze zdjęcia – zgrabny kafel 90x90 obok danych */
+#cowPhotoThumbBox {
+    width: 90px !important;
+    height: 90px !important;
+}
+
+/* Gdy sztuka MA zdjęcie – duży, wyraźny kadr na pełną szerokość góry karty */
+#viewMode > div:first-child:has(#cowPhotoImg:not([style*="display: none"]):not([style*="display:none"])) {
+    flex-direction: column-reverse !important;
+    align-items: stretch !important;
+}
+
+#viewMode > div:first-child:has(#cowPhotoImg:not([style*="display: none"]):not([style*="display:none"])) #cowPhotoWidget {
+    width: 100% !important;
+    margin-bottom: 6px;
+}
+
+#viewMode > div:first-child:has(#cowPhotoImg:not([style*="display: none"]):not([style*="display:none"])) #cowPhotoThumbBox {
+    width: 100% !important;
+    height: 240px !important;
+    border: 1px solid #ddd !important;
+    border-radius: 12px !important;
+}
+
+#cowPhotoActions button {
+    padding: 5px 12px !important;
+    font-size: 13px !important;
+}
+
+/* Duże zdjęcie po kliknięciu w miniaturę (modal podglądu) */
+#cowPhotoPreviewModal .modal-content {
+    width: 92% !important;
+    max-width: 480px !important;
+    padding: 18px !important;
+}
+
+#cowPhotoPreviewLarge {
+    max-width: 100% !important;
+    max-height: 68vh !important;
+    width: auto !important;
+    object-fit: contain !important;
+}
+
+/* Większy podgląd w oknie Dodawania i Edycji (96x96 zamiast 64x64) */
+#editCowPhotoThumbBox,
+#addCowPhotoThumbBox {
+    width: 96px !important;
+    height: 96px !important;
+}
     </style>
 </head>
 <body>
@@ -1124,6 +1177,263 @@ button i.bi,
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
-    <script src="client.js?v=45"></script>
+    <script src="client.js?v=46"></script>
+    <script>
+        (function () {
+            // Jeśli zaktualizowany client.js posiada już natywną funkcję, nie nadpisujemy jej
+            if (typeof window.triggerCowPhotoInput === 'function') return;
+
+            let activePhotoContext = 'view'; // 'add' | 'edit' | 'view'
+            let editingAnimalId = null;
+            const stagedCowPhotos = { add: undefined, edit: undefined };
+            const origHandleCowPhotoSelect = window.handleCowPhotoSelect;
+
+            // Automatyczne wykrycie nazwy pola zdjęcia używanej w bazie Firestore przez client.js
+            function detectPhotoFieldName() {
+                if (typeof myHerd !== 'undefined' && Array.isArray(myHerd)) {
+                    for (const a of myHerd) {
+                        if (!a || typeof a !== 'object') continue;
+                        for (const [key, val] of Object.entries(a)) {
+                            if (typeof val === 'string' && (val.startsWith('data:image/') || (/photo|img|image/i.test(key) && val.startsWith('http')))) {
+                                return key;
+                            }
+                        }
+                    }
+                }
+                const src = ((window.deleteCowPhoto || '').toString()) + ' ' + ((origHandleCowPhotoSelect || '').toString());
+                const m = src.match(/\.update\(\s*\{\s*([a-zA-Z0-9_]+)\s*:/);
+                return (m && m[1]) ? m[1] : 'photoUrl';
+            }
+
+            // Kompresja zdjęcia (max 900px, JPEG 0.75), aby bezpiecznie mieściło się w dokumencie Firestore
+            function compressCowImage(file, maxDim = 900, quality = 0.75) {
+                return new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onerror = () => reject(new Error('Błąd odczytu pliku'));
+                    reader.onload = (e) => {
+                        const img = new Image();
+                        img.onerror = () => reject(new Error('Błąd dekodowania obrazu'));
+                        img.onload = () => {
+                            let w = img.width, h = img.height;
+                            if (w > maxDim || h > maxDim) {
+                                if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+                                else { w = Math.round((w * maxDim) / h); h = maxDim; }
+                            }
+                            const canvas = document.createElement('canvas');
+                            canvas.width = w;
+                            canvas.height = h;
+                            const ctx = canvas.getContext('2d');
+                            ctx.drawImage(img, 0, 0, w, h);
+                            resolve(canvas.toDataURL('image/jpeg', quality));
+                        };
+                        img.src = e.target.result;
+                    };
+                    reader.readAsDataURL(file);
+                });
+            }
+
+            function renderStagedPhotoUI(mode, dataUrl) {
+                const prefix = mode === 'edit' ? 'editCowPhoto' : 'addCowPhoto';
+                const img = document.getElementById(prefix + 'Img');
+                const placeholder = document.getElementById(prefix + 'Placeholder');
+                const removeBtn = document.getElementById(prefix + 'RemoveBtn');
+                if (!img || !placeholder) return;
+
+                if (dataUrl) {
+                    img.src = dataUrl;
+                    img.style.display = 'block';
+                    placeholder.style.display = 'none';
+                    if (removeBtn) removeBtn.style.display = 'block';
+                } else {
+                    img.src = '';
+                    img.style.display = 'none';
+                    placeholder.style.display = 'block';
+                    if (removeBtn) removeBtn.style.display = 'none';
+                }
+            }
+
+            function syncCardViewPhotoUI(dataUrl) {
+                const img = document.getElementById('cowPhotoImg');
+                const placeholder = document.getElementById('cowPhotoPlaceholder');
+                const actions = document.getElementById('cowPhotoActions');
+                if (!img || !placeholder) return;
+
+                if (dataUrl) {
+                    img.src = dataUrl;
+                    img.style.display = 'block';
+                    placeholder.style.display = 'none';
+                    if (actions) actions.style.display = 'flex';
+                } else {
+                    img.src = '';
+                    img.style.display = 'none';
+                    placeholder.style.display = 'block';
+                    if (actions) actions.style.display = 'none';
+                }
+            }
+
+            // Główna funkcja wywoływana przez przyciski "Zrób zdjęcie" i "Galeria"
+            window.triggerCowPhotoInput = function (context = 'view', source = 'gallery') {
+                activePhotoContext = context;
+                if (typeof closeModal === 'function') {
+                    closeModal('cowPhotoSourceModal');
+                    if (context === 'view') closeModal('cowPhotoPreviewModal');
+                }
+
+                const inputId = (source === 'camera') ? 'cowCameraInput' : 'cowGalleryInput';
+                const fileInput = document.getElementById(inputId) || document.getElementById('cowPhotoInput');
+                if (!fileInput) return;
+
+                fileInput.value = '';
+                fileInput.click();
+            };
+
+            // Usuwanie zdjęcia tymczasowego w formularzu Dodawania / Edycji
+            window.clearStagedPhoto = function (mode) {
+                if (mode === 'edit') {
+                    stagedCowPhotos.edit = '__REMOVE__';
+                    renderStagedPhotoUI('edit', '');
+                } else {
+                    stagedCowPhotos.add = undefined;
+                    renderStagedPhotoUI('add', '');
+                }
+            };
+
+            // Przechwycenie wyboru pliku z aparatu lub galerii
+            window.handleCowPhotoSelect = async function (event) {
+                if (event?.target?.id === 'cowPhotoInput' || activePhotoContext === 'view') {
+                    if (typeof origHandleCowPhotoSelect === 'function') {
+                        return origHandleCowPhotoSelect(event);
+                    }
+                }
+
+                const file = event?.target?.files?.[0];
+                if (!file) return;
+
+                try {
+                    const dataUrl = await compressCowImage(file);
+                    const mode = (activePhotoContext === 'edit') ? 'edit' : 'add';
+                    stagedCowPhotos[mode] = dataUrl;
+                    renderStagedPhotoUI(mode, dataUrl);
+                } catch (err) {
+                    console.error(err);
+                    alert('Nie udało się przetworzyć zdjęcia.');
+                }
+            };
+
+            // Kliknięcie w zdjęcie w Karcie Zwierzęcia -> duży podgląd lub wybór Aparat/Galeria
+            window.handleCowThumbClick = function () {
+                const img = document.getElementById('cowPhotoImg');
+                const hasPhoto = img && img.getAttribute('src') && getComputedStyle(img).display !== 'none';
+                if (hasPhoto) {
+                    const previewLarge = document.getElementById('cowPhotoPreviewLarge');
+                    const previewTag = document.getElementById('cowPhotoPreviewTag');
+                    const cardTag = document.getElementById('cardTag');
+                    if (previewLarge) previewLarge.src = img.src;
+                    if (previewTag && cardTag) previewTag.textContent = cardTag.textContent;
+                    const modal = document.getElementById('cowPhotoPreviewModal');
+                    if (modal) modal.style.display = 'flex';
+                } else {
+                    const srcModal = document.getElementById('cowPhotoSourceModal');
+                    if (srcModal) srcModal.style.display = 'flex';
+                }
+            };
+
+            window.triggerCowPhotoUpload = function () {
+                const srcModal = document.getElementById('cowPhotoSourceModal');
+                if (srcModal) srcModal.style.display = 'flex';
+            };
+
+            // Załadowanie aktualnego zdjęcia przy wejściu w "Edytuj Dane"
+            const origToggleEditMode = window.toggleEditMode;
+            if (typeof origToggleEditMode === 'function') {
+                window.toggleEditMode = function () {
+                    const cardTagText = document.getElementById('cardTag')?.textContent?.trim();
+                    const res = origToggleEditMode.apply(this, arguments);
+                    const editDiv = document.getElementById('editMode');
+                    if (editDiv && !editDiv.classList.contains('hidden')) {
+                        const tagVal = document.getElementById('editTag')?.value?.trim() || cardTagText;
+                        const found = (typeof myHerd !== 'undefined' && Array.isArray(myHerd))
+                            ? myHerd.find(a => a.tag === tagVal)
+                            : null;
+                        editingAnimalId = found ? found.id : null;
+                        stagedCowPhotos.edit = undefined;
+
+                        const cardImg = document.getElementById('cowPhotoImg');
+                        const hasPhoto = cardImg && cardImg.getAttribute('src') && getComputedStyle(cardImg).display !== 'none';
+                        renderStagedPhotoUI('edit', hasPhoto ? cardImg.src : '');
+                    }
+                    return res;
+                };
+            }
+
+            // Czyszczenie podglądu przy otwieraniu modala "Dodaj zwierzę"
+            const origOpenAnimalModal = window.openAnimalModal;
+            if (typeof origOpenAnimalModal === 'function') {
+                window.openAnimalModal = function () {
+                    stagedCowPhotos.add = undefined;
+                    renderStagedPhotoUI('add', '');
+                    return origOpenAnimalModal.apply(this, arguments);
+                };
+            }
+
+            // Zapis nowego lub usuniętego zdjęcia przy zatwierdzeniu "Zapisz Zmiany" w edycji
+            const origSaveAnimalChanges = window.saveAnimalChanges;
+            if (typeof origSaveAnimalChanges === 'function') {
+                window.saveAnimalChanges = async function () {
+                    const pendingPhoto = stagedCowPhotos.edit;
+                    const editedTag = document.getElementById('editTag')?.value?.trim();
+                    const res = await origSaveAnimalChanges.apply(this, arguments);
+
+                    if (pendingPhoto !== undefined && typeof db !== 'undefined') {
+                        const targetId = editingAnimalId || (
+                            typeof myHerd !== 'undefined' && Array.isArray(myHerd)
+                                ? myHerd.find(a => a.tag === editedTag)?.id
+                                : null
+                        );
+                        if (targetId) {
+                            const field = detectPhotoFieldName();
+                            const payload = {};
+                            payload[field] = (pendingPhoto === '__REMOVE__')
+                                ? firebase.firestore.FieldValue.delete()
+                                : pendingPhoto;
+                            await db.collection('animals').doc(targetId).update(payload);
+                            syncCardViewPhotoUI(pendingPhoto === '__REMOVE__' ? '' : pendingPhoto);
+                        }
+                        stagedCowPhotos.edit = undefined;
+                    }
+                    return res;
+                };
+            }
+
+            // Zapis zdjęcia przy dodawaniu nowej sztuki ("Dodaj do stada")
+            const animalForm = document.getElementById('animalForm');
+            if (animalForm) {
+                animalForm.addEventListener('submit', function () {
+                    if (!stagedCowPhotos.add || typeof db === 'undefined') return;
+                    const photoToSave = stagedCowPhotos.add;
+                    const newTag = document.getElementById('inpTag')?.value?.trim();
+                    if (!newTag) return;
+
+                    stagedCowPhotos.add = undefined;
+                    renderStagedPhotoUI('add', '');
+
+                    let attempts = 0;
+                    const timer = setInterval(async () => {
+                        attempts++;
+                        const created = (typeof myHerd !== 'undefined' && Array.isArray(myHerd))
+                            ? myHerd.find(a => a.tag === newTag)
+                            : null;
+                        if (created && created.id) {
+                            clearInterval(timer);
+                            const field = detectPhotoFieldName();
+                            await db.collection('animals').doc(created.id).update({ [field]: photoToSave });
+                        } else if (attempts >= 15) {
+                            clearInterval(timer);
+                        }
+                    }, 300);
+                });
+            }
+        })();
+    </script>
 </body>
 </html>
