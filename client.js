@@ -743,6 +743,23 @@ function getTagIcon(animal) {
     return '';
 }
 
+// ✅ ETAP 4: Czerwona Tarcza Karencji
+function getActiveWithdrawalBadge(animal) {
+    if (!animal || !animal.withdrawalUntil) return '';
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    const todayISO = `${yyyy}-${mm}-${dd}`;
+    if (todayISO <= animal.withdrawalUntil) {
+        return `<span style="display:inline-block; background:#c0392b; color:#fff; padding:4px 10px; border-radius:8px; font-size:11.5px; font-weight:800; letter-spacing:0.3px;">🛑 KARENCJA DO ${animal.withdrawalUntil}</span>`;
+    }
+    return '';
+}
+
+// --- NOWA LOGIKA STATUSÓW ---
+function getDetailedStatus(a) {
+
 // --- NOWA LOGIKA STATUSÓW ---
 function getDetailedStatus(a) {
     const today = new Date();
@@ -1632,12 +1649,16 @@ async function openAnimalCard(id) {
 // --- 1. Podstawowe dane ---
     document.getElementById('cardTag').innerHTML = animal.tag + getTagIcon(animal);
     document.getElementById('cardTag').style.color = getTagColor(animal);
+    const shieldEl = document.getElementById('cardWithdrawalShield');
+    if (shieldEl) {
+        shieldEl.innerHTML = getActiveWithdrawalBadge(animal);
+    }
     document.getElementById('cardDob').textContent = animal.dob;
-    document.getElementById('cardType').textContent = animal.type.toUpperCase();
     
-    if(document.getElementById('cardMother')) document.getElementById('cardMother').textContent = animal.motherTag || 'Brak danych';
+if(document.getElementById('cardMother')) document.getElementById('cardMother').textContent = animal.motherTag || 'Brak danych';
     if(document.getElementById('cardFather')) document.getElementById('cardFather').textContent = animal.fatherSemen || 'Brak danych';
     if(document.getElementById('cardLocation')) document.getElementById('cardLocation').textContent = animal.location || 'Brak danych';
+    if(typeof loadCowPhotoThumb === 'function') loadCowPhotoThumb(id);
 
     // --- 2. LOGIKA UKRYWANIA SEKCJI (Byk vs Krowa) ---
     const isBull = (animal.type === 'byk');
@@ -2009,6 +2030,9 @@ function deleteCurrentAnimal() {
     if (!currentEditingAnimalId) return;
 
     if (confirm("Czy na pewno chcesz TRWALE usunąć to zwierzę ze stada? \nTej operacji nie można cofnąć!")) {
+        const deletedId = currentEditingAnimalId;
+        db.collection('animal_photos').doc(deletedId).delete().catch(() => {});
+        if (typeof cowPhotosCache !== 'undefined') delete cowPhotosCache[deletedId];
         
         db.collection('animals').doc(currentEditingAnimalId).delete()
             .then(() => {
@@ -2661,6 +2685,7 @@ function renderHerdList(forceType = null) {
 const tagColor = getTagColor(a);
         const tagIcon = getTagIcon(a);
         const specBadge = a.spec === 'opas' ? ' (OPAS)' : '';
+        const withdrawalBadge = getActiveWithdrawalBadge(a);
 
         div.innerHTML = `
             <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -2670,6 +2695,7 @@ const tagColor = getTagColor(a);
                 </div>
                 <span class="badge" style="background:#eee; color:#333; padding:2px 8px; border-radius:10px; font-size:10px;">${a.type.toUpperCase()}${specBadge}</span>
             </div>
+            ${withdrawalBadge ? `<div style="margin-top:6px;">${withdrawalBadge}</div>` : ''}
             ${detailsHtml}
         `;
         list.appendChild(div);
@@ -4749,4 +4775,185 @@ function deleteCustomSyncProtocol(index) {
         populateSyncMethods();
         renderCustomSyncList();
     });
+}
+// =====================================================================
+// ✅ MODUŁ: ULTRALEKKA MINIATURKA ZDJĘCIA KROWY (~8-15 KB)
+// =====================================================================
+
+const cowPhotosCache = {};
+
+function triggerCowPhotoUpload() {
+    const inp = document.getElementById('cowPhotoInput');
+    if (inp) {
+        inp.value = '';
+        inp.click();
+    }
+}
+
+function renderCowPhotoUI(photoDataUrl, isLoading = false) {
+    const placeholder = document.getElementById('cowPhotoPlaceholder');
+    const img = document.getElementById('cowPhotoImg');
+    const actions = document.getElementById('cowPhotoActions');
+    const thumbBox = document.getElementById('cowPhotoThumbBox');
+    if (!placeholder || !img || !actions || !thumbBox) return;
+
+    if (isLoading) {
+        img.style.display = 'none';
+        img.src = '';
+        placeholder.style.display = 'block';
+        placeholder.innerHTML = '⏳';
+        actions.style.display = 'none';
+        thumbBox.style.border = '1.5px dashed #ccc';
+        return;
+    }
+
+    if (photoDataUrl) {
+        img.src = photoDataUrl;
+        img.style.display = 'block';
+        placeholder.style.display = 'none';
+        actions.style.display = 'flex';
+        thumbBox.style.border = '2px solid #2e7d32';
+    } else {
+        img.style.display = 'none';
+        img.src = '';
+        placeholder.style.display = 'block';
+        placeholder.innerHTML = '📷<br>Zdjęcie';
+        actions.style.display = 'none';
+        thumbBox.style.border = '1.5px dashed #bbb';
+    }
+}
+
+async function loadCowPhotoThumb(animalId) {
+    if (!animalId) return;
+    if (Object.prototype.hasOwnProperty.call(cowPhotosCache, animalId)) {
+        renderCowPhotoUI(cowPhotosCache[animalId], false);
+        return;
+    }
+
+    renderCowPhotoUI(null, true);
+    try {
+        const doc = await db.collection('animal_photos').doc(animalId).get();
+        const dataUrl = (doc.exists && doc.data() && doc.data().photoData) ? doc.data().photoData : null;
+        cowPhotosCache[animalId] = dataUrl;
+        if (currentEditingAnimalId === animalId) {
+            renderCowPhotoUI(dataUrl, false);
+        }
+    } catch (err) {
+        console.warn("Błąd wczytywania miniaturki:", err);
+        if (currentEditingAnimalId === animalId) {
+            renderCowPhotoUI(null, false);
+        }
+    }
+}
+
+function compressImageToTinyThumb(file, maxSide = 240, quality = 0.6) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Nie udało się odczytać pliku."));
+        reader.onload = (ev) => {
+            const img = new Image();
+            img.onerror = () => reject(new Error("Nieprawidłowy format obrazu."));
+            img.onload = () => {
+                let w = img.width;
+                let h = img.height;
+                if (w > h) {
+                    if (w > maxSide) {
+                        h = Math.round((h * maxSide) / w);
+                        w = maxSide;
+                    }
+                } else {
+                    if (h > maxSide) {
+                        w = Math.round((w * maxSide) / h);
+                        h = maxSide;
+                    }
+                }
+
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, w, h);
+                ctx.drawImage(img, 0, 0, w, h);
+
+                // Format WebP daje najmniejszą wagę (~8-12 KB), a JPEG obsługuje starsze wersje iOS
+                let dataUrl = canvas.toDataURL('image/webp', quality);
+                if (!dataUrl || !dataUrl.startsWith('data:image/webp')) {
+                    dataUrl = canvas.toDataURL('image/jpeg', quality);
+                }
+                resolve(dataUrl);
+            };
+            img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+    });
+}
+
+async function handleCowPhotoSelect(event) {
+    const file = event.target.files && event.target.files[0];
+    if (!file || !currentEditingAnimalId || !currentUser) return;
+
+    const targetId = currentEditingAnimalId;
+    renderCowPhotoUI(null, true);
+
+    try {
+        const tinyDataUrl = await compressImageToTinyThumb(file, 240, 0.6);
+        cowPhotosCache[targetId] = tinyDataUrl;
+
+        if (currentEditingAnimalId === targetId) {
+            renderCowPhotoUI(tinyDataUrl, false);
+        }
+
+        const prevImg = document.getElementById('cowPhotoPreviewLarge');
+        if (prevImg && document.getElementById('cowPhotoPreviewModal')?.style.display === 'flex') {
+            prevImg.src = tinyDataUrl;
+        }
+
+        db.collection('animal_photos').doc(targetId).set({
+            ownerUid: currentUser.uid,
+            animalId: targetId,
+            photoData: tinyDataUrl,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        }).catch(err => {
+            console.error("Błąd zapisu miniaturki:", err);
+            alert("Błąd zapisu zdjęcia w bazie: " + err.message);
+        });
+
+        showToast(navigator.onLine ? "Zapisano miniaturkę zdjęcia!" : "Zapisano offline (wyśle się w tle).", navigator.onLine ? "success" : "warning");
+    } catch (err) {
+        console.error("Błąd kompresji zdjęcia:", err);
+        alert("Nie udało się przetworzyć zdjęcia.");
+        renderCowPhotoUI(cowPhotosCache[targetId] || null, false);
+    }
+}
+
+function handleCowThumbClick() {
+    if (!currentEditingAnimalId) return;
+    const existing = cowPhotosCache[currentEditingAnimalId];
+    if (!existing) {
+        triggerCowPhotoUpload();
+    } else {
+        const modal = document.getElementById('cowPhotoPreviewModal');
+        const largeImg = document.getElementById('cowPhotoPreviewLarge');
+        const titleEl = document.getElementById('cowPhotoPreviewTag');
+        const animal = myHerd.find(a => a.id === currentEditingAnimalId);
+        if (largeImg) largeImg.src = existing;
+        if (titleEl) titleEl.textContent = animal ? animal.tag : 'Zdjęcie';
+        if (modal) modal.style.display = 'flex';
+    }
+}
+
+function deleteCowPhoto() {
+    if (!currentEditingAnimalId) return;
+    if (!confirm("Usunąć zdjęcie tej sztuki?")) return;
+
+    const targetId = currentEditingAnimalId;
+    cowPhotosCache[targetId] = null;
+    renderCowPhotoUI(null, false);
+    closeModal('cowPhotoPreviewModal');
+
+    db.collection('animal_photos').doc(targetId).delete().catch(err => {
+        console.warn("Błąd usuwania zdjęcia:", err);
+    });
+    showToast("Zdjęcie zostało usunięte.", "info");
 }
