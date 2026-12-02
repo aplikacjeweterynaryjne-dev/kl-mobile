@@ -18,7 +18,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 
-<style>
+<style>https://github.com/aplikacjeweterynaryjne-dev/kl-mobile/edit/main/index.html
 /* --- Sekcja Drukuj + e-mail (styling) --- */
 .drukuj-sekcja {
 margin-top: 20px;
@@ -30886,23 +30886,31 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
             const medText = meds.length ? meds.join(', ') : 'brak leków';
 
             lastSpokenHistoryText = `Sztuka ${key}, ostatni wpis ${recent[0].date}. Rozpoznania: ${diagText}. Zastosowane leczenie: ${medText}.`;
+const liveBox = document.getElementById('animalDescLiveHerdBox');
+            const showInlineSpeakBtn = !liveBox || liveBox.style.display === 'none';
 
             historyBox.style.display = 'block';
             historyBox.innerHTML = `
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:3px;">
                     <span style="font-weight:800; color:#b76e00;">
                         📋 Historia sztuki (ostatnie 2 lata — ${entries.length} wpisów):
                     </span>
+                    ${showInlineSpeakBtn ? `<button type="button" id="inlineSpeakHistoryBtn" class="btn small" style="background:#2980b9; color:white; border:none; padding:3px 9px; font-size:11.5px; font-weight:700; border-radius:6px; cursor:pointer;">🔊 Czytaj</button>` : ''}
                 </div>
                 <div><b>Rozpoznania:</b> ${diagText}</div>
                 <div><b>Zastosowane leczenie:</b> ${medText}</div>
                 <div style="font-size:11px; color:#666; margin-top:2px;">Ostatni wpis: ${recent[0].date}</div>
             `;
 
-            const btCb = document.querySelector('.ai-bt-mode-cb');
-            const shouldAutoSpeak = autoSpeak || (btCb && btCb.checked);
-            if (shouldAutoSpeak) {
-                speakHistorySummary(lastSpokenHistoryText);
+            const inlineBtn = document.getElementById('inlineSpeakHistoryBtn');
+            if (inlineBtn) {
+                inlineBtn.onclick = () => {
+                    if (window.speechSynthesis && window.speechSynthesis.speaking) {
+                        window.speechSynthesis.cancel();
+                    } else {
+                        speakHistorySummary(lastSpokenHistoryText);
+                    }
+                };
             }
         } catch (err) {
             console.warn("Błąd pobierania historii sztuki:", err);
@@ -30910,7 +30918,7 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
     }
 
     if (searchInp) {
-        searchInp.addEventListener('input', () => renderAnimalHistorySummary(searchInp.value, false));
+        searchInp.addEventListener('input', () => renderAnimalHistorySummary(searchInp.value));
     }
 
     if (locInp) {
@@ -30918,7 +30926,7 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
             setTimeout(() => {
                 const stTxt = document.getElementById('animalDescLocationStatus')?.textContent || '';
                 if (stTxt.includes('Dopasowano:')) {
-                    renderAnimalHistorySummary(stTxt, false);
+                    renderAnimalHistorySummary(stTxt);
                 } else if (!locInp.value.trim() && historyBox) {
                     historyBox.style.display = 'none';
                 }
@@ -30936,7 +30944,7 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
             lastSpokenHistoryText = '';
             const res = prevOpenAnimalModal.apply(this, arguments);
             if (targetInput && targetInput.value && targetInput.value.trim()) {
-                renderAnimalHistorySummary(targetInput.value.trim(), false);
+                renderAnimalHistorySummary(targetInput.value.trim());
             }
             return res;
         };
@@ -30945,17 +30953,12 @@ document.addEventListener('DOMContentLoaded', function initStage4Features() {
     const origSelectAnimalDesc = window.selectAnimalDesc;
     if (typeof origSelectAnimalDesc === 'function') {
         window.selectAnimalDesc = function(val) {
-            renderAnimalHistorySummary(val, false);
+            if (window.speechSynthesis && window.speechSynthesis.speaking) {
+                window.speechSynthesis.cancel();
+            }
             return origSelectAnimalDesc(val);
         };
     }
-
-    document.addEventListener('click', (e) => {
-        if (e.target && e.target.id === 'applyMatchedLocCow') {
-            const statusText = document.getElementById('animalDescLocationStatus')?.textContent || '';
-            renderAnimalHistorySummary(statusText, true);
-        }
-    });
 
     function extractMaxWithdrawalDays(text) {
         if (!text) return 0;
