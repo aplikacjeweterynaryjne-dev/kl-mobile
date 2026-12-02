@@ -4777,18 +4777,12 @@ function deleteCustomSyncProtocol(index) {
     });
 }
 // =====================================================================
-// ✅ MODUŁ: ULTRALEKKA MINIATURKA ZDJĘCIA KROWY (~8-15 KB)
+// ✅ MODUŁ ZDJĘĆ ZWIERZĄT HD (KARTA, DODAWANIE, EDYCJA -> animal_photos)
 // =====================================================================
 
 const cowPhotosCache = {};
-
-function triggerCowPhotoUpload() {
-    const inp = document.getElementById('cowPhotoInput');
-    if (inp) {
-        inp.value = '';
-        inp.click();
-    }
-}
+let activePhotoContext = 'view'; // 'view' | 'add' | 'edit'
+const stagedCowPhotos = { add: undefined, edit: undefined };
 
 function renderCowPhotoUI(photoDataUrl, isLoading = false) {
     const placeholder = document.getElementById('cowPhotoPlaceholder');
@@ -4823,6 +4817,26 @@ function renderCowPhotoUI(photoDataUrl, isLoading = false) {
     }
 }
 
+function renderStagedPhotoUI(mode, dataUrl) {
+    const prefix = mode === 'edit' ? 'editCowPhoto' : 'addCowPhoto';
+    const img = document.getElementById(prefix + 'Img');
+    const placeholder = document.getElementById(prefix + 'Placeholder');
+    const removeBtn = document.getElementById(prefix + 'RemoveBtn');
+    if (!img || !placeholder) return;
+
+    if (dataUrl) {
+        img.src = dataUrl;
+        img.style.display = 'block';
+        placeholder.style.display = 'none';
+        if (removeBtn) removeBtn.style.display = 'block';
+    } else {
+        img.src = '';
+        img.style.display = 'none';
+        placeholder.style.display = 'block';
+        if (removeBtn) removeBtn.style.display = 'none';
+    }
+}
+
 async function loadCowPhotoThumb(animalId) {
     if (!animalId) return;
     if (Object.prototype.hasOwnProperty.call(cowPhotosCache, animalId)) {
@@ -4837,16 +4851,21 @@ async function loadCowPhotoThumb(animalId) {
         cowPhotosCache[animalId] = dataUrl;
         if (currentEditingAnimalId === animalId) {
             renderCowPhotoUI(dataUrl, false);
+            const editDiv = document.getElementById('editMode');
+            if (editDiv && !editDiv.classList.contains('hidden') && stagedCowPhotos.edit === undefined) {
+                renderStagedPhotoUI('edit', dataUrl || '');
+            }
         }
     } catch (err) {
-        console.warn("Błąd wczytywania miniaturki:", err);
+        console.warn("Błąd wczytywania zdjęcia:", err);
         if (currentEditingAnimalId === animalId) {
             renderCowPhotoUI(null, false);
         }
     }
 }
 
-function compressImageToTinyThumb(file, maxSide = 240, quality = 0.6) {
+// Kompresja wysokiej jakości (1280px, jakość 0.85) z bezpiecznym limitem < 800 KB pod dokument Firestore
+function compressImageToTinyThumb(file, maxSide = 1280, quality = 0.85) {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onerror = () => reject(new Error("Nie udało się odczytać pliku."));
@@ -4861,26 +4880,38 @@ function compressImageToTinyThumb(file, maxSide = 240, quality = 0.6) {
                         h = Math.round((h * maxSide) / w);
                         w = maxSide;
                     }
-                } else {
-                    if (h > maxSide) {
-                        w = Math.round((w * maxSide) / h);
-                        h = maxSide;
-                    }
+                } else if (h > maxSide) {
+                    w = Math.round((w * maxSide) / h);
+                    h = maxSide;
                 }
 
                 const canvas = document.createElement('canvas');
                 canvas.width = w;
                 canvas.height = h;
                 const ctx = canvas.getContext('2d');
+                ctx.imageSmoothingEnabled = true;
+                ctx.imageSmoothingQuality = 'high';
                 ctx.fillStyle = '#ffffff';
                 ctx.fillRect(0, 0, w, h);
                 ctx.drawImage(img, 0, 0, w, h);
 
-                // Format WebP daje najmniejszą wagę (~8-12 KB), a JPEG obsługuje starsze wersje iOS
-                let dataUrl = canvas.toDataURL('image/webp', quality);
-                if (!dataUrl || !dataUrl.startsWith('data:image/webp')) {
-                    dataUrl = canvas.toDataURL('image/jpeg', quality);
+                const encodeAt = (q) => {
+                    let out = canvas.toDataURL('image/webp', q);
+                    if (!out || !out.startsWith('data:image/webp')) {
+                        out = canvas.toDataURL('image/jpeg', q);
+                    }
+                    return out;
+                };
+
+                let currentQuality = quality;
+                let dataUrl = encodeAt(currentQuality);
+
+                // Zabezpieczenie przed przekroczeniem limitu 1 MB dokumentu w Firestore
+                while (dataUrl.length > 800000 && currentQuality > 0.5) {
+                    currentQuality -= 0.1;
+                    dataUrl = encodeAt(currentQuality);
                 }
+
                 resolve(dataUrl);
             };
             img.src = ev.target.result;
@@ -4889,37 +4920,89 @@ function compressImageToTinyThumb(file, maxSide = 240, quality = 0.6) {
     });
 }
 
+function savePhotoDocToFirestore(animalId, dataUrl) {
+    if (!animalId || !currentUser) return;
+    cowPhotosCache[animalId] = dataUrl;
+    return db.collection('animal_photos').doc(animalId).set({
+        ownerUid: currentUser.uid,
+        animalId: animalId,
+        photoData: dataUrl,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }).catch(err => {
+        console.error("Błąd zapisu zdjęcia:", err);
+        alert("Błąd zapisu zdjęcia w bazie: " + err.message);
+    });
+}
+
+function triggerCowPhotoUpload() {
+    const srcModal = document.getElementById('cowPhotoSourceModal');
+    if (srcModal) {
+        srcModal.style.display = 'flex';
+    } else {
+        triggerCowPhotoInput('view', 'gallery');
+    }
+}
+
+function triggerCowPhotoInput(context = 'view', source = 'gallery') {
+    activePhotoContext = context;
+    closeModal('cowPhotoSourceModal');
+    if (context === 'view') closeModal('cowPhotoPreviewModal');
+
+    const inputId = (source === 'camera') ? 'cowCameraInput' : 'cowGalleryInput';
+    const inp = document.getElementById(inputId) || document.getElementById('cowPhotoInput');
+    if (inp) {
+        inp.value = '';
+        inp.click();
+    }
+}
+
+function clearStagedPhoto(mode) {
+    if (mode === 'edit') {
+        stagedCowPhotos.edit = '__REMOVE__';
+        renderStagedPhotoUI('edit', '');
+    } else {
+        stagedCowPhotos.add = undefined;
+        renderStagedPhotoUI('add', '');
+    }
+}
+
 async function handleCowPhotoSelect(event) {
     const file = event.target.files && event.target.files[0];
-    if (!file || !currentEditingAnimalId || !currentUser) return;
+    if (!file) return;
 
+    const context = (event.target.id === 'cowPhotoInput') ? 'view' : activePhotoContext;
+
+    // 1. Zdjęcie robione / wybierane podczas DODAWANIA lub EDYCJI sztuki
+    if (context === 'add' || context === 'edit') {
+        try {
+            const hdDataUrl = await compressImageToTinyThumb(file, 1280, 0.85);
+            stagedCowPhotos[context] = hdDataUrl;
+            renderStagedPhotoUI(context, hdDataUrl);
+        } catch (err) {
+            console.error("Błąd kompresji zdjęcia:", err);
+            alert("Nie udało się przetworzyć zdjęcia.");
+        }
+        return;
+    }
+
+    // 2. Zdjęcie robione / wybierane bezpośrednio w KARCIE zwierzęcia
+    if (!currentEditingAnimalId || !currentUser) return;
     const targetId = currentEditingAnimalId;
     renderCowPhotoUI(null, true);
 
     try {
-        const tinyDataUrl = await compressImageToTinyThumb(file, 240, 0.6);
-        cowPhotosCache[targetId] = tinyDataUrl;
-
+        const hdDataUrl = await compressImageToTinyThumb(file, 1280, 0.85);
         if (currentEditingAnimalId === targetId) {
-            renderCowPhotoUI(tinyDataUrl, false);
+            renderCowPhotoUI(hdDataUrl, false);
         }
 
         const prevImg = document.getElementById('cowPhotoPreviewLarge');
         if (prevImg && document.getElementById('cowPhotoPreviewModal')?.style.display === 'flex') {
-            prevImg.src = tinyDataUrl;
+            prevImg.src = hdDataUrl;
         }
 
-        db.collection('animal_photos').doc(targetId).set({
-            ownerUid: currentUser.uid,
-            animalId: targetId,
-            photoData: tinyDataUrl,
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-        }).catch(err => {
-            console.error("Błąd zapisu miniaturki:", err);
-            alert("Błąd zapisu zdjęcia w bazie: " + err.message);
-        });
-
-        showToast(navigator.onLine ? "Zapisano miniaturkę zdjęcia!" : "Zapisano offline (wyśle się w tle).", navigator.onLine ? "success" : "warning");
+        savePhotoDocToFirestore(targetId, hdDataUrl);
+        showToast(navigator.onLine ? "Zapisano zdjęcie!" : "Zapisano offline (wyśle się w tle).", navigator.onLine ? "success" : "warning");
     } catch (err) {
         console.error("Błąd kompresji zdjęcia:", err);
         alert("Nie udało się przetworzyć zdjęcia.");
@@ -4957,3 +5040,72 @@ function deleteCowPhoto() {
     });
     showToast("Zdjęcie zostało usunięte.", "info");
 }
+
+// Integracja z otwieraniem modala Dodawania Zwierzęcia
+const _origOpenAnimalModal = openAnimalModal;
+openAnimalModal = function () {
+    stagedCowPhotos.add = undefined;
+    renderStagedPhotoUI('add', '');
+    return _origOpenAnimalModal.apply(this, arguments);
+};
+
+// Integracja z przełączaniem trybu Edycji w Karcie Zwierzęcia
+const _origToggleEditMode = toggleEditMode;
+toggleEditMode = function () {
+    const res = _origToggleEditMode.apply(this, arguments);
+    const editDiv = document.getElementById('editMode');
+    if (editDiv && !editDiv.classList.contains('hidden') && currentEditingAnimalId) {
+        stagedCowPhotos.edit = undefined;
+        renderStagedPhotoUI('edit', cowPhotosCache[currentEditingAnimalId] || '');
+    } else {
+        stagedCowPhotos.edit = undefined;
+    }
+    return res;
+};
+
+// Integracja z "Zapisz Zmiany" w Edycji (zapisuje do animal_photos przed odświeżeniem karty)
+const _origSaveAnimalChanges = saveAnimalChanges;
+saveAnimalChanges = function () {
+    if (currentEditingAnimalId && stagedCowPhotos.edit !== undefined) {
+        const targetId = currentEditingAnimalId;
+        const pending = stagedCowPhotos.edit;
+        stagedCowPhotos.edit = undefined;
+
+        if (pending === '__REMOVE__') {
+            cowPhotosCache[targetId] = null;
+            db.collection('animal_photos').doc(targetId).delete().catch(err => console.warn(err));
+        } else {
+            savePhotoDocToFirestore(targetId, pending);
+        }
+    }
+    return _origSaveAnimalChanges.apply(this, arguments);
+};
+
+// Integracja z formularzem "Dodaj do stada" (zapisuje zdjęcie do animal_photos dla nowo utworzonej sztuki)
+document.addEventListener('DOMContentLoaded', () => {
+    const animalFormEl = document.getElementById('animalForm');
+    if (!animalFormEl) return;
+
+    animalFormEl.addEventListener('submit', () => {
+        if (!stagedCowPhotos.add) return;
+        const photoToSave = stagedCowPhotos.add;
+        const newTag = document.getElementById('inpTag')?.value?.trim();
+        const existingIds = new Set((myHerd || []).map(a => a.id));
+
+        stagedCowPhotos.add = undefined;
+        renderStagedPhotoUI('add', '');
+        if (!newTag) return;
+
+        let attempts = 0;
+        const timer = setInterval(() => {
+            attempts++;
+            const created = (myHerd || []).find(a => !existingIds.has(a.id) && a.tag === newTag);
+            if (created && created.id) {
+                clearInterval(timer);
+                savePhotoDocToFirestore(created.id, photoToSave);
+            } else if (attempts >= 25) {
+                clearInterval(timer);
+            }
+        }, 200);
+    }, true);
+});
