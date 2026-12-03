@@ -3306,26 +3306,28 @@ background-color: #eef;
     
     <img src="logo.jpg" alt="KL-Mobile Logo" class="slogan-logo" style="margin-top: 0; margin-bottom: 20px;">
     
-    <h3 style="font-size: 25px; text-align: center; margin-top: 0;">Logowanie:</h3>
+   <h3 style="font-size: 25px; text-align: center; margin-top: 0;">Logowanie:</h3>
     
-    <div class="form-row">
-      <label for="loginEmail">Adres e-mail</label>
-      <input type="email" id="loginEmail" placeholder="Wpisz e-mail" autocomplete="email">
-    </div>
-    
-    <div class="form-row">
-      <label for="loginPassword">Hasło</label>
-      <input type="password" id="loginPassword" placeholder="Wpisz hasło" autocomplete="current-password">
-    </div>
-    <div style="text-align: right; font-size: 15px; margin: 5px 0 10px 0;">
-  <a href="#" id="forgotPasswordLink" style="color: #333; text-decoration: underline;">Zapomniałem hasła</a>
-</div>
-    <p id="loginSuccess" style="color: #27ae60; font-weight: bold; font-size: 16px; text-align: center; display: none; margin: 10px 0;"></p> 
-    <p id="loginError" style="color: #c0392b; font-size: 16px; text-align: center; display: none; margin: 10px 0;"></p>
+    <form id="loginAuthForm" action="#" method="post" onsubmit="event.preventDefault();" style="margin: 0; width: 100%;">
+      <div class="form-row">
+        <label for="loginEmail">Adres e-mail</label>
+        <input type="email" id="loginEmail" name="loginEmail" placeholder="Wpisz e-mail" autocomplete="username">
+      </div>
+      
+      <div class="form-row">
+        <label for="loginPassword">Hasło</label>
+        <input type="password" id="loginPassword" name="loginPassword" placeholder="Wpisz hasło" autocomplete="current-password">
+      </div>
+      <div style="text-align: right; font-size: 15px; margin: 5px 0 10px 0;">
+        <a href="#" id="forgotPasswordLink" style="color: #333; text-decoration: underline;">Zapomniałem hasła</a>
+      </div>
+      <p id="loginSuccess" style="color: #27ae60; font-weight: bold; font-size: 16px; text-align: center; display: none; margin: 10px 0;"></p> 
+      <p id="loginError" style="color: #c0392b; font-size: 16px; text-align: center; display: none; margin: 10px 0;"></p>
 
-    <div class="form-actions" style="margin-top: 15px;">
-      <button id="loginBtn" type="button" class="btn primary" style="font-size: 19px; width: 100%;">Zaloguj się</button>
-    </div>
+      <div class="form-actions" style="margin-top: 15px;">
+        <button id="loginBtn" type="button" class="btn primary" style="font-size: 19px; width: 100%;">Zaloguj się</button>
+      </div>
+    </form>
       <div style="text-align: center; margin-top: 15px;">
   <a href="#" id="showRegisterLink" style="color: #333; font-size: 16px; text-decoration: underline;">Nie masz konta? Zarejestruj konto</a>
 </div>
@@ -35637,17 +35639,44 @@ async function usunSzczepienie(docId) {
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
             <div class="form-row">
                 <label style="font-size: 14px;">Telefon</label>
-                <input type="tel" id="faTelefon" placeholder="np. 600 100 200" style="font-size: 16px;">
+                <input type="tel" id="faTelefon" autocomplete="off" placeholder="np. 600 100 200" style="font-size: 16px;">
             </div>
             <div class="form-row">
-                <label style="font-size: 14px;">E-mail (login) *</label>
-                <input type="email" id="faEmail" placeholder="klient@domena.pl" style="font-size: 16px;">
+                <label id="faEmailLabel" style="font-size: 14px;">E-mail (login) *</label>
+                <input type="email" id="faEmail" autocomplete="off" placeholder="klient@domena.pl" style="font-size: 16px;">
             </div>
         </div>
 
         <div class="form-row" id="faPasswordRow">
             <label style="font-size: 14px;">Hasło startowe do logowania * (min. 6 znaków)</label>
-            <input type="text" id="faPassword" placeholder="Wpisz hasło startowe dla rolnika..." style="font-size: 16px;">
+            <input type="text" id="faPassword" autocomplete="off" placeholder="Wpisz hasło startowe dla rolnika..." style="font-size: 16px;">
+        </div>
+
+        <!-- PANEL ZMIANY LOGINU LUB RESETU HASŁA (WIDOCZNY PRZY EDYCJI KONTA) -->
+        <div id="faLoginToolsBox" style="display: none; background: #fff8e1; border: 1px solid #ffe082; border-radius: 8px; padding: 11px 12px; margin-bottom: 10px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <label style="display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 800; color: #b76e00; margin: 0; cursor: pointer;">
+                    <input type="checkbox" id="faChangeLoginCheckbox" style="width: 18px; height: 18px; accent-color: #e67e22;">
+                    🔑 Nadaj nowy login (e-mail) i przenieś stado
+                </label>
+                <button type="button" class="btn small" id="faSendResetEmailBtn" style="background: #fff; border-color: #f39c12; color: #b76e00; font-size: 12px; font-weight: 700; padding: 4px 9px;">
+                    📧 Wyślij reset hasła
+                </button>
+            </div>
+
+            <div id="faNewLoginFields" style="display: none; margin-top: 10px; padding-top: 10px; border-top: 1px dashed #ffcc80;">
+                <p style="font-size: 12px; color: #666; margin: 0 0 8px 0; line-height: 1.35;">
+                    Utworzy nowe dane logowania i automatycznie przepisze całe stado, zdjęcia, zadania oraz ustawienia rolnika. Dotychczasowy login przestanie działać.
+                </p>
+                <div class="form-row">
+                    <label style="font-size: 13px; color: #d35400;">Nowy adres e-mail (nowy login) *</label>
+                    <input type="email" id="faNewLoginEmail" autocomplete="off" placeholder="nowy.adres@domena.pl" style="font-size: 15px; background: #fff;">
+                </div>
+                <div class="form-row" style="margin-bottom: 0;">
+                    <label style="font-size: 13px; color: #d35400;">Nowe hasło do nowego loginu * (min. 6 znaków)</label>
+                    <input type="text" id="faNewLoginPassword" autocomplete="off" placeholder="Wpisz nowe hasło dla rolnika..." style="font-size: 15px; background: #fff;">
+                </div>
+            </div>
         </div>
 
         <div class="form-row" id="faAdminClinicRow" style="display: none;">
@@ -36139,6 +36168,35 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (e) {}
     });
 
+const changeLoginCb = document.getElementById('faChangeLoginCheckbox');
+    const newLoginFieldsBox = document.getElementById('faNewLoginFields');
+
+    changeLoginCb?.addEventListener('change', () => {
+        if (newLoginFieldsBox) {
+            newLoginFieldsBox.style.display = changeLoginCb.checked ? 'block' : 'none';
+        }
+    });
+
+    // Szybka wysyłka linku do resetu hasła na obecny e-mail rolnika
+    document.getElementById('faSendResetEmailBtn')?.addEventListener('click', async () => {
+        const currentEmail = (document.getElementById('faEmail')?.value || '').trim();
+        if (!currentEmail || !currentEmail.includes('@')) {
+            return alert("Brak wpisanego adresu e-mail dla tego konta. Jeśli chcesz nadać mu zupełnie nowy login i hasło, zaznacz opcję po lewej stronie.");
+        }
+        if (!confirm(`Wysłać oficjalny link do zresetowania hasła na adres:\n${currentEmail}?`)) return;
+
+        try {
+            await auth.sendPasswordResetEmail(currentEmail);
+            if (typeof showToast === 'function') {
+                showToast(`Wysłano link resetujący na ${currentEmail}!`, 'success');
+            } else {
+                alert(`Wysłano link resetujący hasło na adres ${currentEmail}.`);
+            }
+        } catch (err) {
+            alert("Nie udało się wysłać linku: " + (err.message || err));
+        }
+    });
+
     document.getElementById('btnAddFarmerAccount')?.addEventListener('click', async () => {
         if (!currentUserProfile) return;
         const isAdmin = currentUserProfile.Rola === 'administrator';
@@ -36153,16 +36211,25 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('faNazwisko').value = '';
         document.getElementById('faNrGospodarstwa').value = '';
         document.getElementById('faTelefon').value = '';
+
+        const emailLbl = document.getElementById('faEmailLabel');
+        if (emailLbl) emailLbl.textContent = 'E-mail (login) *';
         document.getElementById('faEmail').value = '';
         document.getElementById('faEmail').readOnly = false;
+
         document.getElementById('faPassword').value = '';
         document.getElementById('faPasswordRow').style.display = 'block';
+        document.getElementById('faLoginToolsBox').style.display = 'none';
+        if (changeLoginCb) changeLoginCb.checked = false;
+        if (newLoginFieldsBox) newLoginFieldsBox.style.display = 'none';
+        document.getElementById('faNewLoginEmail').value = '';
+        document.getElementById('faNewLoginPassword').value = '';
+
         document.getElementById('faAdminClinicRow').style.display = isAdmin ? 'block' : 'none';
         if (isAdmin) {
             document.getElementById('faClinicSelect').value = currentUserProfile['ID lecznicy'] || '';
         }
 
-        // Domyślnie +1 rok od dziś
         document.getElementById('faLicValidUntil').value = '';
         shiftFaLicenseMonths(12);
         document.getElementById('faPaymentStatus').value = 'Opłacone';
@@ -36184,9 +36251,19 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('faNazwisko').value = f.Nazwisko || '';
         document.getElementById('faNrGospodarstwa').value = f.numer_gospodarstwa || '';
         document.getElementById('faTelefon').value = f.Telefon || f['Nr telefonu'] || '';
+
+        const emailLbl = document.getElementById('faEmailLabel');
+        if (emailLbl) emailLbl.textContent = 'Obecny e-mail (kontaktowy)';
         document.getElementById('faEmail').value = f.Email || f.email || '';
-        document.getElementById('faEmail').readOnly = true;
+        document.getElementById('faEmail').readOnly = false;
+
         document.getElementById('faPasswordRow').style.display = 'none';
+        document.getElementById('faLoginToolsBox').style.display = 'block';
+        if (changeLoginCb) changeLoginCb.checked = false;
+        if (newLoginFieldsBox) newLoginFieldsBox.style.display = 'none';
+        document.getElementById('faNewLoginEmail').value = '';
+        document.getElementById('faNewLoginPassword').value = '';
+
         document.getElementById('faAdminClinicRow').style.display = isAdmin ? 'block' : 'none';
         if (isAdmin) {
             document.getElementById('faClinicSelect').value = (f['ID lecznicy'] || '').trim();
@@ -36200,6 +36277,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('faSaveBtn')?.addEventListener('click', async () => {
         if (!currentUserProfile) return;
         const docId = document.getElementById('faDocId').value.trim();
+        const oldUid = document.getElementById('faUid').value.trim();
         const imie = document.getElementById('faImie').value.trim();
         const nazwisko = document.getElementById('faNazwisko').value.trim();
         const nrGosp = document.getElementById('faNrGospodarstwa').value.trim();
@@ -36209,8 +36287,31 @@ document.addEventListener('DOMContentLoaded', () => {
         const licDate = document.getElementById('faLicValidUntil').value || '';
         const payStatus = document.getElementById('faPaymentStatus').value || 'Opłacone';
 
-        if (!imie || !nazwisko || !email) {
-            return alert("Uzupełnij wymagane pola: Imię, Nazwisko oraz E-mail.");
+        const wantsLoginChange = Boolean(docId && changeLoginCb && changeLoginCb.checked);
+        const newLoginEmail = (document.getElementById('faNewLoginEmail')?.value || '').trim();
+        const newLoginPass = document.getElementById('faNewLoginPassword')?.value || '';
+
+        if (!imie || !nazwisko || (!docId && !email)) {
+            return alert(docId
+                ? "Uzupełnij wymagane pola: Imię oraz Nazwisko."
+                : "Uzupełnij wymagane pola: Imię, Nazwisko oraz E-mail.");
+        }
+
+        if (wantsLoginChange) {
+            if (!newLoginEmail || !newLoginEmail.includes('@')) {
+                return alert("Wpisz poprawny nowy adres e-mail (nowy login).");
+            }
+            if (!newLoginPass || newLoginPass.length < 6) {
+                return alert("Nowe hasło dla nowego loginu musi mieć minimum 6 znaków.");
+            }
+            const ok = confirm(
+                `⚠️ POTWIERDZENIE ZMIANY LOGINU\n\n` +
+                `Hodowca: ${imie} ${nazwisko}\n` +
+                `Nowy login: ${newLoginEmail}\n` +
+                `Nowe hasło: ${newLoginPass}\n\n` +
+                `Aplikacja założy nowy login i automatycznie przeniesie na niego całe stado, zdjęcia, zadania oraz ustawienia. Dotychczasowy login przestanie działać.\n\nKontynuować?`
+            );
+            if (!ok) return;
         }
 
         const isAdmin = currentUserProfile.Rola === 'administrator';
@@ -36218,13 +36319,20 @@ document.addEventListener('DOMContentLoaded', () => {
             ? (document.getElementById('faClinicSelect').value || '').trim()
             : (currentUserProfile['ID lecznicy'] || '').trim();
 
+        const getSecondaryAuthApp = () => {
+            const cfg = (typeof firebaseConfig !== 'undefined') ? firebaseConfig : firebase.app().options;
+            let secApp = firebase.apps.find(a => a.name === 'FarmerCreatorApp');
+            if (!secApp) secApp = firebase.initializeApp(cfg, 'FarmerCreatorApp');
+            return secApp;
+        };
+
         const saveBtn = document.getElementById('faSaveBtn');
         saveBtn.disabled = true;
-        saveBtn.textContent = '⏳ Zapisywanie...';
+        saveBtn.textContent = wantsLoginChange ? '⏳ Przenoszenie stada...' : '⏳ Zapisywanie...';
 
         try {
             if (docId) {
-                // TRYB EDYCJI ISTNIEJĄCEGO KONTA
+                // TRYB EDYCJI ISTNIEJĄCEGO KONTA (+ EWENTUALNA ZMIANA LOGINU Z MIGRACJĄ DANYCH)
                 const updatePayload = {
                     Imie: imie,
                     Nazwisko: nazwisko,
@@ -36233,11 +36341,67 @@ document.addEventListener('DOMContentLoaded', () => {
                     licencjaWaznaDo: licDate,
                     statusPlatnosci: payStatus
                 };
+                if (email) {
+                    updatePayload.Email = email;
+                    updatePayload.email = email;
+                }
                 if (isAdmin) {
                     updatePayload['ID lecznicy'] = assignedClinicId;
                 }
+
+                let migratedRecords = 0;
+                if (wantsLoginChange) {
+                    const secApp = getSecondaryAuthApp();
+                    const cred = await secApp.auth().createUserWithEmailAndPassword(newLoginEmail, newLoginPass);
+                    const newUid = cred.user.uid;
+                    await secApp.auth().signOut();
+
+                    // Przepięcie stada, miniaturek zdjęć, logów zadań i synchronizacji na nowe UID
+                    if (oldUid && oldUid !== newUid) {
+                        const collectionsToMigrate = ['animals', 'animal_photos', 'task_logs', 'synchronizacje'];
+                        for (const colName of collectionsToMigrate) {
+                            const snap = await db.collection(colName).where('ownerUid', '==', oldUid).get();
+                            if (!snap.empty) {
+                                let b = db.batch();
+                                let opCount = 0;
+                                for (const d of snap.docs) {
+                                    b.update(d.ref, { ownerUid: newUid });
+                                    opCount++;
+                                    migratedRecords++;
+                                    if (opCount % 400 === 0) {
+                                        await b.commit();
+                                        b = db.batch();
+                                    }
+                                }
+                                if (opCount % 400 !== 0) {
+                                    await b.commit();
+                                }
+                            }
+                        }
+                    }
+
+                    updatePayload.uid = newUid;
+                    updatePayload.Email = newLoginEmail;
+                    updatePayload.email = newLoginEmail;
+                    updatePayload.loginChangedAt = firebase.firestore.FieldValue.serverTimestamp();
+
+                    // Zamknij ewentualny podgląd w tle ze starym UID
+                    if (typeof closeClientPanelOverlay === 'function') {
+                        closeClientPanelOverlay();
+                    }
+                }
+
                 await db.collection('konfiguracja').doc(docId).update(updatePayload);
-                if (typeof showToast === 'function') showToast("Zaktualizowano konto hodowcy!", "success");
+
+                if (typeof showToast === 'function') {
+                    showToast(
+                        wantsLoginChange
+                            ? `✅ Zmieniono login na ${newLoginEmail} (przeniesiono ${migratedRecords} rekordów)!`
+                            : "Zaktualizowano konto hodowcy!",
+                        "success",
+                        4000
+                    );
+                }
             } else {
                 // TRYB TWORZENIA NOWEGO KONTA HODOWCY (bez wylogowywania lekarza!)
                 if (!pass || pass.length < 6) {
@@ -36247,15 +36411,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     return;
                 }
 
-                const cfg = (typeof firebaseConfig !== 'undefined') ? firebaseConfig : firebase.app().options;
-                let secondaryApp = firebase.apps.find(a => a.name === 'FarmerCreatorApp');
-                if (!secondaryApp) {
-                    secondaryApp = firebase.initializeApp(cfg, 'FarmerCreatorApp');
-                }
-
-                const cred = await secondaryApp.auth().createUserWithEmailAndPassword(email, pass);
+                const secApp = getSecondaryAuthApp();
+                const cred = await secApp.auth().createUserWithEmailAndPassword(email, pass);
                 const newUid = cred.user.uid;
-                await secondaryApp.auth().signOut();
+                await secApp.auth().signOut();
 
                 await db.collection('konfiguracja').doc(newUid).set({
                     uid: newUid,
@@ -36280,7 +36439,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (err) {
             console.error("Błąd zapisu konta hodowcy:", err);
             let msg = err.message || 'Nieznany błąd';
-            if (err.code === 'auth/email-already-in-use') msg = 'Ten adres e-mail jest już zarejestrowany w systemie.';
+            if (err.code === 'auth/email-already-in-use') msg = 'Ten adres e-mail jest już zajęty w bazie logowania Firebase.';
             else if (err.code === 'auth/invalid-email') msg = 'Nieprawidłowy format adresu e-mail.';
             else if (err.code === 'auth/weak-password') msg = 'Hasło jest zbyt słabe (wymagane min. 6 znaków).';
             alert("❌ Błąd: " + msg);
