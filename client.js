@@ -186,8 +186,14 @@ auth.onAuthStateChanged(async (user) => {
                 }
             }
 
-            // ✅ SCENARIUSZ B: Zwykłe logowanie (Prawdziwy Klient)
+           // ✅ SCENARIUSZ B: Zwykłe logowanie (Prawdziwy Klient)
             if (myRole === 'klient') {
+                if (!myProfile.Email && user.email) {
+                    db.collection('konfiguracja').doc(myProfileSnap.docs[0].id).update({
+                        Email: user.email,
+                        email: user.email
+                    }).catch(() => {});
+                }
                 currentUser = { id: myProfileSnap.docs[0].id, ...myProfile, uid: user.uid };
                 initApp();
             } else {
