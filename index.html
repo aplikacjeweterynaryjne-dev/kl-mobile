@@ -35551,9 +35551,13 @@ async function usunSzczepienie(docId) {
             <strong id="licStatExpiring">0</strong>
             <span>Wygasają (&le; 14 dni)</span>
         </div>
-        <div class="lic-stat-card" style="border-bottom-color: #c0392b;">
+     <div class="lic-stat-card" style="border-bottom-color: #c0392b;">
             <strong id="licStatExpired">0</strong>
             <span>Wygasłe / Nieopłacone</span>
+        </div>
+        <div class="lic-stat-card" style="border-bottom-color: #34495e;">
+            <strong id="licStatBlocked">0</strong>
+            <span>Zablokowane</span>
         </div>
     </div>
 
@@ -35568,11 +35572,12 @@ async function usunSzczepienie(docId) {
 
     <div class="archive-filter-controls" style="margin-bottom: 15px;">
         <input type="search" id="licSearchInput" placeholder="🔍 Szukaj: nazwisko, nr stada, e-mail, tel...">
-        <select id="licStatusFilter">
+<select id="licStatusFilter">
             <option value="ALL">Wszystkie statusy</option>
             <option value="OK">Aktywne / Opłacone</option>
             <option value="WARN">Wygasające (&le;14 dni) / Próbne / Oczekujące</option>
             <option value="EXPIRED">Wygasłe / Nieopłacone</option>
+            <option value="BLOCKED">🔒 Zablokowane konta</option>
             <option value="UNSET">Brak ustawionej licencji</option>
         </select>
         <select id="licAdminClinicFilter" style="display: none;">
@@ -35707,7 +35712,16 @@ async function usunSzczepienie(docId) {
                 </select>
             </div>
         </div>
-
+<div id="faBlockAccountBox" style="display: none; background: #fff5f5; border: 1px solid #f5b7b1; border-radius: 8px; padding: 11px 12px; margin-top: 10px;">
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 800; color: #c0392b; margin: 0; cursor: pointer;">
+                <input type="checkbox" id="faBlockedCheckbox" style="width: 18px; height: 18px; accent-color: #c0392b;">
+                🔒 Zablokuj dostęp klienta do Panelu Hodowcy
+            </label>
+            <div id="faBlockedReasonWrap" style="display: none; margin-top: 8px;">
+                <label style="font-size: 12.5px; color: #922b21;">Powód blokady (widoczny dla klienta):</label>
+                <input type="text" id="faBlockedReasonInput" autocomplete="off" placeholder="np. Wygasła licencja / brak płatności" style="font-size: 14px; background: #fff;">
+            </div>
+        </div>
         <div class="form-actions" style="margin-top: 16px; justify-content: space-between;">
             <button type="button" class="btn ghost" id="faCancelBtn">Anuluj</button>
             <button type="button" class="btn primary" id="faSaveBtn" style="font-size: 16px; padding: 10px 22px; font-weight: 800;">💾 Zapisz konto</button>
@@ -35890,16 +35904,19 @@ document.addEventListener('DOMContentLoaded', () => {
     let clinicsDirectoryMap = new Map(); // clinicId -> nazwa lecznicy
     let herdCountsByUid = new Map();
 
-    function classifyLicenseState(farmer) {
+ function classifyLicenseState(farmer) {
         const validUntil = farmer.licencjaWaznaDo || '';
         const payStatus = farmer.statusPlatnosci || '';
-        if (!validUntil && !payStatus) return { code: 'UNSET', daysLeft: null, badgeClass: 'neutral' };
-
         const todayISO = getTodayISO();
         let daysLeft = null;
         if (validUntil) {
             daysLeft = Math.floor((new Date(validUntil) - new Date(todayISO)) / 86400000);
         }
+
+        if (farmer.kontoZablokowane === true) {
+            return { code: 'BLOCKED', daysLeft, badgeClass: 'expired' };
+        }
+        if (!validUntil && !payStatus) return { code: 'UNSET', daysLeft: null, badgeClass: 'neutral' };
 
         if ((daysLeft !== null && daysLeft < 0) || payStatus === 'Nieopłacone') {
             return { code: 'EXPIRED', daysLeft, badgeClass: 'expired' };
@@ -35992,7 +36009,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function renderCentrumLicencjiTable() {
+function renderCentrumLicencjiTable() {
         const tbody = document.getElementById('licFarmersTableBody');
         if (!tbody || !currentUserProfile) return;
 
@@ -36001,9 +36018,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const statusFilter = document.getElementById('licStatusFilter')?.value || 'ALL';
         const clinicFilter = document.getElementById('licAdminClinicFilter')?.value || 'ALL';
 
-        let cntAll = 0, cntOk = 0, cntWarn = 0, cntExp = 0;
+        let cntAll = 0, cntOk = 0, cntWarn = 0, cntExp = 0, cntBlocked = 0;
 
-        // Najpierw przeliczamy statystyki z uwzględnieniem ew. filtra lecznicy u admina
         const baseList = farmersAccountsCache.filter(f => {
             if (isAdmin && clinicFilter !== 'ALL') {
                 const cId = (f['ID lecznicy'] || '').trim();
@@ -36016,7 +36032,8 @@ document.addEventListener('DOMContentLoaded', () => {
         baseList.forEach(f => {
             cntAll++;
             const st = classifyLicenseState(f);
-            if (st.code === 'OK') cntOk++;
+            if (st.code === 'BLOCKED') cntBlocked++;
+            else if (st.code === 'OK') cntOk++;
             else if (st.code === 'WARN') cntWarn++;
             else if (st.code === 'EXPIRED') cntExp++;
         });
@@ -36025,6 +36042,8 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('licStatActive').textContent = cntOk;
         document.getElementById('licStatExpiring').textContent = cntWarn;
         document.getElementById('licStatExpired').textContent = cntExp;
+        const blockedStatEl = document.getElementById('licStatBlocked');
+        if (blockedStatEl) blockedStatEl.textContent = cntBlocked;
 
         const filtered = baseList.filter(f => {
             const st = classifyLicenseState(f);
@@ -36032,7 +36051,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (searchQ) {
                 const hay = [
                     f.Imie, f.Nazwisko, f.numer_gospodarstwa,
-                    f.Email, f.email, f.Telefon, f['Nr telefonu'], f['ID lecznicy']
+                    f.Email, f.email, f.Telefon, f['Nr telefonu'], f['ID lecznicy'], f.powodBlokady
                 ].filter(Boolean).join(' ').toLowerCase();
                 if (!hay.includes(searchQ)) return false;
             }
@@ -36053,17 +36072,25 @@ document.addEventListener('DOMContentLoaded', () => {
             const clinicLabel = clinicId ? (clinicsDirectoryMap.get(clinicId) || clinicId) : '<span style="color:#c0392b;">Nieprzypisany</span>';
             const herdCnt = f.uid && herdCountsByUid.has(f.uid) ? herdCountsByUid.get(f.uid) : 0;
 
+            const isBlocked = f.kontoZablokowane === true;
             const st = classifyLicenseState(f);
             let dateInfo = f.licencjaWaznaDo ? `<b>${formatDatePL(f.licencjaWaznaDo)}</b>` : '<span style="color:#888;">Nie ustawiono</span>';
             if (st.daysLeft !== null) {
                 if (st.daysLeft < 0) dateInfo += ` <small style="color:#c0392b; font-weight:700;">(${Math.abs(st.daysLeft)}d po terminie)</small>`;
                 else if (st.daysLeft <= 14) dateInfo += ` <small style="color:#d35400; font-weight:700;">(za ${st.daysLeft}d)</small>`;
             }
-            const payLabel = f.statusPlatnosci || 'Brak statusu';
+
+            const payLabel = isBlocked ? '🔒 Zablokowane' : (f.statusPlatnosci || 'Brak statusu');
+            const blockedDetails = isBlocked && f.powodBlokady
+                ? `<div style="font-size:11px; color:#c0392b; margin-top:2px;">Powód: ${escH(f.powodBlokady)}</div>`
+                : '';
 
             return `
-                <tr>
-                    <td><strong style="font-size:15px; color:#222;">${escH(fullName)}</strong></td>
+                <tr style="${isBlocked ? 'background-color:#fff5f5;' : ''}">
+                    <td>
+                        <strong style="font-size:15px; color:${isBlocked ? '#c0392b' : '#222'};">${escH(fullName)}</strong>
+                        ${blockedDetails}
+                    </td>
                     <td><span style="font-family:monospace; font-weight:700; color:#1b5e20;">${escH(farmNr)}</span></td>
                     <td style="font-size:12.5px; line-height:1.35;">
                         ${phoneStr ? `📞 ${escH(phoneStr)}<br>` : ''}
@@ -36072,12 +36099,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     ${isAdmin ? `<td style="font-size:12.5px;">${clinicLabel}</td>` : ''}
                     <td style="text-align:center; font-weight:800; color:#2980b9;">🐄 ${herdCnt}</td>
                     <td>${dateInfo}</td>
-                    <td><span class="lic-badge ${st.badgeClass}">${escH(payLabel)}</span></td>
+                    <td><span class="lic-badge ${st.badgeClass}" style="${isBlocked ? 'background:#c0392b; color:#fff; border-color:#922b21;' : ''}">${escH(payLabel)}</span></td>
                     <td class="col-akcje" style="white-space:nowrap;">
                         ${f.uid ? `<button type="button" class="btn small" style="background:#8e44ad; color:#fff; border:none; font-weight:700;" onclick="openFarmerPanelFromHub('${escH(f.docId)}')" title="Otwórz Panel Hodowcy">📱 Panel</button>` : ''}
                         <button type="button" class="btn small" style="background:#e8f5e9; color:#1b5e20; border-color:#81c784; font-weight:700;" onclick="quickExtendFarmerLicenseYear('${escH(f.docId)}')" title="Przedłuż licencję o +1 rok i oznacz jako Opłacone">+1 rok</button>
+                        <button type="button" class="btn small" style="${isBlocked ? 'background:#27ae60; color:#fff; border-color:#1e8449;' : 'background:#fff3e0; color:#d35400; border-color:#ffb74d;'} font-weight:700;" onclick="toggleFarmerAccountBlock('${escH(f.docId)}')" title="${isBlocked ? 'Odblokuj konto klienta' : 'Zablokuj dostęp klienta'}">${isBlocked ? '🔓 Odblokuj' : '🔒'}</button>
                         <button type="button" class="btn small" onclick="openEditFarmerAccountModal('${escH(f.docId)}')" title="Edytuj dane i licencję">✏️</button>
-                        <button type="button" class="btn warn small" onclick="deleteFarmerAccountFromHub('${escH(f.docId)}')" title="Usuń konto hodowcy i stado">🗑️</button>
+                        ${isAdmin ? `<button type="button" class="btn warn small" onclick="deleteFarmerAccountFromHub('${escH(f.docId)}')" title="Usuń trwale konto hodowcy i stado (tylko Administrator)">🗑️</button>` : ''}
                     </td>
                 </tr>
             `;
@@ -36096,6 +36124,50 @@ document.addEventListener('DOMContentLoaded', () => {
         openClientPanelInOverlay(f.uid, null, label);
     };
 
+    window.toggleFarmerAccountBlock = async function(docId) {
+        const f = farmersAccountsCache.find(x => x.docId === docId);
+        if (!f) return;
+        const fullName = `${f.Imie || ''} ${f.Nazwisko || ''}`.trim();
+
+        if (f.kontoZablokowane === true) {
+            if (!confirm(`🔓 Odblokować dostęp do Panelu Hodowcy dla klienta: ${fullName}?`)) return;
+            try {
+                await db.collection('konfiguracja').doc(docId).update({
+                    kontoZablokowane: false,
+                    powodBlokady: ''
+                });
+                f.kontoZablokowane = false;
+                f.powodBlokady = '';
+                renderCentrumLicencjiTable();
+                if (typeof showToast === 'function') showToast(`Odblokowano konto: ${fullName}`, 'success');
+            } catch (err) {
+                alert("Błąd odblokowywania konta: " + err.message);
+            }
+        } else {
+            const reason = prompt(
+                `🔒 BLOKADA KONTA HODOWCY: ${fullName}\n\n` +
+                `Klient nie będzie mógł wejść do swojego Panelu Hodowcy (stado i historia NIE zostaną usunięte i wrócą po odblokowaniu).\n\n` +
+                `Podaj opcjonalny powód blokady widoczny dla klienta (lub zostaw puste) i kliknij OK:`,
+                f.powodBlokady || 'Wygasła licencja / brak płatności'
+            );
+            if (reason === null) return; // Kliknięto Anuluj
+
+            try {
+                const cleanReason = reason.trim();
+                await db.collection('konfiguracja').doc(docId).update({
+                    kontoZablokowane: true,
+                    powodBlokady: cleanReason
+                });
+                f.kontoZablokowane = true;
+                f.powodBlokady = cleanReason;
+                renderCentrumLicencjiTable();
+                if (typeof showToast === 'function') showToast(`Zablokowano konto: ${fullName}`, 'info');
+            } catch (err) {
+                alert("Błąd blokowania konta: " + err.message);
+            }
+        }
+    };
+
     window.quickExtendFarmerLicenseYear = async function(docId) {
         const f = farmersAccountsCache.find(x => x.docId === docId);
         if (!f) return;
@@ -36109,15 +36181,20 @@ document.addEventListener('DOMContentLoaded', () => {
         base.setFullYear(base.getFullYear() + 1);
         const newISO = `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`;
 
-        if (!confirm(`Przedłużyć licencję dla ${f.Imie || ''} ${f.Nazwisko || ''} do ${formatDatePL(newISO)} ze statusem „Opłacone”?`)) return;
+        const unlockNote = f.kontoZablokowane ? ' (oraz automatycznie ODBLOKOWAĆ konto)' : '';
+        if (!confirm(`Przedłużyć licencję dla ${f.Imie || ''} ${f.Nazwisko || ''} do ${formatDatePL(newISO)} ze statusem „Opłacone”${unlockNote}?`)) return;
 
         try {
             await db.collection('konfiguracja').doc(docId).update({
                 licencjaWaznaDo: newISO,
-                statusPlatnosci: 'Opłacone'
+                statusPlatnosci: 'Opłacone',
+                kontoZablokowane: false,
+                powodBlokady: ''
             });
             f.licencjaWaznaDo = newISO;
             f.statusPlatnosci = 'Opłacone';
+            f.kontoZablokowane = false;
+            f.powodBlokady = '';
             renderCentrumLicencjiTable();
             if (typeof showToast === 'function') showToast(`Przedłużono licencję do ${formatDatePL(newISO)}!`, 'success');
         } catch (err) {
@@ -36196,7 +36273,11 @@ const changeLoginCb = document.getElementById('faChangeLoginCheckbox');
             alert("Nie udało się wysłać linku: " + (err.message || err));
         }
     });
-
+const faBlockedCb = document.getElementById('faBlockedCheckbox');
+    const faBlockedReasonWrap = document.getElementById('faBlockedReasonWrap');
+    faBlockedCb?.addEventListener('change', () => {
+        if (faBlockedReasonWrap) faBlockedReasonWrap.style.display = faBlockedCb.checked ? 'block' : 'none';
+    });
     document.getElementById('btnAddFarmerAccount')?.addEventListener('click', async () => {
         if (!currentUserProfile) return;
         const isAdmin = currentUserProfile.Rola === 'administrator';
@@ -36233,7 +36314,10 @@ const changeLoginCb = document.getElementById('faChangeLoginCheckbox');
         document.getElementById('faLicValidUntil').value = '';
         shiftFaLicenseMonths(12);
         document.getElementById('faPaymentStatus').value = 'Opłacone';
-
+if (document.getElementById('faBlockAccountBox')) document.getElementById('faBlockAccountBox').style.display = 'none';
+        if (faBlockedCb) faBlockedCb.checked = false;
+        if (faBlockedReasonWrap) faBlockedReasonWrap.style.display = 'none';
+        if (document.getElementById('faBlockedReasonInput')) document.getElementById('faBlockedReasonInput').value = '';
         faModal.style.display = 'flex';
     });
 
@@ -36270,7 +36354,10 @@ const changeLoginCb = document.getElementById('faChangeLoginCheckbox');
         }
         document.getElementById('faLicValidUntil').value = f.licencjaWaznaDo || '';
         document.getElementById('faPaymentStatus').value = f.statusPlatnosci || 'Opłacone';
-
+if (document.getElementById('faBlockAccountBox')) document.getElementById('faBlockAccountBox').style.display = 'block';
+        if (faBlockedCb) faBlockedCb.checked = Boolean(f.kontoZablokowane);
+        if (faBlockedReasonWrap) faBlockedReasonWrap.style.display = f.kontoZablokowane ? 'block' : 'none';
+        if (document.getElementById('faBlockedReasonInput')) document.getElementById('faBlockedReasonInput').value = f.powodBlokady || '';
         faModal.style.display = 'flex';
     };
 
@@ -36332,14 +36419,16 @@ const changeLoginCb = document.getElementById('faChangeLoginCheckbox');
 
         try {
             if (docId) {
-                // TRYB EDYCJI ISTNIEJĄCEGO KONTA (+ EWENTUALNA ZMIANA LOGINU Z MIGRACJĄ DANYCH)
+              // TRYB EDYCJI ISTNIEJĄCEGO KONTA (+ EWENTUALNA ZMIANA LOGINU Z MIGRACJĄ DANYCH)
                 const updatePayload = {
                     Imie: imie,
                     Nazwisko: nazwisko,
                     numer_gospodarstwa: nrGosp,
                     Telefon: tel,
                     licencjaWaznaDo: licDate,
-                    statusPlatnosci: payStatus
+                    statusPlatnosci: payStatus,
+                    kontoZablokowane: Boolean(faBlockedCb && faBlockedCb.checked),
+                    powodBlokady: (faBlockedCb && faBlockedCb.checked) ? (document.getElementById('faBlockedReasonInput')?.value || '').trim() : ''
                 };
                 if (email) {
                     updatePayload.Email = email;
@@ -36450,6 +36539,9 @@ const changeLoginCb = document.getElementById('faChangeLoginCheckbox');
     });
 
     window.deleteFarmerAccountFromHub = async function(docId) {
+        if (!currentUserProfile || currentUserProfile.Rola !== 'administrator') {
+            return alert("⛔ Brak uprawnień! Trwałe usuwanie kont hodowców jest dostępne wyłącznie dla Administratora. Możesz zablokować konto klienta przyciskiem 🔒.");
+        }
         const f = farmersAccountsCache.find(x => x.docId === docId);
         if (!f) return;
 
