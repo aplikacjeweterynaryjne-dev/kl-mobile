@@ -5177,8 +5177,79 @@ document.addEventListener('DOMContentLoaded', () => {
     }, true);
 });
 // =====================================================================
-// ✅ MODUŁ: WAŻNOŚĆ LICENCJI I STATUS PŁATNOŚCI (WETERYNARZ / ADMIN + KLIENT)
+// ✅ MODUŁ: LICENCJE, PŁATNOŚCI ORAZ BLOKADA KONTA KLIENTA
 // =====================================================================
+
+let clientLockUnsubscribe = null;
+
+function showClientBlockedOverlay(reasonText = '') {
+    // Ukryj zawartość aplikacji, jeśli była wcześniej otwarta
+    document.querySelectorAll('.section, .modal').forEach(el => { el.style.display = 'none'; });
+
+    let overlay = document.getElementById('clientAccountBlockedOverlay');
+    if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'clientAccountBlockedOverlay';
+        overlay.style.cssText = 'position:fixed; inset:0; z-index:2147483647; background:#f4f7f6; display:flex; align-items:center; justify-content:center; padding:20px; box-sizing:border-box; font-family:inherit;';
+        document.body.appendChild(overlay);
+    }
+
+    const safeReason = String(reasonText || '').replace(/</g, '&lt;').replace(/>/g, '&gt;').trim();
+
+    overlay.innerHTML = `
+        <div style="background:#fff; max-width:400px; width:100%; border-radius:16px; padding:28px 22px; text-align:center; box-shadow:0 10px 30px rgba(0,0,0,0.12); border-top:6px solid #c0392b;">
+            <div style="font-size:52px; line-height:1; margin-bottom:12px;">🔒</div>
+            <h2 style="margin:0 0 10px 0; color:#c0392b; font-size:21px; font-weight:900;">Konto zostało zablokowane</h2>
+            <p style="margin:0 0 14px 0; color:#444; font-size:14.5px; line-height:1.5;">
+                Dostęp do Twojego Panelu Hodowcy został tymczasowo wstrzymany przez lecznicę weterynaryjną.
+            </p>
+            ${safeReason ? `
+                <div style="background:#fff5f5; border:1px solid #f5b7b1; color:#922b21; padding:10px 12px; border-radius:10px; font-size:13.5px; font-weight:700; margin-bottom:16px;">
+                    Powód: ${safeReason}
+                </div>
+            ` : ''}
+            <p style="margin:0 0 20px 0; color:#666; font-size:13px; line-height:1.45;">
+                Skontaktuj się ze swoim lekarzem weterynarii w celu odblokowania konta. Twoje dane oraz historia stada są bezpieczne.
+            </p>
+            <button type="button" id="blockedLogoutBtn" style="width:100%; padding:13px; border:none; border-radius:10px; background:#c0392b; color:#fff; font-size:15px; font-weight:800; cursor:pointer;">
+                🚪 Wyloguj się
+            </button>
+        </div>
+    `;
+
+    document.getElementById('blockedLogoutBtn')?.addEventListener('click', async () => {
+        if (clientLockUnsubscribe) { clientLockUnsubscribe(); clientLockUnsubscribe = null; }
+        await auth.signOut();
+        window.location.href = 'index.html';
+    });
+}
+
+function watchClientAccountLockState(docId, wasBlockedInitially) {
+    if (!docId) return;
+    if (clientLockUnsubscribe) clientLockUnsubscribe();
+
+    let lockedNow = Boolean(wasBlockedInitially);
+    clientLockUnsubscribe = db.collection('konfiguracja').doc(docId).onSnapshot(snap => {
+        if (!snap.exists) return;
+        const d = snap.data();
+        if (currentUser) {
+            currentUser.licencjaWaznaDo = d.licencjaWaznaDo || '';
+            currentUser.statusPlatnosci = d.statusPlatnosci || '';
+            currentUser.kontoZablokowane = Boolean(d.kontoZablokowane);
+            currentUser.powodBlokady = d.powodBlokady || '';
+        }
+
+        if (d.kontoZablokowane === true) {
+            lockedNow = true;
+            showClientBlockedOverlay(d.powodBlokady);
+        } else if (lockedNow && !d.kontoZablokowane) {
+            // Lekarz właśnie odblokował konto -> automatycznie przeładuj panel klienta
+            window.location.reload();
+        } else {
+            renderLicenseBanner();
+        }
+    }, err => console.warn("Nasłuch licencji:", err));
+}
 
 function canManageClientLicense() {
     return ['administrator', 'właściciel', 'pracownik'].includes(window.viewerRole);
@@ -5202,8 +5273,9 @@ function renderLicenseBanner() {
 
     const validUntil = currentUser.licencjaWaznaDo || '';
     const payStatus = currentUser.statusPlatnosci || '';
+    const isBlocked = currentUser.kontoZablokowane === true;
 
-    if (!validUntil && !payStatus) {
+    if (!validUntil && !payStatus && !isBlocked) {
         if (canEdit) {
             box.style.display = 'flex';
             box.style.borderLeftColor = '#7f8c8d';
@@ -5228,7 +5300,7 @@ function renderLicenseBanner() {
     let bgColor = '#ffffff';
     let statusBadgeBg = '#e8f5e9';
 
-    if ((validUntil && daysLeft < 0) || payStatus === 'Nieopłacone') {
+    if (isBlocked || (validUntil && daysLeft < 0) || payStatus === 'Nieopłacone') {
         accentColor = '#c0392b';
         bgColor = '#fff5f5';
         statusBadgeBg = '#fdecea';
@@ -5244,25 +5316,68 @@ function renderLicenseBanner() {
 
     const dateLabel = validUntil ? `<b>${formatLicenseDatePL(validUntil)}</b>` : '<b>Bezterminowo</b>';
     const statusLabel = payStatus || 'Brak statusu';
+    const blockedBannerLine = isBlocked
+        ? `<div style="margin-bottom:4px;"><span style="display:inline-block; background:#c0392b; color:#fff; padding:2px 8px; border-radius:6px; font-weight:800; font-size:12px;">🔒 KONTO KLIENTA ZABLOKOWANE</span>${currentUser.powodBlokady ? ` <small style="color:#922b21; font-weight:700;">(${currentUser.powodBlokady})</small>` : ''}</div>`
+        : '';
 
     content.innerHTML = `
+        ${blockedBannerLine}
         <div>🛡️ Aplikacja ważna do: ${dateLabel}</div>
         <div style="margin-top:3px;">Status płatności: <span style="display:inline-block; background:${statusBadgeBg}; color:${accentColor}; padding:1px 8px; border-radius:6px; font-weight:800; font-size:12px;">${statusLabel}</span></div>
     `;
 }
 
+function ensureLockControlsInLicenseModal() {
+    const modal = document.getElementById('licenseEditModal');
+    if (!modal || document.getElementById('licModalBlockWrap')) return;
+    const statusSelect = document.getElementById('licPaymentStatusSelect');
+    const targetParent = statusSelect?.closest('.form-row');
+    if (!targetParent) return;
+
+    const wrap = document.createElement('div');
+    wrap.id = 'licModalBlockWrap';
+    wrap.style.cssText = 'margin-top:12px; padding:10px; border-radius:8px; background:#fff5f5; border:1px solid #f5b7b1;';
+    wrap.innerHTML = `
+        <label style="display:flex; align-items:center; gap:8px; font-weight:800; color:#c0392b; font-size:13.5px; cursor:pointer; margin:0;">
+            <input type="checkbox" id="licModalBlockedCb" style="width:18px; height:18px; accent-color:#c0392b;">
+            🔒 Zablokuj konto klienta
+        </label>
+        <input type="text" id="licModalBlockReason" placeholder="Powód blokady (opcjonalnie)..." style="display:none; width:100%; margin-top:8px; padding:7px 9px; font-size:13px; border:1px solid #e6b0aa; border-radius:6px; box-sizing:border-box; background:#fff;">
+    `;
+    targetParent.insertAdjacentElement('afterend', wrap);
+
+    const cb = wrap.querySelector('#licModalBlockedCb');
+    const reasonInp = wrap.querySelector('#licModalBlockReason');
+    cb.addEventListener('change', () => {
+        reasonInp.style.display = cb.checked ? 'block' : 'none';
+    });
+}
+
 function openLicenseEditModal() {
     if (!canManageClientLicense()) return;
+    ensureLockControlsInLicenseModal();
+
     const dateInp = document.getElementById('licValidUntilInput');
     const statusSel = document.getElementById('licPaymentStatusSelect');
+    const blockCb = document.getElementById('licModalBlockedCb');
+    const reasonInp = document.getElementById('licModalBlockReason');
+
     if (dateInp) dateInp.value = currentUser.licencjaWaznaDo || '';
     if (statusSel) statusSel.value = currentUser.statusPlatnosci || 'Opłacone';
+    if (blockCb) blockCb.checked = Boolean(currentUser.kontoZablokowane);
+    if (reasonInp) {
+        reasonInp.value = currentUser.powodBlokady || '';
+        reasonInp.style.display = currentUser.kontoZablokowane ? 'block' : 'none';
+    }
+
     document.getElementById('licenseEditModal').style.display = 'flex';
 }
 
 function shiftLicenseDateMonths(monthsToAdd) {
     const dateInp = document.getElementById('licValidUntilInput');
     const statusSel = document.getElementById('licPaymentStatusSelect');
+    const blockCb = document.getElementById('licModalBlockedCb');
+    const reasonInp = document.getElementById('licModalBlockReason');
     if (!dateInp) return;
 
     const now = new Date();
@@ -5279,23 +5394,31 @@ function shiftLicenseDateMonths(monthsToAdd) {
     const dd = String(baseDate.getDate()).padStart(2, '0');
     dateInp.value = `${yyyy}-${mm}-${dd}`;
     if (statusSel) statusSel.value = 'Opłacone';
+    if (blockCb) blockCb.checked = false;
+    if (reasonInp) reasonInp.style.display = 'none';
 }
 
 async function saveClientLicenseData() {
     if (!canManageClientLicense() || !currentUser || !currentUser.id) return;
     const validUntil = document.getElementById('licValidUntilInput')?.value || '';
     const payStatus = document.getElementById('licPaymentStatusSelect')?.value || 'Opłacone';
+    const isBlocked = Boolean(document.getElementById('licModalBlockedCb')?.checked);
+    const blockReason = isBlocked ? (document.getElementById('licModalBlockReason')?.value || '').trim() : '';
 
     try {
         await db.collection('konfiguracja').doc(currentUser.id).update({
             licencjaWaznaDo: validUntil,
-            statusPlatnosci: payStatus
+            statusPlatnosci: payStatus,
+            kontoZablokowane: isBlocked,
+            powodBlokady: blockReason
         });
         currentUser.licencjaWaznaDo = validUntil;
         currentUser.statusPlatnosci = payStatus;
+        currentUser.kontoZablokowane = isBlocked;
+        currentUser.powodBlokady = blockReason;
         renderLicenseBanner();
         closeModal('licenseEditModal');
-        showToast("Zapisano dane licencji klienta!", "success");
+        showToast(isBlocked ? "Zapisano i zablokowano konto klienta!" : "Zapisano dane licencji klienta!", "success");
     } catch (err) {
         console.error("Błąd zapisu licencji:", err);
         alert("Błąd zapisu licencji: " + err.message);
