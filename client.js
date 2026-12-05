@@ -5424,3 +5424,1332 @@ async function saveClientLicenseData() {
         alert("Błąd zapisu licencji: " + err.message);
     }
 }
+// =========================================================================
+// ✅ MODUŁ: NR SIEDZIBY STADA, SZYBKA EDYCJA CAŁEGO STADA ORAZ PASZPORT BYDŁA
+// =========================================================================
+
+const ARIMR_BREED_NAMES = {
+    'HO': 'Polska Holsztyńsko-Fryzyjska (HO)',
+    'RW': 'Polska Holsztyńsko-Fryzyjska odm. czerwono-biała (RW)',
+    'PHF': 'Polska Holsztyńsko-Fryzyjska (PHF)',
+    'MM': 'Mieszaniec mięsny (MM)',
+    'MS': 'Mieszaniec ogólnoużytkowy (MS)',
+    'SM': 'Simentalska (SM)',
+    'LM': 'Limousine (LM)',
+    'CH': 'Charolaise (CH)',
+    'AN': 'Angus (AN)',
+    'HH': 'Hereford (HH)',
+    'BB': 'Belgijska Biało-Błękitna (BB)',
+    'BD': 'Blonde d\'Aquitaine (BD)',
+    'PI': 'Piemontese (PI)',
+    'SL': 'Salers (SL)',
+    'MO': 'Montbeliarde (MO)',
+    'JE': 'Jersey (JE)',
+    'BS': 'Brown Swiss (BS)',
+    'NR': 'Norweska Czerwona (NR)',
+    'RP': 'Polska Czerwona (RP)',
+    'ZB': 'Polska Czarno-Biała (ZB)',
+    'BG': 'Białogrzbieta (BG)'
+};
+
+function escHtmlSafe(val) {
+    return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function isoToPLDate(isoStr) {
+    if (!isoStr) return '';
+    const m = String(isoStr).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) return `${m[3]}.${m[2]}.${m[1]}`;
+    return String(isoStr).trim();
+}
+
+function getDefaultUserHerdNumber() {
+    if (currentUser && currentUser.numer_gospodarstwa) {
+        const first = String(currentUser.numer_gospodarstwa).split(',')[0].trim();
+        if (first) return first.toUpperCase();
+    }
+    const fromExisting = (myHerd || []).find(a => a.herdNumber && String(a.herdNumber).trim());
+    return fromExisting ? String(fromExisting.herdNumber).trim().toUpperCase() : '';
+}
+
+function refreshHerdNumberDatalist() {
+    const dl = document.getElementById('herdNumberList');
+    if (!dl) return;
+    const nums = new Set();
+    if (currentUser && currentUser.numer_gospodarstwa) {
+        String(currentUser.numer_gospodarstwa).split(',').forEach(s => {
+            const clean = s.trim().toUpperCase();
+            if (clean) nums.add(clean);
+        });
+    }
+    (myHerd || []).forEach(a => {
+        if (a.herdNumber) {
+            const clean = String(a.herdNumber).trim().toUpperCase();
+            if (clean) nums.add(clean);
+        }
+    });
+    dl.innerHTML = '';
+    nums.forEach(n => {
+        const opt = document.createElement('option');
+        opt.value = n;
+        dl.appendChild(opt);
+    });
+}
+
+// --- 1. INTEGRACJA Z ISTNIEJĄCYMI FUNKCJAMI KARTY I DODAWANIA SZTUKI ---
+
+// Aktualizacja listy podpowiedzi numerów siedzib stada
+if (typeof populateLists === 'function') {
+    const _basePopulateLists = populateLists;
+    populateLists = function () {
+        const res = _basePopulateLists.apply(this, arguments);
+        refreshHerdNumberDatalist();
+        return res;
+    };
+}
+
+// Domyślne podpowiedzenie numeru siedziby stada przy otwieraniu "Dodaj Zwierzę"
+if (typeof openAnimalModal === 'function') {
+    const _baseOpenAnimalModalForHerd = openAnimalModal;
+    openAnimalModal = function () {
+        const res = _baseOpenAnimalModalForHerd.apply(this, arguments);
+        refreshHerdNumberDatalist();
+        const herdInp = document.getElementById('inpHerdNumber');
+        const breedInp = document.getElementById('inpBreed');
+        if (herdInp) herdInp.value = getDefaultUserHerdNumber();
+        if (breedInp) breedInp.value = '';
+        return res;
+    };
+}
+
+// Przechwycenie pól Nr Siedziby Stada i Rasy podczas dodawania pojedynczej sztuki (100% zgodne z offline)
+let _stagedNewAnimalFields = null;
+document.addEventListener('DOMContentLoaded', () => {
+    const af = document.getElementById('animalForm');
+    if (af) {
+        af.addEventListener('submit', () => {
+            _stagedNewAnimalFields = {
+                herdNumber: (document.getElementById('inpHerdNumber')?.value || '').trim().toUpperCase(),
+                breed: (document.getElementById('inpBreed')?.value || '').trim().toUpperCase()
+            };
+        }, true);
+    }
+});
+
+if (typeof firebase !== 'undefined' && firebase.firestore) {
+    const _origFirestoreAdd = firebase.firestore.CollectionReference.prototype.add;
+    firebase.firestore.CollectionReference.prototype.add = function (data) {
+        if (this.id === 'animals' && _stagedNewAnimalFields && data && typeof data === 'object') {
+            data.herdNumber = _stagedNewAnimalFields.herdNumber || '';
+            data.breed = _stagedNewAnimalFields.breed || '';
+            _stagedNewAnimalFields = null;
+        }
+        return _origFirestoreAdd.call(this, data);
+    };
+}
+
+// Wyświetlanie Nr Siedziby Stada i Rasy w Karcie Zwierzęcia (#viewMode i #editMode)
+if (typeof openAnimalCard === 'function') {
+    const _baseOpenAnimalCardForHerd = openAnimalCard;
+    openAnimalCard = async function (id) {
+        await _baseOpenAnimalCardForHerd.apply(this, arguments);
+        const animal = (myHerd || []).find(a => a.id === id);
+        if (!animal) return;
+
+        refreshHerdNumberDatalist();
+
+        const cardHerdEl = document.getElementById('cardHerdNumber');
+        if (cardHerdEl) {
+            cardHerdEl.textContent = animal.herdNumber || 'Brak danych';
+            cardHerdEl.style.color = animal.herdNumber ? '#1565c0' : '#888';
+        }
+
+        const cardBreedEl = document.getElementById('cardBreedBadge');
+        if (cardBreedEl) {
+            cardBreedEl.textContent = animal.breed ? `• Rasa: ${animal.breed}` : '';
+        }
+
+        const editHerdEl = document.getElementById('editHerdNumber');
+        if (editHerdEl) editHerdEl.value = animal.herdNumber || '';
+
+        const editBreedEl = document.getElementById('editBreed');
+        if (editBreedEl) editBreedEl.value = animal.breed || '';
+    };
+}
+
+// Zapis Nr Siedziby Stada i Rasy w Edycji Karty Zwierzęcia
+if (typeof saveAnimalChanges === 'function') {
+    const _baseSaveAnimalChangesForHerd = saveAnimalChanges;
+    saveAnimalChanges = function () {
+        if (currentEditingAnimalId) {
+            const herdVal = (document.getElementById('editHerdNumber')?.value || '').trim().toUpperCase();
+            const breedVal = (document.getElementById('editBreed')?.value || '').trim().toUpperCase();
+
+            const localRef = (myHerd || []).find(a => a.id === currentEditingAnimalId);
+            if (localRef) {
+                localRef.herdNumber = herdVal;
+                localRef.breed = breedVal;
+            }
+            db.collection('animals').doc(currentEditingAnimalId).update({
+                herdNumber: herdVal,
+                breed: breedVal
+            }).catch(err => console.error("Błąd zapisu nr siedziby/rasy:", err));
+        }
+        return _baseSaveAnimalChangesForHerd.apply(this, arguments);
+    };
+}
+
+// Uwzględnienie Nr Siedziby Stada na wydruku listy stada (🖨️ Drukuj)
+printHerdList = function () {
+    if (!window.currentVisibleHerd || window.currentVisibleHerd.length === 0) {
+        alert("Brak zwierząt do wydruku. Zmień filtry.");
+        return;
+    }
+
+    let rowsHTML = '';
+    window.currentVisibleHerd.forEach((a, index) => {
+        const typ = (a.type || '').toUpperCase();
+        const dob = a.dob ? new Date(a.dob).toLocaleDateString('pl-PL') : '-';
+        const herdNum = a.herdNumber || '-';
+        const loc = a.location || '-';
+        const statusInfo = getDetailedStatus(a);
+
+        rowsHTML += `
+            <tr>
+                <td style="text-align:center;">${index + 1}</td>
+                <td>${escHtmlSafe(typ)}</td>
+                <td style="font-weight:bold; color:${getTagColor(a)};">${escHtmlSafe(a.tag)}</td>
+                <td style="text-align:center;">${escHtmlSafe(herdNum)}</td>
+                <td style="text-align:center;">${escHtmlSafe(dob)}</td>
+                <td>${escHtmlSafe(loc)}</td>
+                <td style="font-weight:bold; color:${statusInfo.color};">${escHtmlSafe(statusInfo.text)}</td>
+            </tr>
+        `;
+    });
+
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) { alert('Zablokowano okienko. Zezwól na wyskakujące okienka.'); return; }
+
+    printWindow.document.write(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="utf-8">
+            <title>Wydruk Stada</title>
+            <style>
+                body { font-family: Arial, sans-serif; padding: 20px; color: #333; }
+                h2 { text-align: center; margin-bottom: 5px; }
+                table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 12.5px; }
+                th, td { border: 1px solid #000; padding: 7px; text-align: left; vertical-align:middle; }
+                th { background-color: #e8f5e9; text-align:center; }
+                .print-btn { display: block; margin: 0 auto 20px; padding: 12px 24px; font-size: 16px; cursor: pointer; background: #2e7d32; color: white; border: none; border-radius: 8px; }
+                @media print { .print-btn { display: none; } body { padding: 0; } }
+            </style>
+        </head>
+        <body>
+            <button class="print-btn" onclick="window.print()">🖨️ Kliknij tutaj, aby wydrukować</button>
+            <h2>Lista Zwierząt (Stado)</h2>
+            <p style="text-align:center; color:#777; margin-top:0;">Gospodarstwo: ${escHtmlSafe(currentUser?.numer_gospodarstwa || '-')} | Stan na: ${new Date().toLocaleDateString('pl-PL')}</p>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:4%;">Lp.</th>
+                        <th style="width:9%;">Typ</th>
+                        <th style="width:18%;">Nr Kolczyka</th>
+                        <th style="width:17%;">Nr Siedziby Stada</th>
+                        <th style="width:12%;">Data Urodzenia</th>
+                        <th style="width:15%;">Lokalizacja</th>
+                        <th style="width:25%;">Status</th>
+                    </tr>
+                </thead>
+                <tbody>${rowsHTML}</tbody>
+            </table>
+        </body>
+        </html>
+    `);
+    printWindow.document.close();
+};
+
+// --- 2. ROZSZERZONY IMPORT Z EXCELA (9 KOLUMN Z NR SIEDZIBY STADA) ---
+
+addEmptyRows = function (count = 10) {
+    const tbody = document.getElementById('importTableBody');
+    if (!tbody) return;
+    const defHerd = getDefaultUserHerdNumber();
+
+    for (let i = 0; i < count; i++) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td><input type="text" class="imp-tag" placeholder="PL..."></td>
+            <td><input type="text" class="imp-herd-num" list="herdNumberList" placeholder="${escHtmlSafe(defHerd || 'PL...')}"></td>
+            <td><input type="text" class="imp-loc" placeholder="np. Obora 1"></td>
+            <td><input type="text" class="imp-mother" placeholder="PL..."></td>
+            <td><input type="text" class="imp-type" list="impTypeList" placeholder="krowa"></td>
+            <td><input type="text" class="imp-dob" placeholder="DD.MM.RRRR"></td>
+            <td><input type="text" class="imp-calv" placeholder="DD.MM.RRRR"></td>
+            <td><input type="text" class="imp-insem" placeholder="DD.MM.RRRR"></td>
+            <td><input type="text" class="imp-status" list="impStatusList" placeholder="-- automat --" onclick="this.select()"></td>
+        `;
+        tbody.appendChild(tr);
+    }
+};
+
+function fillBulkHerdNumberInImport() {
+    const val = (document.getElementById('impBulkHerdNumber')?.value || '').trim().toUpperCase();
+    if (!val) return alert("Wpisz najpierw numer siedziby stada w polu obok!");
+    const rows = document.querySelectorAll('#importTableBody tr');
+    let count = 0;
+    rows.forEach(r => {
+        const tag = r.querySelector('.imp-tag')?.value?.trim();
+        const herdInp = r.querySelector('.imp-herd-num');
+        if (tag && herdInp) {
+            herdInp.value = val;
+            count++;
+        }
+    });
+    if (count === 0) {
+        alert("Najpierw wpisz lub wklej numery kolczyków w tabeli poniżej.");
+    } else {
+        showToast(`Wpisano nr siedziby dla ${count} wierszy.`, "success");
+    }
+}
+
+processHerdImport = async function () {
+    const tbody = document.getElementById('importTableBody');
+    if (!tbody) return;
+    const rows = tbody.querySelectorAll('tr');
+
+    let hasErrors = false;
+    const allowedStatuses = ['pusta', 'do usg', 'cielna', 'zasuszona', 'wycielona < 60 dni', 'zacielona', ''];
+
+    for (const row of rows) {
+        const tagInp = row.querySelector('.imp-tag');
+        if (!tagInp) continue;
+        const tag = tagInp.value.trim();
+        if (tag.length < 3) continue;
+
+        ['.imp-dob', '.imp-calv', '.imp-insem'].forEach(sel => {
+            const inp = row.querySelector(sel);
+            if (!inp) return;
+            const dVal = inp.value.trim();
+            if (dVal && !parseDatePL(dVal)) {
+                inp.style.backgroundColor = '#ffcdd2';
+                hasErrors = true;
+            } else {
+                inp.style.backgroundColor = '';
+            }
+        });
+
+        const statusInp = row.querySelector('.imp-status');
+        if (statusInp) {
+            const statusVal = statusInp.value.trim().toLowerCase();
+            const isStatusValid = allowedStatuses.some(s => s && statusVal.includes(s)) || statusVal === '';
+            if (!isStatusValid) {
+                statusInp.style.backgroundColor = '#ffcdd2';
+                hasErrors = true;
+            } else {
+                statusInp.style.backgroundColor = '';
+            }
+        }
+    }
+
+    if (hasErrors) {
+        alert("❌ Wykryto błędy w danych!\n\nKomórki ze złym formatem daty lub nieprawidłowym statusem zostały zaznaczone na czerwono. Popraw je przed zapisem.");
+        return;
+    }
+
+    let addedCount = 0;
+    let batch = db.batch();
+    let opsInBatch = 0;
+
+    for (const row of rows) {
+        const tag = (row.querySelector('.imp-tag')?.value || '').trim();
+        if (tag.length < 3) continue;
+
+        const herdNum = (row.querySelector('.imp-herd-num')?.value || '').trim().toUpperCase();
+        const locRaw = (row.querySelector('.imp-loc')?.value || '').trim();
+        const motherRaw = (row.querySelector('.imp-mother')?.value || '').trim();
+        const typeRaw = (row.querySelector('.imp-type')?.value || '').trim().toLowerCase();
+        const dobRaw = (row.querySelector('.imp-dob')?.value || '').trim();
+        const calvRaw = (row.querySelector('.imp-calv')?.value || '').trim();
+        const insemRaw = (row.querySelector('.imp-insem')?.value || '').trim();
+        const statusRaw = (row.querySelector('.imp-status')?.value || '').trim().toLowerCase();
+
+        let animalType = 'krowa';
+        if (typeRaw.includes('jał') || typeRaw.includes('jal')) animalType = 'jalowka';
+        else if (typeRaw.includes('byk')) animalType = 'byk';
+
+        const dob = parseDatePL(dobRaw);
+        const lastCalving = animalType === 'byk' ? null : parseDatePL(calvRaw);
+        const lastInsem = animalType === 'byk' ? null : parseDatePL(insemRaw);
+
+        if (animalType === 'jalowka' && lastCalving) animalType = 'krowa';
+
+        let isPregnant = false;
+        let usgStatus = 'negative';
+        let isDriedOff = false;
+
+        if (animalType !== 'byk') {
+            if (statusRaw.includes('zasusz')) {
+                isDriedOff = true; isPregnant = true; usgStatus = 'positive';
+            } else if (statusRaw.includes('cieln') || statusRaw.includes('ciąża')) {
+                isPregnant = true; usgStatus = 'positive';
+            } else if (statusRaw.includes('usg') || statusRaw.includes('badani') || statusRaw.includes('zacielona')) {
+                usgStatus = 'pending';
+            }
+
+            if (lastInsem && !isPregnant && !isDriedOff && usgStatus === 'negative' && !statusRaw.includes('pust')) {
+                const result = calculateDetailedStatusFromDate(lastInsem);
+                isDriedOff = result.isDriedOff;
+                isPregnant = result.isPregnant;
+                usgStatus = result.usgStatus;
+            }
+        }
+
+        const animalRef = db.collection('animals').doc();
+        batch.set(animalRef, {
+            ownerUid: currentUser.uid,
+            tag: tag,
+            herdNumber: herdNum,
+            location: locRaw,
+            motherTag: motherRaw,
+            type: animalType,
+            spec: animalType === 'byk' ? 'opas' : 'mleko',
+            dob: dob,
+            lastCalving: lastCalving,
+            lastInsemination: lastInsem,
+            isPregnantConfirmed: isPregnant,
+            usgStatus: usgStatus,
+            isDriedOff: isDriedOff,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+            historyInsemination: lastInsem ? [{ date: lastInsem, bull: 'Nieznany', note: 'Import', added: new Date().toISOString() }] : [],
+            historyCalving: lastCalving ? [{ date: lastCalving, note: 'Import' }] : [],
+            lastActivityDate: new Date().toISOString().split('T')[0]
+        });
+
+        addedCount++;
+        opsInBatch++;
+        if (opsInBatch >= 400) {
+            await batch.commit();
+            batch = db.batch();
+            opsInBatch = 0;
+        }
+    }
+
+    if (opsInBatch > 0) {
+        await batch.commit();
+    }
+
+    if (addedCount > 0) {
+        alert(`Sukces! Zaimportowano ${addedCount} sztuk.`);
+        tbody.innerHTML = '';
+        addEmptyRows(20);
+        closeModal('importHerdModal');
+    } else {
+        alert("Brak danych do importu (upewnij się, że wpisałeś numery kolczyków).");
+    }
+};
+
+// --- 3. SZYBKA EDYCJA CAŁEGO STADA (TABELA WYPEŁNIONA STADEM + EDYCJA + CSV) ---
+
+let quickEditInitialSnapshots = new Map();
+
+function getStatusCodeForQuickEdit(a) {
+    if (a.type === 'byk') return 'byk';
+    if (a.isDriedOff) return 'dried';
+    if (a.isPregnantConfirmed) return 'pregnant';
+    if (a.lastInsemination && a.usgStatus !== 'negative') return 'usg';
+    return 'empty';
+}
+
+function buildQuickEditRowElement(animal, indexNum) {
+    const isNew = !animal || !animal.id;
+    const typeVal = animal?.type || 'krowa';
+    const isBull = (typeVal === 'byk');
+    const specVal = animal?.spec || (isBull ? 'opas' : 'mleko');
+    const statusCode = isNew ? 'empty' : getStatusCodeForQuickEdit(animal);
+
+    const tr = document.createElement('tr');
+    tr.dataset.animalId = isNew ? '' : animal.id;
+    tr.dataset.markedDelete = '0';
+
+    tr.innerHTML = `
+        <td style="text-align:center; background:#f9f9f9; font-weight:700; color:#666; padding:4px;">${indexNum}</td>
+        <td><input type="text" class="qe-tag" value="${escHtmlSafe(animal?.tag || '')}" placeholder="PL..." style="font-weight:700; color:#1b5e20;"></td>
+        <td><input type="text" class="qe-herd-num" list="herdNumberList" value="${escHtmlSafe(animal?.herdNumber || '')}" placeholder="PL..."></td>
+        <td><input type="text" class="qe-loc" value="${escHtmlSafe(animal?.location || '')}" placeholder="Lokalizacja"></td>
+        <td><input type="text" class="qe-breed" list="breedList" value="${escHtmlSafe(animal?.breed || '')}" placeholder="HO"></td>
+        <td><input type="text" class="qe-mother" list="tagList" value="${escHtmlSafe(animal?.motherTag || '')}" placeholder="PL..."></td>
+        <td><input type="text" class="qe-father" list="semenList" value="${escHtmlSafe(animal?.fatherSemen || '')}" placeholder="Buhaj"></td>
+        <td>
+            <select class="qe-type" onchange="handleQuickEditRowTypeChange(this)" style="width:100%; height:100%; border:none; padding:7px 4px; background:transparent; font-size:12px; font-weight:700;">
+                <option value="krowa" ${typeVal === 'krowa' ? 'selected' : ''}>Krowa</option>
+                <option value="jalowka" ${typeVal === 'jalowka' ? 'selected' : ''}>Jałówka</option>
+                <option value="byk" ${typeVal === 'byk' ? 'selected' : ''}>Byk</option>
+            </select>
+        </td>
+        <td>
+            <select class="qe-spec" style="width:100%; height:100%; border:none; padding:7px 4px; background:transparent; font-size:12px;">
+                <option value="mleko" ${specVal === 'mleko' ? 'selected' : ''}>Mleko</option>
+                <option value="opas" ${specVal === 'opas' ? 'selected' : ''}>Opas</option>
+            </select>
+        </td>
+        <td><input type="text" class="qe-dob" value="${escHtmlSafe(isoToPLDate(animal?.dob || ''))}" placeholder="DD.MM.RRRR"></td>
+        <td><input type="text" class="qe-calv" value="${escHtmlSafe(isBull ? '' : isoToPLDate(animal?.lastCalving || ''))}" placeholder="${isBull ? '---' : 'DD.MM.RRRR'}" ${isBull ? 'disabled style="background:#f2f2f2;"' : ''}></td>
+        <td><input type="text" class="qe-insem" value="${escHtmlSafe(isBull ? '' : isoToPLDate(animal?.lastInsemination || ''))}" oninput="handleQuickEditInsemInput(this)" placeholder="${isBull ? '---' : 'DD.MM.RRRR'}" ${isBull ? 'disabled style="background:#f2f2f2;"' : ''}></td>
+        <td>
+            <select class="qe-status" ${isBull ? 'disabled style="width:100%; border:none; padding:7px 4px; background:#f2f2f2; color:#888; font-size:12px;"' : 'style="width:100%; border:none; padding:7px 4px; background:transparent; font-size:12px; font-weight:700;"'}>
+                <option value="empty" ${statusCode === 'empty' ? 'selected' : ''}>⚪ Pusta</option>
+                <option value="usg" ${statusCode === 'usg' ? 'selected' : ''}>❓ Zacielona / Do USG</option>
+                <option value="pregnant" ${statusCode === 'pregnant' ? 'selected' : ''}>✅ Cielna</option>
+                <option value="dried" ${statusCode === 'dried' ? 'selected' : ''}>❄️ Zasuszona</option>
+                <option value="byk" ${statusCode === 'byk' ? 'selected' : ''}>🥩 Byk</option>
+            </select>
+        </td>
+        <td style="text-align:center; padding:2px;">
+            <button type="button" onclick="toggleQuickEditRowDelete(this)" title="Oznacz do usunięcia / Cofnij" style="background:none; border:none; cursor:pointer; font-size:15px;">🗑️</button>
+        </td>
+    `;
+    return tr;
+}
+
+function captureQuickEditRowState(tr) {
+    return {
+        tag: (tr.querySelector('.qe-tag')?.value || '').trim(),
+        herdNumber: (tr.querySelector('.qe-herd-num')?.value || '').trim().toUpperCase(),
+        location: (tr.querySelector('.qe-loc')?.value || '').trim(),
+        breed: (tr.querySelector('.qe-breed')?.value || '').trim().toUpperCase(),
+        motherTag: (tr.querySelector('.qe-mother')?.value || '').trim(),
+        fatherSemen: (tr.querySelector('.qe-father')?.value || '').trim(),
+        type: tr.querySelector('.qe-type')?.value || 'krowa',
+        spec: tr.querySelector('.qe-spec')?.value || 'mleko',
+        dob: parseDatePL((tr.querySelector('.qe-dob')?.value || '').trim()) || null,
+        lastCalving: parseDatePL((tr.querySelector('.qe-calv')?.value || '').trim()) || null,
+        lastInsemination: parseDatePL((tr.querySelector('.qe-insem')?.value || '').trim()) || null,
+        statusCode: tr.querySelector('.qe-status')?.value || 'empty',
+        markedDelete: tr.dataset.markedDelete === '1'
+    };
+}
+
+function openQuickEditHerdModal() {
+    refreshHerdNumberDatalist();
+    const tbody = document.getElementById('quickEditTableBody');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    quickEditInitialSnapshots.clear();
+
+    const searchInp = document.getElementById('qeSearchInput');
+    if (searchInp) searchInp.value = '';
+
+    const bulkInp = document.getElementById('qeBulkHerdInput');
+    if (bulkInp && !bulkInp.value) bulkInp.value = getDefaultUserHerdNumber();
+
+    const sortedHerd = [...(myHerd || [])].sort((a, b) => {
+        const order = { krowa: 1, jalowka: 2, byk: 3 };
+        const oA = order[a.type] || 9;
+        const oB = order[b.type] || 9;
+        if (oA !== oB) return oA - oB;
+        return String(a.tag || '').localeCompare(String(b.tag || ''), 'pl');
+    });
+
+    sortedHerd.forEach((animal, idx) => {
+        const tr = buildQuickEditRowElement(animal, idx + 1);
+        tbody.appendChild(tr);
+        quickEditInitialSnapshots.set(animal.id, captureQuickEditRowState(tr));
+    });
+
+    const statsEl = document.getElementById('qeStatsLabel');
+    if (statsEl) statsEl.textContent = `Załadowano sztuk: ${sortedHerd.length}`;
+
+    document.getElementById('quickEditHerdModal').style.display = 'flex';
+}
+
+function handleQuickEditRowTypeChange(selectEl) {
+    const tr = selectEl.closest('tr');
+    if (!tr) return;
+    const isBull = selectEl.value === 'byk';
+    const specSel = tr.querySelector('.qe-spec');
+    const calvInp = tr.querySelector('.qe-calv');
+    const insemInp = tr.querySelector('.qe-insem');
+    const statusSel = tr.querySelector('.qe-status');
+
+    if (specSel) specSel.value = isBull ? 'opas' : 'mleko';
+    if (calvInp) {
+        calvInp.disabled = isBull;
+        calvInp.style.background = isBull ? '#f2f2f2' : '';
+        if (isBull) calvInp.value = '';
+    }
+    if (insemInp) {
+        insemInp.disabled = isBull;
+        insemInp.style.background = isBull ? '#f2f2f2' : '';
+        if (isBull) insemInp.value = '';
+    }
+    if (statusSel) {
+        statusSel.disabled = isBull;
+        statusSel.style.background = isBull ? '#f2f2f2' : 'transparent';
+        statusSel.value = isBull ? 'byk' : 'empty';
+    }
+}
+
+function handleQuickEditInsemInput(inpEl) {
+    const tr = inpEl.closest('tr');
+    if (!tr) return;
+    const iso = parseDatePL(inpEl.value.trim());
+    const statusSel = tr.querySelector('.qe-status');
+    if (!iso || !statusSel) return;
+
+    const calc = calculateDetailedStatusFromDate(iso);
+    if (calc.isDriedOff) statusSel.value = 'dried';
+    else if (calc.isPregnant) statusSel.value = 'pregnant';
+    else statusSel.value = 'usg';
+}
+
+function toggleQuickEditRowDelete(btnEl) {
+    const tr = btnEl.closest('tr');
+    if (!tr) return;
+    if (!tr.dataset.animalId) {
+        tr.remove();
+        return;
+    }
+    const isDel = tr.dataset.markedDelete === '1';
+    tr.dataset.markedDelete = isDel ? '0' : '1';
+    tr.style.opacity = isDel ? '1' : '0.45';
+    tr.style.background = isDel ? '' : '#ffebee';
+    btnEl.textContent = isDel ? '🗑️' : '↩️';
+}
+
+function addNewRowInQuickEdit() {
+    const tbody = document.getElementById('quickEditTableBody');
+    if (!tbody) return;
+    const nextIdx = tbody.querySelectorAll('tr').length + 1;
+    const tr = buildQuickEditRowElement({ herdNumber: getDefaultUserHerdNumber(), type: 'krowa', spec: 'mleko' }, nextIdx);
+    tbody.appendChild(tr);
+    tr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    tr.querySelector('.qe-tag')?.focus();
+}
+
+function filterQuickEditTable() {
+    const q = (document.getElementById('qeSearchInput')?.value || '').toLowerCase().trim();
+    const rows = document.querySelectorAll('#quickEditTableBody tr');
+    rows.forEach(tr => {
+        if (!q) {
+            tr.style.display = '';
+            return;
+        }
+        const hay = [
+            tr.querySelector('.qe-tag')?.value || '',
+            tr.querySelector('.qe-herd-num')?.value || '',
+            tr.querySelector('.qe-loc')?.value || '',
+            tr.querySelector('.qe-mother')?.value || '',
+            tr.querySelector('.qe-breed')?.value || ''
+        ].join(' ').toLowerCase();
+        tr.style.display = hay.includes(q) ? '' : 'none';
+    });
+}
+
+function applyBulkHerdInQuickEdit(onlyEmpty) {
+    const val = (document.getElementById('qeBulkHerdInput')?.value || '').trim().toUpperCase();
+    if (!val) return alert("Wpisz najpierw numer siedziby stada (np. PL...) w polu obok!");
+
+    let updated = 0;
+    document.querySelectorAll('#quickEditTableBody tr').forEach(tr => {
+        if (tr.style.display === 'none' || tr.dataset.markedDelete === '1') return;
+        const inp = tr.querySelector('.qe-herd-num');
+        if (!inp) return;
+        if (onlyEmpty && inp.value.trim() !== '') return;
+        inp.value = val;
+        updated++;
+    });
+
+    showToast(`Ustawiono nr siedziby dla ${updated} szt.`, "success");
+}
+
+// Obsługa wklejania z Excela (CTRL+V) bezpośrednio w tabeli Szybkiej Edycji
+document.addEventListener('DOMContentLoaded', () => {
+    const tbodyImport = document.getElementById('importTableBody');
+    if (tbodyImport) {
+        tbodyImport.innerHTML = '';
+        addEmptyRows(20);
+    }
+
+    const qeBody = document.getElementById('quickEditTableBody');
+    if (qeBody) {
+        qeBody.addEventListener('paste', (e) => {
+            const target = e.target;
+            if (!target || (target.tagName !== 'INPUT' && target.tagName !== 'SELECT')) return;
+            const pasted = (e.clipboardData || window.clipboardData)?.getData('Text') || '';
+            if (!pasted.includes('\t') && !pasted.includes('\n')) return; // zwykłe pojedyncze wklejenie zostawiamy przeglądarce
+
+            e.preventDefault();
+            let lines = pasted.split(/\r?\n/);
+            if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+
+            const startCell = target.closest('td');
+            const startRow = target.closest('tr');
+            const visibleRows = Array.from(qeBody.querySelectorAll('tr')).filter(r => r.style.display !== 'none');
+            const startRowIdx = visibleRows.indexOf(startRow);
+            const startColIdx = Array.from(startRow.children).indexOf(startCell);
+            if (startRowIdx === -1 || startColIdx === -1) return;
+
+            lines.forEach((line, rOffset) => {
+                while (startRowIdx + rOffset >= visibleRows.length) {
+                    addNewRowInQuickEdit();
+                    visibleRows.push(qeBody.lastElementChild);
+                }
+                const targetRow = visibleRows[startRowIdx + rOffset];
+                const cols = line.split('\t');
+                cols.forEach((cellVal, cOffset) => {
+                    const td = targetRow.children[startColIdx + cOffset];
+                    if (!td) return;
+                    const ctrl = td.querySelector('input, select');
+                    if (ctrl && !ctrl.disabled) {
+                        ctrl.value = cellVal.trim();
+                        if (ctrl.classList.contains('qe-insem')) handleQuickEditInsemInput(ctrl);
+                    }
+                });
+            });
+        });
+    }
+});
+
+async function saveQuickEditHerdChanges() {
+    const tbody = document.getElementById('quickEditTableBody');
+    if (!tbody) return;
+    const rows = Array.from(tbody.querySelectorAll('tr'));
+
+    let hasDateErrors = false;
+    for (const tr of rows) {
+        if (tr.dataset.markedDelete === '1') continue;
+        const tag = (tr.querySelector('.qe-tag')?.value || '').trim();
+        if (!tag && !tr.dataset.animalId) continue;
+
+        if (!tag || tag.length < 2) {
+            tr.querySelector('.qe-tag').style.backgroundColor = '#ffcdd2';
+            hasDateErrors = true;
+        } else {
+            tr.querySelector('.qe-tag').style.backgroundColor = '';
+        }
+
+        ['.qe-dob', '.qe-calv', '.qe-insem'].forEach(sel => {
+            const inp = tr.querySelector(sel);
+            if (!inp || inp.disabled) return;
+            const raw = inp.value.trim();
+            if (raw && !parseDatePL(raw)) {
+                inp.style.backgroundColor = '#ffcdd2';
+                hasDateErrors = true;
+            } else {
+                inp.style.backgroundColor = '';
+            }
+        });
+    }
+
+    if (hasDateErrors) {
+        alert("❌ Wykryto błędy w tabeli (czerwone pola)!\nSprawdź numery kolczyków oraz poprawny format dat (DD.MM.RRRR lub RRRR-MM-DD).");
+        return;
+    }
+
+    const toDeleteCount = rows.filter(r => r.dataset.animalId && r.dataset.markedDelete === '1').length;
+    if (toDeleteCount > 0) {
+        if (!confirm(`⚠️ Oznaczono ${toDeleteCount} szt. do trwałego usunięcia ze stada. Kontynuować zapis?`)) return;
+    }
+
+    const saveBtn = document.getElementById('qeSaveBtn');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '⏳ Zapisywanie...'; }
+
+    try {
+        let batch = db.batch();
+        let opsInBatch = 0;
+        let updatedCount = 0;
+        let addedCount = 0;
+        let deletedCount = 0;
+        const todayISO = new Date().toISOString().split('T')[0];
+
+        const commitIfNeeded = async () => {
+            if (opsInBatch >= 400) {
+                await batch.commit();
+                batch = db.batch();
+                opsInBatch = 0;
+            }
+        };
+
+        for (const tr of rows) {
+            const animalId = tr.dataset.animalId || '';
+            const state = captureQuickEditRowState(tr);
+
+            // 1. Usunięcie oznaczonej sztuki
+            if (animalId && state.markedDelete) {
+                batch.delete(db.collection('animals').doc(animalId));
+                opsInBatch++;
+                deletedCount++;
+                await commitIfNeeded();
+                continue;
+            }
+
+            // 2. Nowo dopisany wiersz w tabeli
+            if (!animalId) {
+                if (!state.tag) continue;
+                let finalType = state.type;
+                if (finalType === 'jalowka' && state.lastCalving) finalType = 'krowa';
+
+                let isPreg = false, usgSt = 'negative', isDry = false;
+                if (finalType !== 'byk') {
+                    if (state.statusCode === 'dried') { isDry = true; isPreg = true; usgSt = 'positive'; }
+                    else if (state.statusCode === 'pregnant') { isPreg = true; usgSt = 'positive'; }
+                    else if (state.statusCode === 'usg') { usgSt = 'pending'; }
+                }
+
+                const newRef = db.collection('animals').doc();
+                batch.set(newRef, {
+                    ownerUid: currentUser.uid,
+                    tag: state.tag,
+                    herdNumber: state.herdNumber,
+                    location: state.location,
+                    breed: state.breed,
+                    motherTag: state.motherTag,
+                    fatherSemen: state.fatherSemen,
+                    type: finalType,
+                    spec: state.spec,
+                    dob: state.dob,
+                    lastCalving: finalType === 'byk' ? null : state.lastCalving,
+                    lastInsemination: finalType === 'byk' ? null : state.lastInsemination,
+                    isPregnantConfirmed: isPreg,
+                    usgStatus: usgSt,
+                    isDriedOff: isDry,
+                    historyInsemination: state.lastInsemination ? [{ date: state.lastInsemination, bull: 'Nieznany', note: 'Szybka edycja', added: new Date().toISOString() }] : [],
+                    historyCalving: state.lastCalving ? [{ date: state.lastCalving, note: 'Szybka edycja' }] : [],
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                    lastActivityDate: todayISO
+                });
+                opsInBatch++;
+                addedCount++;
+                await commitIfNeeded();
+                continue;
+            }
+
+            // 3. Aktualizacja istniejącej sztuki (tylko faktycznie zmienione pola)
+            const orig = quickEditInitialSnapshots.get(animalId);
+            if (!orig) continue;
+
+            const patch = {};
+            if (state.tag !== orig.tag) patch.tag = state.tag;
+            if (state.herdNumber !== orig.herdNumber) patch.herdNumber = state.herdNumber;
+            if (state.location !== orig.location) patch.location = state.location;
+            if (state.breed !== orig.breed) patch.breed = state.breed;
+            if (state.motherTag !== orig.motherTag) patch.motherTag = state.motherTag;
+            if (state.fatherSemen !== orig.fatherSemen) patch.fatherSemen = state.fatherSemen;
+
+            let effectiveType = state.type;
+            if (effectiveType === 'jalowka' && state.lastCalving) effectiveType = 'krowa';
+            if (effectiveType !== orig.type) patch.type = effectiveType;
+            if (state.spec !== orig.spec) patch.spec = state.spec;
+            if (state.dob !== orig.dob) patch.dob = state.dob;
+
+            const existingAnimal = (myHerd || []).find(a => a.id === animalId);
+
+            if (effectiveType === 'byk') {
+                if (orig.type !== 'byk') {
+                    patch.lastCalving = null;
+                    patch.lastInsemination = null;
+                    patch.isPregnantConfirmed = false;
+                    patch.usgStatus = 'negative';
+                    patch.isDriedOff = false;
+                }
+            } else {
+                if (state.lastCalving !== orig.lastCalving) {
+                    patch.lastCalving = state.lastCalving;
+                    if (state.lastCalving && existingAnimal) {
+                        const hc = Array.isArray(existingAnimal.historyCalving) ? existingAnimal.historyCalving.map(x => ({ ...x })) : [];
+                        if (!hc.some(x => x.date === state.lastCalving)) {
+                            hc.push({ date: state.lastCalving, note: 'Szybka edycja stada' });
+                            hc.sort((a, b) => new Date(a.date) - new Date(b.date));
+                            patch.historyCalving = hc;
+                        }
+                    }
+                }
+
+                if (state.lastInsemination !== orig.lastInsemination) {
+                    patch.lastInsemination = state.lastInsemination;
+                    if (state.lastInsemination && existingAnimal) {
+                        const hi = Array.isArray(existingAnimal.historyInsemination) ? existingAnimal.historyInsemination.map(x => ({ ...x })) : [];
+                        if (!hi.some(x => x.date === state.lastInsemination)) {
+                            hi.push({ date: state.lastInsemination, bull: existingAnimal.semen || 'Nieznany', note: 'Szybka edycja stada', added: new Date().toISOString() });
+                            hi.sort((a, b) => new Date(a.date) - new Date(b.date));
+                            patch.historyInsemination = hi;
+                        }
+                    }
+                }
+
+                if (state.statusCode !== orig.statusCode || state.lastInsemination !== orig.lastInsemination) {
+                    if (state.statusCode === 'dried') {
+                        patch.isDriedOff = true; patch.isPregnantConfirmed = true; patch.usgStatus = 'positive';
+                    } else if (state.statusCode === 'pregnant') {
+                        patch.isDriedOff = false; patch.isPregnantConfirmed = true; patch.usgStatus = 'positive';
+                    } else if (state.statusCode === 'usg') {
+                        patch.isDriedOff = false; patch.isPregnantConfirmed = false; patch.usgStatus = 'pending';
+                    } else {
+                        patch.isDriedOff = false; patch.isPregnantConfirmed = false; patch.usgStatus = 'negative';
+                    }
+                }
+            }
+
+            if (Object.keys(patch).length > 0) {
+                patch.lastActivityDate = todayISO;
+                batch.update(db.collection('animals').doc(animalId), patch);
+                opsInBatch++;
+                updatedCount++;
+                await commitIfNeeded();
+            }
+        }
+
+        if (opsInBatch > 0) {
+            await batch.commit();
+        }
+
+        closeModal('quickEditHerdModal');
+        showToast(`Zapisano! Zmieniono: ${updatedCount}, dodano: ${addedCount}, usunięto: ${deletedCount}.`, "success");
+    } catch (err) {
+        console.error("Błąd zapisu szybkiej edycji stada:", err);
+        alert("Wystąpił błąd podczas zapisu: " + err.message);
+    } finally {
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '💾 Zapisz zmiany w bazie'; }
+    }
+}
+
+function exportQuickEditToCSV() {
+    const rows = Array.from(document.querySelectorAll('#quickEditTableBody tr')).filter(r => r.dataset.markedDelete !== '1');
+    if (rows.length === 0) return alert("Brak danych do eksportu.");
+
+    const csvCell = (v) => {
+        const s = String(v ?? '').replace(/"/g, '""');
+        return s.includes(';') || s.includes('"') || s.includes('\n') ? `"${s}"` : s;
+    };
+
+    const statusLabels = { empty: 'Pusta', usg: 'Do USG', pregnant: 'Cielna', dried: 'Zasuszona', byk: 'Byk' };
+    const lines = [
+        ['Nr Kolczyka', 'Nr Siedziby Stada', 'Lokalizacja', 'Rasa', 'Matka (Kolczyk)', 'Ojciec', 'Typ', 'Specyfikacja', 'Data Urodzenia', 'Ost. Wycielenie', 'Ost. Zacielenie', 'Status'].join(';')
+    ];
+
+    rows.forEach(tr => {
+        const st = captureQuickEditRowState(tr);
+        if (!st.tag) return;
+        lines.push([
+            st.tag,
+            st.herdNumber,
+            st.location,
+            st.breed,
+            st.motherTag,
+            st.fatherSemen,
+            st.type,
+            st.spec,
+            isoToPLDate(st.dob || ''),
+            isoToPLDate(st.lastCalving || ''),
+            isoToPLDate(st.lastInsemination || ''),
+            statusLabels[st.statusCode] || ''
+        ].map(csvCell).join(';'));
+    });
+
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Stado_${new Date().toISOString().split('T')[0]}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// --- 4. GENERATOR PASZPORTU BYDŁA (WZÓR ARiMR + KODY KRESKOWE CODE 128) ---
+
+let cachedKeeperAddressString = null;
+
+async function resolveKeeperFullDetails() {
+    if (!currentUser) return '';
+    const lsKey = `kl_passport_keeper_${currentUser.uid}`;
+    const savedLocal = localStorage.getItem(lsKey);
+    if (savedLocal) return savedLocal;
+
+    const fullName = `${currentUser.Imie || ''} ${currentUser.Nazwisko || ''}`.trim();
+    if (cachedKeeperAddressString) return cachedKeeperAddressString;
+
+    // Próba automatycznego pobrania adresu posiadacza z bazy klientów powiązanej lecznicy
+    if (currentUser['ID lecznicy']) {
+        try {
+            const snap = await db.collection('klienci').where('idLecznicy', '==', currentUser['ID lecznicy']).get();
+            const userEmail = (currentUser.Email || currentUser.email || currentUser['Adres email'] || '').toLowerCase().trim();
+            const farmFirst = getDefaultUserHerdNumber();
+
+            for (const doc of snap.docs) {
+                const k = doc.data();
+                const kEmail = (k.email || '').toLowerCase().trim();
+                const kStado = (k.nrStada || '').toUpperCase().trim();
+                const kNazwa = (k.nazwa || '').trim();
+
+                const matchByEmail = userEmail && kEmail && userEmail === kEmail;
+                const matchByHerd = farmFirst && kStado && kStado.includes(farmFirst);
+                const matchByName = fullName && kNazwa.toLowerCase().includes((currentUser.Nazwisko || '___').toLowerCase());
+
+                if (matchByEmail || matchByHerd || matchByName) {
+                    cachedKeeperAddressString = [k.nazwa || fullName, k.adres || ''].filter(Boolean).join(', ');
+                    return cachedKeeperAddressString;
+                }
+            }
+        } catch (e) {
+            console.warn("Nie udało się pobrać adresu z bazy lecznicy:", e);
+        }
+    }
+    return fullName;
+}
+
+function detectCountryFromEarTag(tag) {
+    const clean = String(tag || '').trim().toUpperCase();
+    const map = {
+        'PL': 'POLSKA (PL)',
+        'DE': 'NIEMCY (DE)',
+        'DK': 'DANIA (DK)',
+        'NL': 'HOLANDIA (NL)',
+        'CZ': 'CZECHY (CZ)',
+        'SK': 'SŁOWACJA (SK)',
+        'FR': 'FRANCJA (FR)',
+        'LT': 'LITWA (LT)',
+        'AT': 'AUSTRIA (AT)',
+        'BE': 'BELGIA (BE)',
+        'IE': 'IRLANDIA (IE)'
+    };
+    const prefix = clean.slice(0, 2);
+    return map[prefix] || 'POLSKA (PL)';
+}
+
+function formatEarTagDisplay(rawTag) {
+    const clean = String(rawTag || '').replace(/\s+/g, '').toUpperCase();
+    if (/^PL\d{12}$/.test(clean)) {
+        // Czytelny podział kolczyka ARiMR: PL + 7 cyfr + 4 cyfry robocze + 1 cyfra kontrolna
+        return {
+            prefix: `PL ${clean.slice(2, 9)}`,
+            highlight: `${clean.slice(9, 13)}`,
+            checkDigit: `${clean.slice(13)}`
+        };
+    }
+    return { prefix: clean, highlight: '', checkDigit: '' };
+}
+
+function renderBarcodeIntoSvg(svgEl, codeValue, heightPx = 38) {
+    if (!svgEl) return;
+    const cleanCode = String(codeValue || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (!cleanCode) {
+        svgEl.innerHTML = '';
+        return;
+    }
+    if (typeof JsBarcode === 'function') {
+        try {
+            JsBarcode(svgEl, cleanCode, {
+                format: 'CODE128',
+                lineColor: '#000000',
+                width: 1.7,
+                height: heightPx,
+                displayValue: false,
+                margin: 0
+            });
+            return;
+        } catch (e) {
+            console.warn("JsBarcode fallback:", e);
+        }
+    }
+    // Awaryjny pasek offline, jeśli JsBarcode nie załadował się bez internetu
+    let bars = '';
+    let x = 2;
+    for (let i = 0; i < cleanCode.length; i++) {
+        const code = cleanCode.charCodeAt(i);
+        for (let b = 0; b < 6; b++) {
+            const w = ((code >> b) & 1) ? 2.2 : 1.1;
+            if (b % 2 === 0) bars += `<rect x="${x}" y="0" width="${w}" height="${heightPx}" fill="#000"/>`;
+            x += w + 1.2;
+        }
+    }
+    svgEl.setAttribute('viewBox', `0 0 ${Math.ceil(x + 4)} ${heightPx}`);
+    svgEl.setAttribute('width', Math.min(260, Math.ceil(x + 4)));
+    svgEl.setAttribute('height', heightPx);
+    svgEl.innerHTML = bars;
+}
+
+async function openCattlePassportModal() {
+    if (!currentEditingAnimalId) return;
+    const animal = (myHerd || []).find(a => a.id === currentEditingAnimalId);
+    if (!animal) return;
+
+    refreshHerdNumberDatalist();
+
+    const herdInp = document.getElementById('passInpHerdNum');
+    const breedInp = document.getElementById('passInpBreed');
+    const countryInp = document.getElementById('passInpCountry');
+    const arrivalInp = document.getElementById('passInpArrivalDate');
+    const keeperInp = document.getElementById('passInpKeeperInfo');
+
+    const defaultBreed = animal.breed || ((animal.spec === 'opas' || animal.type === 'byk') ? 'MM' : 'HO');
+    if (herdInp) herdInp.value = animal.herdNumber || getDefaultUserHerdNumber();
+    if (breedInp) breedInp.value = defaultBreed;
+    if (countryInp) countryInp.value = detectCountryFromEarTag(animal.tag);
+    if (arrivalInp) arrivalInp.value = animal.dob || '';
+    if (keeperInp) keeperInp.value = await resolveKeeperFullDetails();
+
+    refreshCattlePassportPreview();
+    document.getElementById('cattlePassportModal').style.display = 'flex';
+}
+
+function savePassportExtrasToAnimal() {
+    if (!currentEditingAnimalId) return;
+    const herdVal = (document.getElementById('passInpHerdNum')?.value || '').trim().toUpperCase();
+    const breedVal = (document.getElementById('passInpBreed')?.value || '').trim().toUpperCase();
+    const keeperVal = (document.getElementById('passInpKeeperInfo')?.value || '').trim();
+
+    if (currentUser && keeperVal) {
+        localStorage.setItem(`kl_passport_keeper_${currentUser.uid}`, keeperVal);
+    }
+
+    const animal = (myHerd || []).find(a => a.id === currentEditingAnimalId);
+    if (animal) {
+        animal.herdNumber = herdVal;
+        animal.breed = breedVal;
+    }
+
+    db.collection('animals').doc(currentEditingAnimalId).update({
+        herdNumber: herdVal,
+        breed: breedVal
+    }).then(() => {
+        const cardHerdEl = document.getElementById('cardHerdNumber');
+        if (cardHerdEl) {
+            cardHerdEl.textContent = herdVal || 'Brak danych';
+            cardHerdEl.style.color = herdVal ? '#1565c0' : '#888';
+        }
+        const cardBreedEl = document.getElementById('cardBreedBadge');
+        if (cardBreedEl) cardBreedEl.textContent = breedVal ? `• Rasa: ${breedVal}` : '';
+        showToast("Zapisano nr siedziby stada i rasę w karcie sztuki!", "success");
+    }).catch(err => alert("Błąd zapisu: " + err.message));
+}
+
+function refreshCattlePassportPreview() {
+    if (!currentEditingAnimalId) return;
+    const animal = (myHerd || []).find(a => a.id === currentEditingAnimalId);
+    const container = document.getElementById('passportSheetContent');
+    if (!animal || !container) return;
+
+    const herdNum = (document.getElementById('passInpHerdNum')?.value || '').trim().toUpperCase();
+    const breedCode = (document.getElementById('passInpBreed')?.value || '').trim().toUpperCase();
+    const countryStr = (document.getElementById('passInpCountry')?.value || 'POLSKA (PL)').trim();
+    const arrivalDateStr = isoToPLDate(document.getElementById('passInpArrivalDate')?.value || animal.dob || '');
+    const keeperInfo = (document.getElementById('passInpKeeperInfo')?.value || '').trim();
+
+    if (currentUser && keeperInfo) {
+        localStorage.setItem(`kl_passport_keeper_${currentUser.uid}`, keeperInfo);
+    }
+
+    const sexPL = animal.type === 'byk' ? 'SAMIEC (♂)' : 'SAMICA (♀)';
+    const sexEN = animal.type === 'byk' ? 'MALE' : 'FEMALE';
+    const dobPL = isoToPLDate(animal.dob) || '---';
+    const breedFull = ARIMR_BREED_NAMES[breedCode] || breedCode || '---';
+    const motherTag = animal.motherTag || '---';
+    const fatherInfo = animal.fatherSemen || '---';
+    const tagParts = formatEarTagDisplay(animal.tag);
+    const issueDatePL = new Date().toLocaleDateString('pl-PL');
+
+    container.innerHTML = `
+        <div class="arimr-passport-doc" style="font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 11px; line-height: 1.3;">
+            <!-- NAGŁÓWEK PASZPORTU ARiMR -->
+            <div style="border: 2px solid #000; padding: 8px 12px; background: #f4f8f4; display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <div style="width:42px; height:42px; border:1.5px solid #000; border-radius:6px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-weight:900; background:#fff; font-size:13px;">
+                        <span>PL</span>
+                        <span style="font-size:8px; font-weight:700;">UE / EU</span>
+                    </div>
+                    <div>
+                        <div style="font-size:11px; font-weight:900; letter-spacing:0.5px;">RZECZPOSPOLITA POLSKA <span style="font-weight:normal; font-size:9px;">/ REPUBLIC OF POLAND</span></div>
+                        <div style="font-size:10px; font-weight:800; color:#1b5e20;">AGENCJA RESTRUKTURYZACJI I MODERNIZACJI ROLNICTWA</div>
+                        <div style="font-size:8px; color:#444;">SYSTEM IDENTYFIKACJI I REJESTRACJI ZWIERZĄT (KARTA PASZPORTOWA SZTUKI)</div>
+                    </div>
+                </div>
+                <div style="text-align:right;">
+                    <div style="font-size:17px; font-weight:900; letter-spacing:1px;">PASZPORT BYDŁA</div>
+                    <div style="font-size:9px; font-weight:700; color:#333;">CATTLE PASSPORT</div>
+                    <div style="font-size:8.5px; margin-top:2px;">Data wydruku: <b>${escHtmlSafe(issueDatePL)}</b></div>
+                </div>
+            </div>
+
+            <!-- CZĘŚĆ I: DANE IDENTYFIKACYJNE ZWIERZĘCIA -->
+            <div style="border: 2px solid #000; border-top: none; padding: 10px 12px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; border-bottom:1.5px solid #000; padding-bottom:8px; margin-bottom:8px;">
+                    <div>
+                        <div style="font-size:8.5px; color:#333; font-weight:700;">1. Numer identyfikacyjny zwierzęcia / Animal identification number:</div>
+                        <div style="margin-top:3px; font-family:'Courier New', monospace; font-weight:900; letter-spacing:1px;">
+                            <span style="font-size:18px;">${escHtmlSafe(tagParts.prefix)}</span>
+                            ${tagParts.highlight ? `<span style="font-size:25px; background:#f0f0f0; padding:1px 5px; border:1px solid #888; margin-left:3px;">${escHtmlSafe(tagParts.highlight)}</span><span style="font-size:18px; margin-left:3px;">${escHtmlSafe(tagParts.checkDigit)}</span>` : ''}
+                        </div>
+                    </div>
+                    <div style="text-align:right;">
+                        <svg id="passportAnimalBarcodeSvg"></svg>
+                    </div>
+                </div>
+
+                <table style="width:100%; border-collapse:collapse; font-size:10.5px;">
+                    <tr>
+                        <td style="border:1px solid #000; padding:5px 7px; width:25%;">
+                            <div style="font-size:8px; color:#444;">2. Data urodzenia / Date of birth</div>
+                            <div style="font-size:13px; font-weight:800; margin-top:2px;">${escHtmlSafe(dobPL)}</div>
+                        </td>
+                        <td style="border:1px solid #000; padding:5px 7px; width:25%;">
+                            <div style="font-size:8px; color:#444;">3. Płeć / Sex</div>
+                            <div style="font-size:12.5px; font-weight:800; margin-top:2px;">${escHtmlSafe(sexPL)} <span style="font-size:9px; font-weight:normal;">/ ${sexEN}</span></div>
+                        </td>
+                        <td style="border:1px solid #000; padding:5px 7px; width:50%;" colspan="2">
+                            <div style="font-size:8px; color:#444;">4. Rasa lub typ użytkowy / Breed code</div>
+                            <div style="font-size:12px; font-weight:800; margin-top:2px;">${escHtmlSafe(breedFull)}</div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td style="border:1px solid #000; padding:5px 7px;" colspan="2">
+                            <div style="font-size:8px; color:#444;">5. Numer identyfikacyjny matki / Dam's identification number</div>
+                            <div style="font-size:12.5px; font-weight:800; font-family:'Courier New', monospace; margin-top:2px;">${escHtmlSafe(motherTag)}</div>
+                        </td>
+                        <td style="border:1px solid #000; padding:5px 7px; width:25%;">
+                            <div style="font-size:8px; color:#444;">6. Kraj urodzenia / Country of birth</div>
+                            <div style="font-size:11.5px; font-weight:800; margin-top:2px;">${escHtmlSafe(countryStr)}</div>
+                        </td>
+                        <td style="border:1px solid #000; padding:5px 7px; width:25%;">
+                            <div style="font-size:8px; color:#444;">7. Ojciec (Buhaj / Nasienie)</div>
+                            <div style="font-size:11px; font-weight:700; margin-top:2px;">${escHtmlSafe(fatherInfo)}</div>
+                        </td>
+                    </tr>
+                </table>
+            </div>
+
+            <!-- CZĘŚĆ II: SIEDZIBA STADA I POSIADACZ ZWIERZĘCIA -->
+            <div style="border: 2px solid #000; border-top: none; padding: 10px 12px; background: #fcfdfc;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:6px;">
+                    <div>
+                        <div style="font-size:8.5px; color:#333; font-weight:700;">8. Numer siedziby stada / Holding identification number:</div>
+                        <div style="font-size:17px; font-weight:900; font-family:'Courier New', monospace; letter-spacing:1px; margin-top:2px;">
+                            ${herdNum ? escHtmlSafe(herdNum) : '<span style="color:#c0392b; font-size:12px;">--- BRAK WPISANEGO NR SIEDZIBY STADA ---</span>'}
+                        </div>
+                    </div>
+                    <div style="text-align:right;">
+                        <svg id="passportHerdBarcodeSvg"></svg>
+                    </div>
+                </div>
+                <div style="border-top:1px solid #aaa; padding-top:5px;">
+                    <div style="font-size:8px; color:#444;">9. Imię i nazwisko (nazwa) oraz adres posiadacza zwierzęcia / Keeper's name and address:</div>
+                    <div style="font-size:12px; font-weight:800; margin-top:2px; min-height:16px;">
+                        ${keeperInfo ? escHtmlSafe(keeperInfo) : '........................................................................................................................'}
+                    </div>
+                </div>
+            </div>
+
+            <!-- CZĘŚĆ III: REJESTR KOLEJNYCH POSIADACZY (PRZEMIESZCZENIA) -->
+            <div style="border: 2px solid #000; border-top: none; padding: 8px 12px;">
+                <div style="font-size:9.5px; font-weight:900; text-transform:uppercase; margin-bottom:5px;">
+                    10. Kolejni posiadacze zwierzęcia / Subsequent keepers (Rejestr przemieszczeń do siedzib stad)
+                </div>
+                <table style="width:100%; border-collapse:collapse; font-size:9.5px;">
+                    <thead>
+                        <tr style="background:#eaeaea;">
+                            <th style="border:1px solid #000; padding:4px; width:16%; text-align:center;">Data przybycia<br><span style="font-weight:normal; font-size:7.5px;">Date of arrival</span></th>
+                            <th style="border:1px solid #000; padding:4px; width:24%; text-align:center;">Numer siedziby stada<br><span style="font-weight:normal; font-size:7.5px;">Holding number</span></th>
+                            <th style="border:1px solid #000; padding:4px; width:38%; text-align:left;">Imię, nazwisko (nazwa) i adres posiadacza<br><span style="font-weight:normal; font-size:7.5px;">Name and address of keeper</span></th>
+                            <th style="border:1px solid #000; padding:4px; width:22%; text-align:center;">Podpis posiadacza<br><span style="font-weight:normal; font-size:7.5px;">Keeper's signature</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr style="height:34px;">
+                            <td style="border:1px solid #000; padding:4px; text-align:center; font-weight:700;">${escHtmlSafe(arrivalDateStr)}</td>
+                            <td style="border:1px solid #000; padding:4px; text-align:center; font-family:'Courier New', monospace; font-weight:800;">${escHtmlSafe(herdNum)}</td>
+                            <td style="border:1px solid #000; padding:4px;">${escHtmlSafe(keeperInfo)}</td>
+                            <td style="border:1px solid #000; padding:4px;"></td>
+                        </tr>
+                        <tr style="height:34px;"><td style="border:1px solid #000;"></td><td style="border:1px solid #000;"></td><td style="border:1px solid #000;"></td><td style="border:1px solid #000;"></td></tr>
+                        <tr style="height:34px;"><td style="border:1px solid #000;"></td><td style="border:1px solid #000;"></td><td style="border:1px solid #000;"></td><td style="border:1px solid #000;"></td></tr>
+                        <tr style="height:34px;"><td style="border:1px solid #000;"></td><td style="border:1px solid #000;"></td><td style="border:1px solid #000;"></td><td style="border:1px solid #000;"></td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- CZĘŚĆ IV: PODPIS POSIADACZA ORAZ ADNOTACJE O UBOJU / PADNIĘCIU -->
+            <div style="border: 2px solid #000; border-top: none; display: grid; grid-template-columns: 1fr 1fr;">
+                <div style="padding:8px 10px; border-right:1px solid #000; display:flex; flex-direction:column; justify-content:space-between; min-height:78px;">
+                    <div style="font-size:8.5px; font-weight:800;">11. Potwierdzenie zgodności danych przez posiadacza zwierzęcia:</div>
+                    <div style="display:flex; justify-content:space-between; font-size:8px; color:#444; border-top:1px dotted #666; padding-top:3px; margin-top:36px;">
+                        <span>Miejscowość, data</span>
+                        <span>Czytelny podpis posiadacza</span>
+                    </div>
+                </div>
+                <div style="padding:8px 10px; display:flex; flex-direction:column; justify-content:space-between; min-height:78px;">
+                    <div style="font-size:8.5px; font-weight:800;">12. Informacja o śmierci lub uboju zwierzęcia / Death or slaughter:</div>
+                    <div style="font-size:8px; color:#333; margin-top:4px;">
+                        Nr rzeźni / zakładu: ........................................... Data: ...........................
+                    </div>
+                    <div style="text-align:center; font-size:8px; color:#444; border-top:1px dotted #666; padding-top:3px; margin-top:20px;">
+                        Pieczęć i podpis urzędowego lekarza weterynarii
+                    </div>
+                </div>
+            </div>
+
+            <div style="margin-top:6px; font-size:8px; color:#555; display:flex; justify-content:space-between;">
+                <span>Karta paszportowa wygenerowana z systemu ewidencji stada KL-Mobile</span>
+                <span>*Dokument pomocniczy (w przemieszczeniach wewnątrzunijnych paszport wydaje ARiMR / IRZplus)</span>
+            </div>
+        </div>
+    `;
+
+    renderBarcodeIntoSvg(document.getElementById('passportAnimalBarcodeSvg'), animal.tag, 38);
+    if (herdNum) {
+        renderBarcodeIntoSvg(document.getElementById('passportHerdBarcodeSvg'), herdNum, 32);
+    }
+}
+
+function printCattlePassportSheet() {
+    const contentEl = document.getElementById('passportSheetContent');
+    if (!contentEl) return;
+
+    const animal = (myHerd || []).find(a => a.id === currentEditingAnimalId);
+    const titleTag = animal ? animal.tag : 'Bydlo';
+
+    const printWin = window.open('', '_blank', 'width=900,height=820,scrollbars=yes');
+    if (!printWin) {
+        alert('Zablokowano wyskakujące okno wydruku. Zezwól na pop-upy w przeglądarce.');
+        return;
+    }
+
+    printWin.document.write(`
+        <!DOCTYPE html>
+        <html lang="pl">
+        <head>
+            <meta charset="utf-8">
+            <title>Paszport Bydła - ${escHtmlSafe(titleTag)}</title>
+            <style>
+                body { background: #525659; margin: 0; padding: 0; font-family: Arial, Helvetica, sans-serif; }
+                .top-print-bar { position: sticky; top: 0; background: #2c3e50; padding: 10px; text-align: center; z-index: 100; }
+                .top-print-bar button { padding: 9px 20px; margin: 0 6px; border: none; border-radius: 6px; font-size: 15px; font-weight: bold; cursor: pointer; color: #fff; }
+                .sheet-a4 { background: #fff; width: 210mm; max-width: 100%; margin: 18px auto; padding: 12mm; box-sizing: border-box; box-shadow: 0 4px 16px rgba(0,0,0,0.3); }
+                @media print {
+                    body { background: #fff; }
+                    .top-print-bar { display: none !important; }
+                    .sheet-a4 { margin: 0; padding: 0; width: 100%; box-shadow: none; }
+                    @page { size: A4 portrait; margin: 10mm; }
+                }
+            </style>
+        </head>
+        <body>
+            <div class="top-print-bar">
+                <button style="background:#27ae60;" onclick="window.print()">🖨️ Drukuj / Zapisz jako PDF</button>
+                <button style="background:#c0392b;" onclick="window.close()">❌ Zamknij</button>
+            </div>
+            <div class="sheet-a4">
+                ${contentEl.innerHTML}
+            </div>
+        </body>
+        </html>
+    `);
+    printWin.document.close();
+    printWin.focus();
+}
