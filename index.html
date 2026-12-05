@@ -38050,5 +38050,965 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 });
 </script>
+    <!-- ===================================================================== -->
+<!-- 📦 ZBIORCZE POBIERANIE KOPII LOKALNEJ (.ZIP) + PRZYPOMINAJKA (5 LAT)  -->
+<!-- Dostępne wyłącznie dla ról: właściciel oraz administrator             -->
+<!-- ===================================================================== -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+<style>
+    .zip-backup-banner {
+        display: none;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        padding: 11px 14px;
+        margin-bottom: 16px;
+        border-radius: 10px;
+        border: 1px solid #b7dfb9;
+        background: #f1f8f2;
+        font-size: 13.5px;
+        color: #1b5e20;
+    }
+    .zip-backup-banner.never-downloaded {
+        background: #fff8e1;
+        border-color: #ffe082;
+        color: #8d5800;
+    }
+    .zip-backup-banner .zip-reminder-text {
+        flex: 1;
+        min-width: 220px;
+        line-height: 1.45;
+    }
+    .zip-preset-bar {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+    }
+    .zip-preset-bar button {
+        font-size: 12px;
+        padding: 5px 9px;
+        background: #eef4fa;
+        border: 1px solid #c5d7ea;
+        color: #1a4a7a;
+        border-radius: 6px;
+        cursor: pointer;
+        font-weight: 700;
+    }
+    .zip-preset-bar button:hover {
+        background: #dceafb;
+    }
+</style>
+
+<div id="zipBulkExportModal" class="product-search-modal" style="display: none; z-index: 22500;">
+    <div class="form-card" style="width: 95vw; max-width: 540px; height: auto; max-height: 92vh; overflow-y: auto;">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px;">
+            <h3 id="zipModalTitle" style="margin: 0; font-size: 20px; color: #1b5e20;">📦 Pobierz zbiorczo (ZIP)</h3>
+            <button type="button" class="btn ghost small" id="zipModalCloseXBtn">✕</button>
+        </div>
+
+        <p id="zipModalSubtitle" style="font-size: 13px; color: #555; margin: 0 0 12px 0; line-height: 1.4;">
+            Wybierz przedział dat, aby pobrać dokumenty na dysk lokalny w jednej paczce ZIP (każdy dokument jako osobny plik z nazwiskiem klienta i datą w nazwie).
+        </p>
+
+        <div class="zip-preset-bar">
+            <button type="button" data-zip-preset="this_month">Ten miesiąc</button>
+            <button type="button" data-zip-preset="prev_month">Poprzedni miesiąc</button>
+            <button type="button" data-zip-preset="this_year">Ten rok</button>
+            <button type="button" data-zip-preset="prev_year">Poprzedni rok</button>
+            <button type="button" data-zip-preset="5_years">Ostatnie 5 lat</button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+            <div class="form-row" style="margin: 0;">
+                <label for="zipDateFrom" style="font-size: 14px;">Data od *</label>
+                <input type="date" id="zipDateFrom" style="font-size: 15px; padding: 8px;">
+            </div>
+            <div class="form-row" style="margin: 0;">
+                <label for="zipDateTo" style="font-size: 14px;">Data do *</label>
+                <input type="date" id="zipDateTo" style="font-size: 15px; padding: 8px;">
+            </div>
+        </div>
+
+        <!-- Opcja widoczna wyłącznie dla Archiwum Paragonów -->
+        <div class="form-row" id="zipReceiptModeRow" style="display: none; background: #f8f9fa; padding: 10px; border-radius: 8px; border: 1px solid #dce1e6; margin-bottom: 10px;">
+            <label for="zipReceiptStatusMode" style="font-size: 14px; color: #2c3e50;">Podział i status paragonów:</label>
+            <select id="zipReceiptStatusMode" style="font-size: 15px; padding: 8px; background: #fff;">
+                <option value="ALL_SPLIT">Wszystkie — osobne foldery: Zapłacone / Dług</option>
+                <option value="PAID_ONLY">Tylko Zapłacone (Gotówka + Przelew)</option>
+                <option value="DEBT_ONLY">Tylko Dług (Niespłacone)</option>
+            </select>
+        </div>
+
+        <div class="form-row" style="margin-bottom: 10px;">
+            <label for="zipDoctorSelect" style="font-size: 14px;">Pracownik (wystawiający):</label>
+            <select id="zipDoctorSelect" style="font-size: 15px; padding: 8px;">
+                <option value="ALL">Cała lecznica (wszyscy pracownicy)</option>
+            </select>
+        </div>
+
+        <div class="form-row" style="margin-bottom: 12px;">
+            <label for="zipClientFilter" style="font-size: 14px;">Klient (opcjonalnie — puste = wszyscy):</label>
+            <input type="text" id="zipClientFilter" list="klientList" autocomplete="off" placeholder="Zostaw puste, aby pobrać wszystkich..." style="font-size: 15px; padding: 8px;">
+        </div>
+
+        <div id="zipProgressBox" style="display: none; background: #e8f5e9; border: 1px solid #a5d6a7; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 13.5px; color: #1b5e20; font-weight: 700;">
+            <div id="zipProgressText">Trwa przygotowywanie archiwum...</div>
+        </div>
+
+        <div class="form-actions" style="justify-content: space-between; border-top: 1px solid #eee; padding-top: 12px; margin-top: 8px;">
+            <button type="button" class="btn ghost" id="zipModalCancelBtn">Anuluj</button>
+            <button type="button" class="btn primary" id="zipStartDownloadBtn" style="font-size: 16px; font-weight: 800; padding: 10px 18px;">
+                📥 Pobierz paczkę .ZIP
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const STORAGE_KEY_CARDS = 'kl_zip_backup_meta_cards_v1';
+    const STORAGE_KEY_RECEIPTS = 'kl_zip_backup_meta_receipts_v1';
+
+    let currentZipExportType = 'cards'; // 'cards' | 'receipts'
+    let isExportRunning = false;
+
+    const modal = document.getElementById('zipBulkExportModal');
+    const dateFromInp = document.getElementById('zipDateFrom');
+    const dateToInp = document.getElementById('zipDateTo');
+    const receiptModeRow = document.getElementById('zipReceiptModeRow');
+    const receiptModeSel = document.getElementById('zipReceiptStatusMode');
+    const doctorSel = document.getElementById('zipDoctorSelect');
+    const clientInp = document.getElementById('zipClientFilter');
+    const progressBox = document.getElementById('zipProgressBox');
+    const progressText = document.getElementById('zipProgressText');
+    const startBtn = document.getElementById('zipStartDownloadBtn');
+
+    const esc = (s) => String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    function isOwnerOrAdminUser() {
+        if (typeof currentUserProfile === 'undefined' || !currentUserProfile) return false;
+        return currentUserProfile.Rola === 'właściciel' || currentUserProfile.Rola === 'administrator';
+    }
+
+    function getClinicStorageSuffix() {
+        if (typeof currentUserProfile !== 'undefined' && currentUserProfile) {
+            return (currentUserProfile['ID lecznicy'] || currentUserProfile.uid || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
+        }
+        return 'default';
+    }
+
+    function formatDatePL(iso) {
+        if (!iso) return '---';
+        const p = String(iso).split('-');
+        if (p.length === 3) return `${p[2]}.${p[1]}.${p[0]}`;
+        return iso;
+    }
+
+    function formatDateTimePL(iso) {
+        if (!iso) return '';
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return '';
+        return d.toLocaleString('pl-PL', {
+            day: '2-digit', month: '2-digit', year: 'numeric',
+            hour: '2-digit', minute: '2-digit'
+        });
+    }
+
+    function sanitizeFilePart(str, fallback = 'Brak') {
+        const clean = String(str || '')
+            .trim()
+            .replace(/[\\/:*?"<>|\r\n\t]+/g, '-')
+            .replace(/\s+/g, '_')
+            .replace(/_+/g, '_')
+            .replace(/^-+|-+$/g, '');
+        return clean ? clean.slice(0, 65) : fallback;
+    }
+
+    function makeUniquePath(usedSet, folderPrefix, baseName, ext = '.html') {
+        let candidate = `${folderPrefix}${baseName}${ext}`;
+        let counter = 2;
+        while (usedSet.has(candidate.toLowerCase())) {
+            candidate = `${folderPrefix}${baseName}_${counter}${ext}`;
+            counter++;
+        }
+        usedSet.add(candidate.toLowerCase());
+        return candidate;
+    }
+
+    function getBackupMeta(type) {
+        const baseKey = type === 'cards' ? STORAGE_KEY_CARDS : STORAGE_KEY_RECEIPTS;
+        const lsKey = `${baseKey}_${getClinicStorageSuffix()}`;
+        let meta = null;
+
+        try {
+            const raw = localStorage.getItem(lsKey);
+            if (raw) meta = JSON.parse(raw);
+        } catch (_) {}
+
+        // Fallback z dokumentu profilu w Firestore (jeśli pobrano na innym komputerze)
+        if (typeof currentUserProfile !== 'undefined' && currentUserProfile) {
+            const profileField = type === 'cards' ? 'ostatniBackupKartZip' : 'ostatniBackupParagonowZip';
+            const remoteMeta = currentUserProfile[profileField];
+            if (remoteMeta && remoteMeta.downloadedAt) {
+                if (!meta || new Date(remoteMeta.downloadedAt) > new Date(meta.downloadedAt || 0)) {
+                    meta = remoteMeta;
+                }
+            }
+        }
+        return meta;
+    }
+
+    async function saveBackupMeta(type, payload) {
+        const baseKey = type === 'cards' ? STORAGE_KEY_CARDS : STORAGE_KEY_RECEIPTS;
+        const lsKey = `${baseKey}_${getClinicStorageSuffix()}`;
+
+        try {
+            localStorage.setItem(lsKey, JSON.stringify(payload));
+        } catch (e) {
+            console.warn('Błąd zapisu przypominajki w localStorage:', e);
+        }
+
+        if (typeof currentUserProfile !== 'undefined' && currentUserProfile && currentUserProfile.id) {
+            const profileField = type === 'cards' ? 'ostatniBackupKartZip' : 'ostatniBackupParagonowZip';
+            currentUserProfile[profileField] = payload;
+            try {
+                await db.collection('konfiguracja').doc(currentUserProfile.id).update({
+                    [profileField]: payload
+                });
+            } catch (e) {
+                console.warn('Nie udało się zapisać metadanych kopii w profilu:', e);
+            }
+        }
+
+        refreshArchiveBackupBanners();
+    }
+
+    function ensureBannerInjected(sectionId, bannerId, type, btnLabel) {
+        const sec = document.getElementById(sectionId);
+        if (!sec || document.getElementById(bannerId)) return;
+
+        const h2 = sec.querySelector('h2');
+        const banner = document.createElement('div');
+        banner.id = bannerId;
+        banner.className = 'zip-backup-banner';
+        banner.innerHTML = `
+            <div class="zip-reminder-text" id="${bannerId}_text"></div>
+            <button type="button" class="btn primary small" id="${bannerId}_btn" style="font-weight: 800; font-size: 13.5px; padding: 8px 14px; white-space: nowrap;">
+                ${btnLabel}
+            </button>
+        `;
+
+        if (h2 && h2.nextSibling) {
+            sec.insertBefore(banner, h2.nextSibling);
+        } else {
+            sec.prepend(banner);
+        }
+
+        document.getElementById(`${bannerId}_btn`)?.addEventListener('click', () => {
+            openZipBulkModal(type);
+        });
+    }
+
+    function refreshArchiveBackupBanners() {
+        ensureBannerInjected('archiwumKartySection', 'cardsZipBackupBanner', 'cards', '📦 Pobierz zbiorczo Karty (ZIP)');
+        ensureBannerInjected('archiwumParagonySection', 'receiptsZipBackupBanner', 'receipts', '📦 Pobierz zbiorczo Paragony (ZIP)');
+
+        const allowed = isOwnerOrAdminUser();
+        const cardsBanner = document.getElementById('cardsZipBackupBanner');
+        const receiptsBanner = document.getElementById('receiptsZipBackupBanner');
+
+        if (!allowed) {
+            if (cardsBanner) cardsBanner.style.display = 'none';
+            if (receiptsBanner) receiptsBanner.style.display = 'none';
+            return;
+        }
+
+        if (cardsBanner) {
+            cardsBanner.style.display = 'flex';
+            const meta = getBackupMeta('cards');
+            const txtEl = document.getElementById('cardsZipBackupBanner_text');
+            if (meta && meta.downloadedAt) {
+                cardsBanner.classList.remove('never-downloaded');
+                txtEl.innerHTML = `🛡️ <b>Ostatnia kopia lokalna (ZIP):</b> pobrano <b>${esc(formatDateTimePL(meta.downloadedAt))}</b><br>` +
+                    `📅 <b>Zgrany przedział dat:</b> od <b>${esc(formatDatePL(meta.dateFrom))}</b> do <b>${esc(formatDatePL(meta.dateTo))}</b> (${Number(meta.count) || 0} kart)`;
+            } else {
+                cardsBanner.classList.add('never-downloaded');
+                txtEl.innerHTML = `🛡️ <b>Kopia bezpieczeństwa (5 lat):</b> Nie pobrano jeszcze zbiorczej paczki ZIP z kartami leczenia.`;
+            }
+        }
+
+        if (receiptsBanner) {
+            receiptsBanner.style.display = 'flex';
+            const meta = getBackupMeta('receipts');
+            const txtEl = document.getElementById('receiptsZipBackupBanner_text');
+            if (meta && meta.downloadedAt) {
+                receiptsBanner.classList.remove('never-downloaded');
+                const modeMap = {
+                    ALL_SPLIT: 'Wszystkie (Zapłacone + Dług)',
+                    PAID_ONLY: 'Tylko Zapłacone',
+                    DEBT_ONLY: 'Tylko Dług'
+                };
+                const modeLabel = modeMap[meta.mode] || 'Wszystkie';
+                txtEl.innerHTML = `🛡️ <b>Ostatnia kopia lokalna (ZIP):</b> pobrano <b>${esc(formatDateTimePL(meta.downloadedAt))}</b><br>` +
+                    `📅 <b>Zgrany przedział dat:</b> od <b>${esc(formatDatePL(meta.dateFrom))}</b> do <b>${esc(formatDatePL(meta.dateTo))}</b> • Zakres: <b>${esc(modeLabel)}</b> (${Number(meta.count) || 0} dok.)`;
+            } else {
+                receiptsBanner.classList.add('never-downloaded');
+                txtEl.innerHTML = `🛡️ <b>Kopia rozliczeń:</b> Nie pobrano jeszcze zbiorczej paczki ZIP z paragonami.`;
+            }
+        }
+    }
+
+    function applyDatePreset(preset) {
+        const now = new Date();
+        const y = now.getFullYear();
+        const m = now.getMonth();
+        const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+        let start, end;
+        if (preset === 'this_month') {
+            start = new Date(y, m, 1);
+            end = new Date(y, m + 1, 0);
+        } else if (preset === 'prev_month') {
+            start = new Date(y, m - 1, 1);
+            end = new Date(y, m, 0);
+        } else if (preset === 'this_year') {
+            start = new Date(y, 0, 1);
+            end = now;
+        } else if (preset === 'prev_year') {
+            start = new Date(y - 1, 0, 1);
+            end = new Date(y - 1, 11, 31);
+        } else if (preset === '5_years') {
+            start = new Date(y - 5, m, now.getDate());
+            end = now;
+        }
+
+        if (start && end && dateFromInp && dateToInp) {
+            dateFromInp.value = fmt(start);
+            dateToInp.value = fmt(end);
+        }
+    }
+
+    async function populateZipDoctorsList() {
+        if (!doctorSel || !currentUserProfile) return;
+        doctorSel.innerHTML = '<option value="ALL">Cała lecznica (wszyscy pracownicy)</option>';
+
+        try {
+            let q = db.collection('konfiguracja');
+            if (currentUserProfile.Rola !== 'administrator' && currentUserProfile['ID lecznicy']) {
+                q = q.where('ID lecznicy', '==', currentUserProfile['ID lecznicy']);
+            }
+            const snap = await q.get();
+            const docs = snap.docs
+                .map(d => d.data())
+                .filter(u => u && u.uid && u.Rola !== 'klient');
+
+            docs.sort((a, b) => `${a.Nazwisko || ''} ${a.Imie || ''}`.localeCompare(`${b.Nazwisko || ''} ${b.Imie || ''}`, 'pl'));
+            docs.forEach(u => {
+                const label = `${u.Imie || ''} ${u.Nazwisko || ''}`.trim() || u.Email || u.uid;
+                doctorSel.add(new Option(label, u.uid));
+            });
+        } catch (e) {
+            console.warn('Nie udało się pobrać listy pracowników do modala ZIP:', e);
+        }
+    }
+
+    async function openZipBulkModal(type) {
+        if (!isOwnerOrAdminUser()) {
+            return alert('⛔ Pobieranie zbiorczej kopii archiwum jest dostępne wyłącznie dla Właściciela lecznicy oraz Administratora.');
+        }
+
+        currentZipExportType = type;
+        const titleEl = document.getElementById('zipModalTitle');
+        const subEl = document.getElementById('zipModalSubtitle');
+
+        if (type === 'cards') {
+            if (titleEl) titleEl.textContent = '📦 Pobierz zbiorczo Karty Leczenia (.ZIP)';
+            if (subEl) subEl.textContent = 'Pobiera oficjalne Karty Leczenia z wybranego okresu jako osobne pliki gotowe do otwarcia, przesłania po nazwie lub wydruku A4.';
+            if (receiptModeRow) receiptModeRow.style.display = 'none';
+        } else {
+            if (titleEl) titleEl.textContent = '📦 Pobierz zbiorczo Paragony (.ZIP)';
+            if (subEl) subEl.textContent = 'Pobiera paragony z wybranego okresu z podziałem na Zapłacone oraz Dług wraz ze zbiorczym podsumowaniem kwot.';
+            if (receiptModeRow) receiptModeRow.style.display = 'block';
+            if (receiptModeSel) receiptModeSel.value = 'ALL_SPLIT';
+        }
+
+        // Domyślnie ustaw bieżący miesiąc (jeśli pola puste)
+        if (!dateFromInp.value || !dateToInp.value) {
+            applyDatePreset('this_month');
+        }
+        if (clientInp) clientInp.value = '';
+        if (progressBox) progressBox.style.display = 'none';
+
+        await populateZipDoctorsList();
+        if (modal) modal.style.display = 'flex';
+    }
+
+    function isValidSignatureSrc(src) {
+        if (!src || typeof src !== 'string') return false;
+        const s = src.trim();
+        if (s.length < 30) return false;
+        if (s.startsWith('data:image/')) return true;
+        if (/^https?:\/\//i.test(s) && !s.endsWith('.html') && !s.endsWith('/')) return true;
+        return false;
+    }
+
+    function cleanIloscDawkaFromHtml(raw) {
+        if (!raw) return '';
+        const str = String(raw);
+        if (str.includes('<input')) {
+            const m = str.match(/value="([^"]*)"/i);
+            const val = m ? m[1].trim() : '';
+            const rest = str.replace(/<input[^>]*>/gi, '').trim();
+            return [val, rest].filter(Boolean).join(' ');
+        }
+        return str.trim();
+    }
+
+    function buildStandaloneCardHTML(card) {
+        const h = card.header || {};
+        const lecznica = h.nazwaLecznicy || (currentUserProfile && currentUserProfile['Nazwa lecznicy']) || '';
+        const dataWyk = card.dataWykonania || h.dataWykonania || '';
+        const dataZgl = h.dataZgloszenia || dataWyk;
+        const nrStada = h.nrStada || '';
+        const klient = card.klient_nazwa || h.klient || '';
+        const adres = h.adresKlienta || '';
+        const nrDok = card.nrDokumentu || h.nrDokumentu || '';
+        const lekarzLinia = h.podpisLekarzaLinia || card.lekarz_nazwisko || '';
+        const sigDoc = isValidSignatureSrc(h.podpisLekarzaImg) ? h.podpisLekarzaImg : '';
+        const sigOwner = isValidSignatureSrc(card.podpisPosiadacza) ? card.podpisPosiadacza : '';
+
+        const allRows = Array.isArray(card.table) ? card.table : [];
+        const usedRows = [];
+        const leftRows = [];
+
+        allRows.forEach(r => {
+            const isLeft = r.group ? (r.group === 'left') : ((Number(r.logicalIndex) || 0) >= 9);
+            if (isLeft) leftRows.push(r);
+            else usedRows.push(r);
+        });
+
+        const renderRowsHTML = (rowsArr) => {
+            if (rowsArr.length === 0) {
+                return `<tr><td style="text-align:center;">1.</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
+            }
+            return rowsArr.map((r, i) => `
+                <tr>
+                    <td style="text-align:center;">${i + 1}.</td>
+                    <td>${esc(r.opis || '')}</td>
+                    <td style="text-align:center;">${esc(r.liczba || '')}</td>
+                    <td style="text-align:center;">${esc(r.rozpoznanie || '')}</td>
+                    <td>${esc(r.lek || '')}</td>
+                    <td>${esc(r.seria || '')}</td>
+                    <td>${esc(cleanIloscDawkaFromHtml(r.iloscDawka))}</td>
+                    <td style="white-space: pre-wrap;">${esc(r.karencja || '')}</td>
+                </tr>
+            `).join('');
+        };
+
+        return `<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Karta Leczenia - ${esc(klient)} - ${esc(nrDok)}</title>
+<style>
+    body { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; color: #000; margin: 16px; background: #fff; }
+    .print-bar { margin-bottom: 14px; padding: 10px; background: #f1f8f2; border: 1px solid #b7dfb9; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }
+    .print-bar button { padding: 8px 16px; font-size: 14px; font-weight: bold; background: #2e7d32; color: #fff; border: none; border-radius: 6px; cursor: pointer; }
+    h2 { text-align: center; font-size: 11.5pt; text-transform: uppercase; margin: 0 0 10px 0; }
+    .top-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; font-size: 9.5pt; margin-bottom: 10px; }
+    .top-grid > div { border: 1px solid #ddd; padding: 6px 8px; border-radius: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 8.5pt; margin-bottom: 8px; }
+    th, td { border: 1px solid #000; padding: 4px 5px; vertical-align: middle; word-break: break-word; }
+    th { background: #EBF5E6; text-align: center; font-weight: bold; }
+    .divider { font-weight: bold; background: #f5f5f5; padding: 5px 8px; }
+    .signatures { display: flex; justify-content: space-between; margin-top: 14px; page-break-inside: avoid; }
+    .sig-box { width: 46%; text-align: center; font-size: 9pt; }
+    .sig-img { height: 55px; max-width: 240px; object-fit: contain; display: block; margin: 4px auto; }
+    .sig-placeholder { height: 55px; border-bottom: 1px dotted #777; width: 220px; margin: 4px auto; }
+    @media print {
+        @page { size: A4 landscape; margin: 1cm; }
+        body { margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .print-bar { display: none !important; }
+    }
+</style>
+</head>
+<body>
+    <div class="print-bar">
+        <span>📄 <b>Karta Leczenia:</b> ${esc(nrDok)} • <b>Klient:</b> ${esc(klient)} • <b>Data:</b> ${esc(dataWyk)}</span>
+        <button onclick="window.print()">🖨️ Drukuj / Zapisz PDF</button>
+    </div>
+
+    <h2>KARTA LECZENIA ZWIERZĄT GOSPODARSKICH ORAZ ZWIERZĄT, Z KTÓRYCH POZYSKANE TKANKI LUB PRODUKTY SĄ PRZEZNACZONE DO SPOŻYCIA PRZEZ LUDZI / EWIDENCJA LECZENIA ZWIERZĄT</h2>
+
+    <div class="top-grid">
+        <div>
+            Nazwa i adres zakładu leczniczego dla zwierząt:<br>
+            <b>${esc(lecznica)}</b><br><br>
+            Wykonanie czynności lekarsko-weterynaryjnych dnia: <b>${esc(dataWyk)}</b><br>
+            Nr stada: <b>${esc(nrStada)}</b>
+        </div>
+        <div>
+            Imię, nazwisko i adres albo nazwa siedziby i adres posiadacza zwierzęcia:<br>
+            <b>${esc(klient)}</b><br>
+            ${esc(adres)}
+        </div>
+        <div>
+            Zgłoszenie: Data: <b>${esc(dataZgl)}</b><br><br>
+            Nr dokumentu: <b>${esc(nrDok)}</b>
+        </div>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th rowspan="2" style="width:28px;">Lp.</th>
+                <th rowspan="2">Nazwa siedziby stada i opis leczonego zwierzęcia<br>(gatunek, płeć, numer identyfikacyjny, sposób oznakowania, wiek, masa ciała)</th>
+                <th rowspan="2" style="width:55px;">Liczba leczonych zwierząt</th>
+                <th rowspan="2">Rozpoznanie albo wstępne rozpoznanie choroby</th>
+                <th colspan="3">Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posiadacza zwierzęcia produkty lecznicze weterynaryjne lub pasze lecznicze</th>
+                <th rowspan="2">Okres karencji / Zabieg leczniczy lub profilaktyczne zalecenia lekarskie oraz uwagi</th>
+            </tr>
+            <tr>
+                <th>Nazwa produktu leczniczego / paszy leczniczej</th>
+                <th style="width:85px;">Numer serii</th>
+                <th>Ilość, dawkowanie i okres stosowania</th>
+            </tr>
+        </thead>
+        <tbody>
+            ${renderRowsHTML(usedRows)}
+            <tr>
+                <td colspan="8" class="divider">Potwierdzenie nabycia produktu leczniczego weterynaryjnego / paszy leczniczej</td>
+            </tr>
+            ${renderRowsHTML(leftRows)}
+        </tbody>
+    </table>
+
+    <p style="margin: 6px 0; font-size: 9pt;"><b>Oświadczam, że nabyte produkty lecznicze weterynaryjne/pasze lecznicze zostaną zastosowane zgodnie z zaleceniami lekarza weterynarii.</b></p>
+
+    <div class="signatures">
+        <div class="sig-box">
+            <b>Lekarz weterynarii</b>
+            ${sigDoc ? `<img class="sig-img" src="${sigDoc}" alt="Podpis lekarza">` : `<div class="sig-placeholder"></div>`}
+            <div>${esc(lekarzLinia)}</div>
+        </div>
+        <div class="sig-box">
+            <b>Podpis posiadacza zwierzęcia</b>
+            ${sigOwner ? `<img class="sig-img" src="${sigOwner}" alt="Podpis posiadacza">` : `<div class="sig-placeholder"></div>`}
+        </div>
+    </div>
+
+    <p style="margin-top: 8px; font-size: 8.5pt;"><b>Wyniki badań uzupełniających:</b><br>*W przypadku zwierząt znajdujących się w rejestrze zwierząt gospodarskich oznakowanych</p>
+</body>
+</html>`;
+    }
+
+    function buildStandaloneReceiptHTML(rec) {
+        const lecznica = (currentUserProfile && currentUserProfile['Nazwa lecznicy']) || '';
+        const dataWiz = rec.data || '';
+        const klient = rec.klient || 'Brak klienta';
+        const nrDok = rec.nrDokumentu || '---';
+        const status = rec.status || 'Brak statusu';
+        const lekarz = rec.lekarz_nazwisko || '';
+        const czynnosci = rec.czynnosci || '';
+        const notatka = rec.notatka || '';
+        const suma = Number(rec.suma) || 0;
+        const pozycje = Array.isArray(rec.pozycje) ? rec.pozycje : [];
+
+        const isDebt = status === 'Dług';
+        const badgeBg = isDebt ? '#fdecea' : '#e8f5e9';
+        const badgeColor = isDebt ? '#c0392b' : '#1b5e20';
+
+        const rowsHtml = pozycje.length > 0
+            ? pozycje.map((p, idx) => {
+                const qty = Number(p.quantity) || 0;
+                const price = Number(p.price) || 0;
+                const val = qty * price;
+                return `
+                    <tr>
+                        <td style="text-align:center;">${idx + 1}.</td>
+                        <td>${esc(p.name || '')}</td>
+                        <td style="text-align:center;">${qty}</td>
+                        <td style="text-align:right;">${price.toFixed(2).replace('.', ',')} zł</td>
+                        <td style="text-align:right; font-weight:bold;">${val.toFixed(2).replace('.', ',')} zł</td>
+                    </tr>
+                `;
+            }).join('')
+            : `<tr><td colspan="5" style="text-align:center; color:#777;">Brak pozycji szczegółowych</td></tr>`;
+
+        return `<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Paragon - ${esc(klient)} - ${esc(dataWiz)}</title>
+<style>
+    body { font-family: Arial, Helvetica, sans-serif; font-size: 11pt; color: #111; max-width: 680px; margin: 20px auto; padding: 0 12px; background: #fff; }
+    .print-bar { margin-bottom: 16px; padding: 10px 12px; background: #f4f7f9; border: 1px solid #d5dfe6; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }
+    .print-bar button { padding: 8px 14px; font-weight: bold; background: #2c3e50; color: #fff; border: none; border-radius: 6px; cursor: pointer; }
+    .card { border: 1px solid #ccc; border-radius: 8px; padding: 18px; }
+    .hdr { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; border-bottom: 2px solid #222; padding-bottom: 10px; margin-bottom: 12px; }
+    .status-badge { display: inline-block; padding: 5px 12px; border-radius: 6px; font-weight: 800; background: ${badgeBg}; color: ${badgeColor}; border: 1px solid ${badgeColor}; }
+    table { width: 100%; border-collapse: collapse; font-size: 10pt; margin-top: 12px; }
+    th, td { border: 1px solid #ccc; padding: 7px 8px; }
+    th { background: #f2f2f2; text-align: left; }
+    .total-box { margin-top: 14px; text-align: right; font-size: 14pt; font-weight: 800; }
+    @media print { .print-bar { display: none !important; } .card { border: none; padding: 0; } }
+</style>
+</head>
+<body>
+    <div class="print-bar">
+        <span>🧾 <b>Rozliczenie / Paragon:</b> ${esc(nrDok)}</span>
+        <button onclick="window.print()">🖨️ Drukuj / Zapisz PDF</button>
+    </div>
+    <div class="card">
+        <div class="hdr">
+            <div>
+                <h2 style="margin:0 0 4px 0; font-size:15pt;">ROZLICZENIE WIZYTY (DRUK WEWNĘTRZNY)</h2>
+                <div style="font-size:10pt; color:#444;">${esc(lecznica)}</div>
+            </div>
+            <div class="status-badge">${esc(status.toUpperCase())}</div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:10.5pt; margin-bottom:10px;">
+            <div><b>Klient:</b> ${esc(klient)}</div>
+            <div><b>Data wizyty:</b> ${esc(dataWiz)}</div>
+            <div><b>Nr dokumentu:</b> ${esc(nrDok)}</div>
+            <div><b>Wystawił:</b> ${esc(lekarz)}</div>
+        </div>
+
+        ${czynnosci ? `<div style="background:#f9f9f9; padding:8px 10px; border-radius:6px; border:1px solid #eee; font-size:10pt; margin-bottom:8px;"><b>Wykonane czynności:</b> ${esc(czynnosci)}</div>` : ''}
+
+        <table>
+            <thead>
+                <tr>
+                    <th style="width:36px; text-align:center;">Lp.</th>
+                    <th>Pozycja / Produkt</th>
+                    <th style="width:65px; text-align:center;">Ilość</th>
+                    <th style="width:95px; text-align:right;">Cena jedn.</th>
+                    <th style="width:105px; text-align:right;">Wartość</th>
+                </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+        </table>
+
+        <div class="total-box">SUMA: ${suma.toFixed(2).replace('.', ',')} zł</div>
+        ${notatka ? `<div style="margin-top:12px; font-size:9.5pt; color:#444; border-top:1px dashed #ccc; padding-top:8px;"><b>Notatka:</b> ${esc(notatka)}</div>` : ''}
+    </div>
+</body>
+</html>`;
+    }
+
+    async function fetchFilteredCollectionDocs(collectionName, dateFieldName, dateFrom, dateTo, doctorUid, clientFilterLower) {
+        const isAdmin = currentUserProfile.Rola === 'administrator';
+        const clinicId = currentUserProfile['ID lecznicy'] || '';
+
+        let rawDocs = [];
+
+        // Próba szybkiego zapytania zakresowego w Firestore, a w razie braku indeksu — automatyczny fallback
+        try {
+            let q = db.collection(collectionName);
+            if (clinicId) {
+                q = q.where('id_lecznicy', '==', clinicId);
+            } else if (!isAdmin) {
+                return [];
+            }
+            q = q.where(dateFieldName, '>=', dateFrom).where(dateFieldName, '<=', dateTo);
+            const snap = await q.get();
+            rawDocs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        } catch (err) {
+            console.warn(`Fallback pobierania ${collectionName} (filtrowanie lokalne po dacie):`, err.message);
+            let qFallback = db.collection(collectionName);
+            if (clinicId) {
+                qFallback = qFallback.where('id_lecznicy', '==', clinicId);
+            } else if (!isAdmin) {
+                return [];
+            }
+            const snap = await qFallback.get();
+            rawDocs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        }
+
+        return rawDocs.filter(doc => {
+            const docDate = doc[dateFieldName] || (doc.header && doc.header.dataWykonania) || '';
+            if (docDate < dateFrom || docDate > dateTo) return false;
+            if (doctorUid !== 'ALL' && doc.lekarz_uid !== doctorUid) return false;
+
+            if (clientFilterLower) {
+                const cName = String(doc.klient_nazwa || doc.klient || (doc.header && doc.header.klient) || '').toLowerCase();
+                if (!cName.includes(clientFilterLower)) return false;
+            }
+            return true;
+        });
+    }
+
+    function triggerBlobDownload(blob, fileName) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 2500);
+    }
+
+    function csvEscape(val) {
+        const s = String(val ?? '').replace(/\r?\n/g, ' ').trim();
+        if (s.includes(';') || s.includes('"')) {
+            return `"${s.replace(/"/g, '""')}"`;
+        }
+        return s;
+    }
+
+    async function runBulkZipDownload() {
+        if (isExportRunning) return;
+        if (!isOwnerOrAdminUser()) {
+            return alert('⛔ Brak uprawnień.');
+        }
+        if (typeof JSZip === 'undefined') {
+            return alert('Biblioteka pakująca JSZip jeszcze się ładuje lub brak połączenia z internetem. Odśwież stronę i spróbuj ponownie.');
+        }
+
+        const dateFrom = dateFromInp?.value || '';
+        const dateTo = dateToInp?.value || '';
+        if (!dateFrom || !dateTo) {
+            return alert('Wybierz datę początkową (Od) oraz końcową (Do).');
+        }
+        if (dateFrom > dateTo) {
+            return alert('Data „Od” nie może być późniejsza niż data „Do”.');
+        }
+
+        const doctorUid = doctorSel?.value || 'ALL';
+        const clientFilterLower = (clientInp?.value || '').trim().toLowerCase();
+
+        isExportRunning = true;
+        startBtn.disabled = true;
+        startBtn.textContent = '⏳ Pobieranie...';
+        if (progressBox) progressBox.style.display = 'block';
+        if (progressText) progressText.textContent = 'Pobieranie dokumentów z bazy Firebase...';
+
+        try {
+            const zip = new JSZip();
+            const usedPaths = new Set();
+
+            if (currentZipExportType === 'cards') {
+                const cards = await fetchFilteredCollectionDocs('archiwumKarty', 'dataWykonania', dateFrom, dateTo, doctorUid, clientFilterLower);
+                if (cards.length === 0) {
+                    alert(`Brak Kart Leczenia w wybranym przedziale dat (${formatDatePL(dateFrom)} – ${formatDatePL(dateTo)}).`);
+                    return;
+                }
+
+                cards.sort((a, b) => String(a.dataWykonania || '').localeCompare(String(b.dataWykonania || '')));
+
+                const csvLines = [
+                    'Lp.;Data wykonania;Klient;Nr stada;Nr dokumentu;Lekarz;Liczba wierszy lekow;Nazwa pliku w paczce'
+                ];
+
+                for (let i = 0; i < cards.length; i++) {
+                    const c = cards[i];
+                    const dStr = sanitizeFilePart(c.dataWykonania || (c.header && c.header.dataWykonania) || 'Brak-daty');
+                    const kStr = sanitizeFilePart(c.klient_nazwa || (c.header && c.header.klient) || 'Klient');
+                    const nrStr = sanitizeFilePart(c.nrDokumentu || (c.header && c.header.nrDokumentu) || `ID-${c.id}`);
+                    const baseFileName = `${dStr}_${kStr}_KL_${nrStr}`;
+                    const filePath = makeUniquePath(usedPaths, 'Karty_Leczenia/', baseFileName, '.html');
+
+                    zip.file(filePath, buildStandaloneCardHTML(c));
+
+                    csvLines.push([
+                        i + 1,
+                        csvEscape(c.dataWykonania || ''),
+                        csvEscape(c.klient_nazwa || (c.header && c.header.klient) || ''),
+                        csvEscape((c.header && c.header.nrStada) || ''),
+                        csvEscape(c.nrDokumentu || ''),
+                        csvEscape(c.lekarz_nazwisko || ''),
+                        Array.isArray(c.table) ? c.table.length : 0,
+                        csvEscape(filePath)
+                    ].join(';'));
+
+                    if (i % 25 === 0 && progressText) {
+                        progressText.textContent = `Przygotowywanie kart: ${i + 1} / ${cards.length}...`;
+                        await new Promise(r => setTimeout(r, 0));
+                    }
+                }
+
+                zip.file('00_SPIS_KART_LECZENIA.csv', '\uFEFF' + csvLines.join('\r\n'));
+
+                if (progressText) progressText.textContent = `Kompresowanie paczki ZIP (${cards.length} kart)...`;
+                const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+                triggerBlobDownload(blob, `Karty_Leczenia_${dateFrom}_do_${dateTo}.zip`);
+
+                await saveBackupMeta('cards', {
+                    downloadedAt: new Date().toISOString(),
+                    dateFrom,
+                    dateTo,
+                    count: cards.length,
+                    byUser: `${currentUserProfile.Imie || ''} ${currentUserProfile.Nazwisko || ''}`.trim()
+                });
+
+                if (typeof showToast === 'function') {
+                    showToast(`✅ Pobrano paczkę ZIP (${cards.length} kart leczenia)!`, 'success', 4000);
+                }
+                if (modal) modal.style.display = 'none';
+
+            } else {
+                // ARCHIWUM PARAGONÓW
+                const statusMode = receiptModeSel?.value || 'ALL_SPLIT';
+                let receipts = await fetchFilteredCollectionDocs('archiwumParagony', 'data', dateFrom, dateTo, doctorUid, clientFilterLower);
+
+                if (statusMode === 'PAID_ONLY') {
+                    receipts = receipts.filter(r => r.status === 'Zapłacone' || r.status === 'Przelew');
+                } else if (statusMode === 'DEBT_ONLY') {
+                    receipts = receipts.filter(r => r.status === 'Dług');
+                }
+
+                if (receipts.length === 0) {
+                    alert(`Brak paragonów spełniających kryteria w przedziale ${formatDatePL(dateFrom)} – ${formatDatePL(dateTo)}.`);
+                    return;
+                }
+
+                receipts.sort((a, b) => String(a.data || '').localeCompare(String(b.data || '')));
+
+                let sumCash = 0, sumTransfer = 0, sumDebt = 0;
+                let cntPaid = 0, cntDebt = 0;
+
+                const csvLines = [
+                    'Lp.;Data;Klient;Nr dokumentu;Status platnosci;Suma (zl);Wystawil;Czynnosci;Plik w paczce'
+                ];
+
+                for (let i = 0; i < receipts.length; i++) {
+                    const r = receipts[i];
+                    const amount = Number(r.suma) || 0;
+                    const st = r.status || 'Zapłacone';
+                    const isDebt = st === 'Dług';
+
+                    if (isDebt) {
+                        sumDebt += amount;
+                        cntDebt++;
+                    } else {
+                        cntPaid++;
+                        if (st === 'Przelew') sumTransfer += amount;
+                        else sumCash += amount;
+                    }
+
+                    const folder = statusMode === 'ALL_SPLIT'
+                        ? (isDebt ? 'Dlug/' : 'Zaplacone/')
+                        : (isDebt ? 'Paragony_Dlug/' : 'Paragony_Zaplacone/');
+
+                    const dStr = sanitizeFilePart(r.data || 'Brak-daty');
+                    const kStr = sanitizeFilePart(r.klient || 'Klient');
+                    const stTag = isDebt ? 'DLUG' : (st === 'Przelew' ? 'PRZELEW' : 'ZAPLACONE');
+                    const kwotaStr = `${amount.toFixed(2)}zl`;
+                    const nrStr = sanitizeFilePart(r.nrDokumentu || `ID-${r.id}`);
+
+                    const baseName = `${dStr}_${kStr}_${stTag}_${kwotaStr}_${nrStr}`;
+                    const filePath = makeUniquePath(usedPaths, folder, baseName, '.html');
+
+                    zip.file(filePath, buildStandaloneReceiptHTML(r));
+
+                    csvLines.push([
+                        i + 1,
+                        csvEscape(r.data || ''),
+                        csvEscape(r.klient || ''),
+                        csvEscape(r.nrDokumentu || ''),
+                        csvEscape(st),
+                        amount.toFixed(2).replace('.', ','),
+                        csvEscape(r.lekarz_nazwisko || ''),
+                        csvEscape(r.czynnosci || ''),
+                        csvEscape(filePath)
+                    ].join(';'));
+
+                    if (i % 30 === 0 && progressText) {
+                        progressText.textContent = `Pakowanie paragonów: ${i + 1} / ${receipts.length}...`;
+                        await new Promise(res => setTimeout(res, 0));
+                    }
+                }
+
+                const summaryHtml = `<!DOCTYPE html>
+<html lang="pl"><head><meta charset="utf-8"><title>Podsumowanie paragonów ${esc(dateFrom)} - ${esc(dateTo)}</title>
+<style>body{font-family:Arial,sans-serif;max-width:720px;margin:24px auto;padding:0 15px;color:#222;} .box{border:1px solid #ccc;border-radius:8px;padding:16px;margin-bottom:16px;}</style>
+</head><body>
+    <h2>📊 Zbiorcze podsumowanie pobranych paragonów</h2>
+    <p>Przedział dat: <b>${esc(formatDatePL(dateFrom))} – ${esc(formatDatePL(dateTo))}</b> • Wygenerowano: ${esc(formatDateTimePL(new Date().toISOString()))}</p>
+    <div class="box">
+        <p>✔️ <b>Zapłacone (Gotówka):</b> ${sumCash.toFixed(2).replace('.', ',')} zł</p>
+        <p>🏦 <b>Zapłacone (Przelew):</b> ${sumTransfer.toFixed(2).replace('.', ',')} zł</p>
+        <p style="color:#1b5e20;font-size:16px;">💰 <b>Łącznie opłacone (${cntPaid} dok.): ${(sumCash + sumTransfer).toFixed(2).replace('.', ',')} zł</b></p>
+        <hr>
+        <p style="color:#c0392b;font-size:16px;">📉 <b>Niespłacony Dług (${cntDebt} dok.): ${sumDebt.toFixed(2).replace('.', ',')} zł</b></p>
+        <hr>
+        <p style="font-size:17px;"><b>SUMA WSZYSTKICH DOKUMENTÓW (${receipts.length}): ${(sumCash + sumTransfer + sumDebt).toFixed(2).replace('.', ',')} zł</b></p>
+    </div>
+</body></html>`;
+
+                zip.file('00_PODSUMOWANIE_FINANSOWE.html', summaryHtml);
+                zip.file('00_ZESTAWIENIE_PARAGONOW.csv', '\uFEFF' + csvLines.join('\r\n'));
+
+                if (progressText) progressText.textContent = `Kompresowanie paczki ZIP (${receipts.length} paragonów)...`;
+                const suffixMap = { ALL_SPLIT: 'Wszystkie_Podzial', PAID_ONLY: 'Tylko_Zaplacone', DEBT_ONLY: 'Tylko_Dlug' };
+                const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+                triggerBlobDownload(blob, `Paragony_${suffixMap[statusMode] || 'Kopia'}_${dateFrom}_do_${dateTo}.zip`);
+
+                await saveBackupMeta('receipts', {
+                    downloadedAt: new Date().toISOString(),
+                    dateFrom,
+                    dateTo,
+                    mode: statusMode,
+                    count: receipts.length,
+                    byUser: `${currentUserProfile.Imie || ''} ${currentUserProfile.Nazwisko || ''}`.trim()
+                });
+
+                if (typeof showToast === 'function') {
+                    showToast(`✅ Pobrano paczkę ZIP (${receipts.length} paragonów)!`, 'success', 4000);
+                }
+                if (modal) modal.style.display = 'none';
+            }
+        } catch (err) {
+            console.error('Błąd generowania paczki ZIP:', err);
+            alert('❌ Wystąpił błąd podczas tworzenia archiwum ZIP: ' + (err.message || err));
+        } finally {
+            isExportRunning = false;
+            startBtn.disabled = false;
+            startBtn.textContent = '📥 Pobierz paczkę .ZIP';
+            if (progressBox) progressBox.style.display = 'none';
+        }
+    }
+
+    // Podpięcie przycisków w modalu
+    const closeZipModal = () => { if (!isExportRunning && modal) modal.style.display = 'none'; };
+    document.getElementById('zipModalCloseXBtn')?.addEventListener('click', closeZipModal);
+    document.getElementById('zipModalCancelBtn')?.addEventListener('click', closeZipModal);
+    modal?.addEventListener('click', (e) => { if (e.target === modal) closeZipModal(); });
+    startBtn?.addEventListener('click', runBulkZipDownload);
+
+    document.querySelectorAll('[data-zip-preset]').forEach(btn => {
+        btn.addEventListener('click', () => applyDatePreset(btn.getAttribute('data-zip-preset')));
+    });
+
+    // Automatyczne odświeżanie widoczności paska i przypominajki przy otwieraniu zakładek Archiwum
+    document.getElementById('menuArchiwumKartyBtn')?.addEventListener('click', () => setTimeout(refreshArchiveBackupBanners, 50));
+    document.getElementById('menuArchiwumParagonyBtn')?.addEventListener('click', () => setTimeout(refreshArchiveBackupBanners, 50));
+
+    ['archiwumKartySection', 'archiwumParagonySection'].forEach(secId => {
+        const el = document.getElementById(secId);
+        if (el && typeof MutationObserver !== 'undefined') {
+            const obs = new MutationObserver(() => {
+                if (el.style.display !== 'none') refreshArchiveBackupBanners();
+            });
+            obs.observe(el, { attributes: true, attributeFilter: ['style'] });
+        }
+    });
+
+    if (typeof auth !== 'undefined') {
+        auth.onAuthStateChanged(() => {
+            setTimeout(refreshArchiveBackupBanners, 800);
+        });
+    }
+});
+</script>
 </body>
 </html>
