@@ -38052,9 +38052,11 @@ document.addEventListener('DOMContentLoaded', () => {
 </script>
 <!-- ===================================================================== -->
 <!-- 📦 ZBIORCZE POBIERANIE KART I PARAGONÓW JAKO ORYGINALNE PLIKI .PDF    -->
-<!-- Wersja V3 (html2pdf + JSZip) — tylko dla właściciela i administratora -->
+<!-- Wersja V4 (bezpośredni html2canvas + jsPDF + JSZip)                   -->
 <!-- ===================================================================== -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
 <style>
     .kl-pdf-zip-banner {
@@ -38101,69 +38103,76 @@ document.addEventListener('DOMContentLoaded', () => {
         background: #dceafb;
     }
 
-    /* Scoped styl oryginalnej Karty Leczenia A4 do renderowania PDF */
-    #klPdfRenderStageV3 {
-        font-family: 'Nunito', Arial, Helvetica, sans-serif;
-        color: #000;
-        background: #fff;
-        line-height: 1.3;
+    /* Styl sceny renderującej oryginalny wygląd Karty Leczenia A4 do PDF */
+    #klDirectPdfStageV4 {
+        font-family: 'Nunito', Arial, Helvetica, sans-serif !important;
+        color: #000000 !important;
+        background-color: #ffffff !important;
+        line-height: 1.32 !important;
     }
-    #klPdfRenderStageV3 .pdf-card-title {
+    #klDirectPdfStageV4 * {
+        visibility: visible !important;
+        opacity: 1 !important;
+        box-sizing: border-box;
+    }
+    #klDirectPdfStageV4 .pdf-card-title {
         text-align: center;
         font-size: 13px;
         font-weight: 800;
         text-transform: uppercase;
         margin: 0 0 10px 0;
-        color: #000;
+        color: #000000 !important;
     }
-    #klPdfRenderStageV3 .pdf-top-section {
+    #klDirectPdfStageV4 .pdf-top-section {
         display: grid;
         grid-template-columns: 1fr 1fr 1fr;
         gap: 10px;
         font-size: 11.5px;
         margin-bottom: 10px;
+        color: #000000 !important;
     }
-    #klPdfRenderStageV3 .pdf-top-section > div {
+    #klDirectPdfStageV4 .pdf-top-section > div {
         padding: 4px;
     }
-    #klPdfRenderStageV3 table.pdf-karta-table {
+    #klDirectPdfStageV4 table.pdf-karta-table {
         width: 100% !important;
         border-collapse: collapse !important;
-        border: 1px solid #000 !important;
+        border: 1px solid #000000 !important;
         font-size: 10.5px !important;
-        margin-bottom: 8px;
+        margin-bottom: 8px !important;
+        background-color: #ffffff !important;
     }
-    #klPdfRenderStageV3 table.pdf-karta-table th,
-    #klPdfRenderStageV3 table.pdf-karta-table td {
-        border: 1px solid #000 !important;
+    #klDirectPdfStageV4 table.pdf-karta-table th,
+    #klDirectPdfStageV4 table.pdf-karta-table td {
+        border: 1px solid #000000 !important;
         padding: 4px 5px !important;
         vertical-align: middle !important;
         word-break: break-word !important;
         overflow-wrap: break-word !important;
         white-space: normal !important;
-        color: #000 !important;
+        color: #000000 !important;
     }
-    #klPdfRenderStageV3 table.pdf-karta-table th {
+    #klDirectPdfStageV4 table.pdf-karta-table th {
         background-color: #EBF5E6 !important;
         text-align: center !important;
         font-weight: 700 !important;
     }
-    #klPdfRenderStageV3 .pdf-signatures {
+    #klDirectPdfStageV4 .pdf-signatures {
         display: flex;
         justify-content: space-between;
         margin-top: 14px;
-        page-break-inside: avoid;
     }
-    #klPdfRenderStageV3 .pdf-sig-box {
+    #klDirectPdfStageV4 .pdf-sig-box {
         width: 48%;
         display: flex;
         flex-direction: column;
         align-items: center;
         text-align: center;
         font-size: 11px;
+        color: #000000 !important;
     }
-    #klPdfRenderStageV3 .pdf-sig-img {
-        height: 55px;
+    #klDirectPdfStageV4 .pdf-sig-img {
+        height: 56px;
         max-width: 240px;
         object-fit: contain;
         margin-top: 4px;
@@ -38172,39 +38181,39 @@ document.addEventListener('DOMContentLoaded', () => {
 </style>
 
 <!-- Modal konfiguracji zbiorczego pobierania PDF -->
-<div id="klPdfZipModalV3" class="product-search-modal" style="display: none; z-index: 22500;">
+<div id="klPdfZipModalV4" class="product-search-modal" style="display: none; z-index: 22500;">
     <div class="form-card" style="width: 95vw; max-width: 540px; height: auto; max-height: 92vh; overflow-y: auto;">
         <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px;">
-            <h3 id="klZipModalTitleV3" style="margin: 0; font-size: 20px; color: #1b5e20;">📦 Pobierz Karty PDF (.ZIP)</h3>
-            <button type="button" class="btn ghost small" id="klZipCloseXBtnV3">✕</button>
+            <h3 id="klZipModalTitleV4" style="margin: 0; font-size: 20px; color: #1b5e20;">📦 Pobierz Karty PDF (.ZIP)</h3>
+            <button type="button" class="btn ghost small" id="klZipCloseXBtnV4">✕</button>
         </div>
 
-        <p id="klZipModalSubV3" style="font-size: 13px; color: #555; margin: 0 0 12px 0; line-height: 1.4;">
+        <p id="klZipModalSubV4" style="font-size: 13px; color: #555; margin: 0 0 12px 0; line-height: 1.4;">
             Każdy dokument zostanie wygenerowany jako osobny plik <b>.PDF</b> o oryginalnym wyglądzie i spakowany do jednej paczki <b>.ZIP</b>.
         </p>
 
         <div class="kl-zip-presets">
-            <button type="button" data-kl-preset="this_month">Ten miesiąc</button>
-            <button type="button" data-kl-preset="prev_month">Poprzedni miesiąc</button>
-            <button type="button" data-kl-preset="this_year">Ten rok</button>
-            <button type="button" data-kl-preset="prev_year">Poprzedni rok</button>
-            <button type="button" data-kl-preset="5_years">Ostatnie 5 lat</button>
+            <button type="button" data-kl-preset-v4="this_month">Ten miesiąc</button>
+            <button type="button" data-kl-preset-v4="prev_month">Poprzedni miesiąc</button>
+            <button type="button" data-kl-preset-v4="this_year">Ten rok</button>
+            <button type="button" data-kl-preset-v4="prev_year">Poprzedni rok</button>
+            <button type="button" data-kl-preset-v4="5_years">Ostatnie 5 lat</button>
         </div>
 
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
             <div class="form-row" style="margin: 0;">
-                <label for="klZipDateFromV3" style="font-size: 14px;">Data od *</label>
-                <input type="date" id="klZipDateFromV3" style="font-size: 15px; padding: 8px;">
+                <label for="klZipDateFromV4" style="font-size: 14px;">Data od *</label>
+                <input type="date" id="klZipDateFromV4" style="font-size: 15px; padding: 8px;">
             </div>
             <div class="form-row" style="margin: 0;">
-                <label for="klZipDateToV3" style="font-size: 14px;">Data do *</label>
-                <input type="date" id="klZipDateToV3" style="font-size: 15px; padding: 8px;">
+                <label for="klZipDateToV4" style="font-size: 14px;">Data do *</label>
+                <input type="date" id="klZipDateToV4" style="font-size: 15px; padding: 8px;">
             </div>
         </div>
 
-        <div class="form-row" id="klZipReceiptModeRowV3" style="display: none; background: #f8f9fa; padding: 10px; border-radius: 8px; border: 1px solid #dce1e6; margin-bottom: 10px;">
-            <label for="klZipReceiptModeSelV3" style="font-size: 14px; color: #2c3e50;">Podział i status paragonów:</label>
-            <select id="klZipReceiptModeSelV3" style="font-size: 15px; padding: 8px; background: #fff;">
+        <div class="form-row" id="klZipReceiptModeRowV4" style="display: none; background: #f8f9fa; padding: 10px; border-radius: 8px; border: 1px solid #dce1e6; margin-bottom: 10px;">
+            <label for="klZipReceiptModeSelV4" style="font-size: 14px; color: #2c3e50;">Podział i status paragonów:</label>
+            <select id="klZipReceiptModeSelV4" style="font-size: 15px; padding: 8px; background: #fff;">
                 <option value="ALL_SPLIT">Wszystkie — osobne foldery: Zapłacone / Dług</option>
                 <option value="PAID_ONLY">Tylko Zapłacone (Gotówka + Przelew)</option>
                 <option value="DEBT_ONLY">Tylko Dług (Niespłacone)</option>
@@ -38212,34 +38221,34 @@ document.addEventListener('DOMContentLoaded', () => {
         </div>
 
         <div class="form-row" style="margin-bottom: 10px;">
-            <label for="klZipDoctorSelV3" style="font-size: 14px;">Pracownik (wystawiający):</label>
-            <select id="klZipDoctorSelV3" style="font-size: 15px; padding: 8px;">
+            <label for="klZipDoctorSelV4" style="font-size: 14px;">Pracownik (wystawiający):</label>
+            <select id="klZipDoctorSelV4" style="font-size: 15px; padding: 8px;">
                 <option value="ALL">Cała lecznica (wszyscy pracownicy)</option>
             </select>
         </div>
 
         <div class="form-row" style="margin-bottom: 12px;">
-            <label for="klZipClientInpV3" style="font-size: 14px;">Klient (opcjonalnie — puste = wszyscy):</label>
-            <input type="text" id="klZipClientInpV3" list="klientList" autocomplete="off" placeholder="Zostaw puste, aby pobrać wszystkich..." style="font-size: 15px; padding: 8px;">
+            <label for="klZipClientInpV4" style="font-size: 14px;">Klient (opcjonalnie — puste = wszyscy):</label>
+            <input type="text" id="klZipClientInpV4" list="klientList" autocomplete="off" placeholder="Zostaw puste, aby pobrać wszystkich..." style="font-size: 15px; padding: 8px;">
         </div>
 
         <div class="form-actions" style="justify-content: space-between; border-top: 1px solid #eee; padding-top: 12px; margin-top: 8px;">
-            <button type="button" class="btn ghost" id="klZipCancelBtnV3">Anuluj</button>
-            <button type="button" class="btn primary" id="klZipStartBtnV3" style="font-size: 16px; font-weight: 800; padding: 10px 18px;">
-                📥 Generuj pliki PDF (.ZIP)
+            <button type="button" class="btn ghost" id="klZipCancelBtnV4">Anuluj</button>
+            <button type="button" class="btn primary" id="klZipStartBtnV4" style="font-size: 16px; font-weight: 800; padding: 10px 18px;">
+                📥 Pobierz paczkę PDF (.ZIP)
             </button>
         </div>
     </div>
 </div>
 
-<!-- Pełnoekranowy pasek postępu na czas renderowania plików PDF -->
-<div id="klPdfFullOverlayV3" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(247, 249, 245, 0.98); z-index: 22600; flex-direction: column; justify-content: center; align-items: center; padding: 20px; box-sizing: border-box; text-align: center;">
+<!-- Pełnoekranowy ekran postępu na czas generowania PDF -->
+<div id="klPdfFullOverlayV4" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(247, 249, 245, 0.99); z-index: 22600; flex-direction: column; justify-content: center; align-items: center; padding: 20px; box-sizing: border-box; text-align: center;">
     <div style="background: #fff; border: 1px solid #c8e6c9; border-radius: 14px; padding: 24px 28px; max-width: 420px; width: 100%; box-shadow: 0 8px 24px rgba(0,0,0,0.12);">
         <div style="font-size: 34px; margin-bottom: 10px;">📄➡️📦</div>
         <h3 style="margin: 0 0 8px 0; color: #1b5e20; font-size: 19px;">Generowanie dokumentów PDF...</h3>
-        <p id="klPdfOverlayStatusV3" style="margin: 0 0 14px 0; font-size: 14.5px; font-weight: 700; color: #333;">Przygotowywanie...</p>
+        <p id="klPdfOverlayStatusV4" style="margin: 0 0 14px 0; font-size: 14.5px; font-weight: 700; color: #333;">Przygotowywanie...</p>
         <div style="width: 100%; height: 12px; background: #e8f5e9; border-radius: 6px; overflow: hidden; border: 1px solid #c8e6c9;">
-            <div id="klPdfOverlayBarV3" style="width: 0%; height: 100%; background: #2e7d32; transition: width 0.2s ease;"></div>
+            <div id="klPdfOverlayBarV4" style="width: 0%; height: 100%; background: #2e7d32; transition: width 0.2s ease;"></div>
         </div>
         <p style="margin: 12px 0 0 0; font-size: 12px; color: #777;">Proszę nie zamykać karty do zakończenia pobierania.</p>
     </div>
@@ -38247,8 +38256,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
 <script>
 document.addEventListener('DOMContentLoaded', () => {
-    // Usunięcie ewentualnych starych elementów z poprzedniej wersji, gdyby zostały w pliku
-    ['zipBulkExportModal', 'cardsZipBackupBanner', 'receiptsZipBackupBanner'].forEach(oldId => {
+    // Czyszczenie ewentualnych pozostałości po starszych wersjach
+    ['zipBulkExportModal', 'cardsZipBackupBanner', 'receiptsZipBackupBanner', 'klPdfZipModalV3', 'klCardsPdfBannerV3', 'klReceiptsPdfBannerV3', 'klPdfFullOverlayV3'].forEach(oldId => {
         document.getElementById(oldId)?.remove();
     });
 
@@ -38257,18 +38266,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let currentExportType = 'cards';
     let isGenerating = false;
+    const externalSigCache = new Map();
 
-    const modal = document.getElementById('klPdfZipModalV3');
-    const dateFromInp = document.getElementById('klZipDateFromV3');
-    const dateToInp = document.getElementById('klZipDateToV3');
-    const receiptModeRow = document.getElementById('klZipReceiptModeRowV3');
-    const receiptModeSel = document.getElementById('klZipReceiptModeSelV3');
-    const doctorSel = document.getElementById('klZipDoctorSelV3');
-    const clientInp = document.getElementById('klZipClientInpV3');
-    const startBtn = document.getElementById('klZipStartBtnV3');
-    const fullOverlay = document.getElementById('klPdfFullOverlayV3');
-    const overlayStatus = document.getElementById('klPdfOverlayStatusV3');
-    const overlayBar = document.getElementById('klPdfOverlayBarV3');
+    const modal = document.getElementById('klPdfZipModalV4');
+    const dateFromInp = document.getElementById('klZipDateFromV4');
+    const dateToInp = document.getElementById('klZipDateToV4');
+    const receiptModeRow = document.getElementById('klZipReceiptModeRowV4');
+    const receiptModeSel = document.getElementById('klZipReceiptModeSelV4');
+    const doctorSel = document.getElementById('klZipDoctorSelV4');
+    const clientInp = document.getElementById('klZipClientInpV4');
+    const startBtn = document.getElementById('klZipStartBtnV4');
+    const fullOverlay = document.getElementById('klPdfFullOverlayV4');
+    const overlayStatus = document.getElementById('klPdfOverlayStatusV4');
+    const overlayBar = document.getElementById('klPdfOverlayBarV4');
 
     const esc = (s) => String(s ?? '')
         .replace(/&/g, '&amp;')
@@ -38281,17 +38291,23 @@ document.addEventListener('DOMContentLoaded', () => {
             const s = document.createElement('script');
             s.src = url;
             s.onload = resolve;
-            s.onerror = () => reject(new Error('Nie udało się załadować biblioteki: ' + url));
+            s.onerror = () => reject(new Error('Nie udało się pobrać biblioteki: ' + url));
             document.head.appendChild(s);
         });
     }
 
-    async function ensurePdfAndZipReady() {
+    async function ensureRenderLibrariesReady() {
         if (typeof JSZip === 'undefined') {
             await loadScriptDynamic('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
         }
-        if (typeof html2pdf === 'undefined') {
-            await loadScriptDynamic('https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js');
+        if (typeof html2canvas === 'undefined') {
+            await loadScriptDynamic('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+        }
+        if (!(window.jspdf && window.jspdf.jsPDF) && typeof window.jsPDF === 'undefined') {
+            await loadScriptDynamic('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+        }
+        if (document.fonts && document.fonts.ready) {
+            try { await document.fonts.ready; } catch (_) {}
         }
     }
 
@@ -38416,12 +38432,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function refreshBackupBanners() {
-        ensureBannerInjected('archiwumKartySection', 'klCardsPdfBannerV3', 'cards', '📦 Pobierz Karty PDF (.ZIP)');
-        ensureBannerInjected('archiwumParagonySection', 'klReceiptsPdfBannerV3', 'receipts', '📦 Pobierz Paragony PDF (.ZIP)');
+        ensureBannerInjected('archiwumKartySection', 'klCardsPdfBannerV4', 'cards', '📦 Pobierz Karty PDF (.ZIP)');
+        ensureBannerInjected('archiwumParagonySection', 'klReceiptsPdfBannerV4', 'receipts', '📦 Pobierz Paragony PDF (.ZIP)');
 
         const allowed = isOwnerOrAdminUser();
-        const cardsBanner = document.getElementById('klCardsPdfBannerV3');
-        const receiptsBanner = document.getElementById('klReceiptsPdfBannerV3');
+        const cardsBanner = document.getElementById('klCardsPdfBannerV4');
+        const receiptsBanner = document.getElementById('klReceiptsPdfBannerV4');
 
         if (!allowed) {
             if (cardsBanner) cardsBanner.style.display = 'none';
@@ -38432,7 +38448,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (cardsBanner) {
             cardsBanner.style.display = 'flex';
             const meta = getBackupMeta('cards');
-            const txtEl = document.getElementById('klCardsPdfBannerV3_text');
+            const txtEl = document.getElementById('klCardsPdfBannerV4_text');
             if (meta && meta.downloadedAt) {
                 cardsBanner.classList.remove('never-downloaded');
                 txtEl.innerHTML = `🛡️ <b>Ostatnia kopia PDF (ZIP):</b> pobrano <b>${esc(formatDateTimePL(meta.downloadedAt))}</b><br>` +
@@ -38446,7 +38462,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (receiptsBanner) {
             receiptsBanner.style.display = 'flex';
             const meta = getBackupMeta('receipts');
-            const txtEl = document.getElementById('klReceiptsPdfBannerV3_text');
+            const txtEl = document.getElementById('klReceiptsPdfBannerV4_text');
             if (meta && meta.downloadedAt) {
                 receiptsBanner.classList.remove('never-downloaded');
                 const modeMap = {
@@ -38523,16 +38539,16 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         currentExportType = type;
-        const titleEl = document.getElementById('klZipModalTitleV3');
-        const subEl = document.getElementById('klZipModalSubV3');
+        const titleEl = document.getElementById('klZipModalTitleV4');
+        const subEl = document.getElementById('klZipModalSubV4');
 
         if (type === 'cards') {
             if (titleEl) titleEl.textContent = '📦 Pobierz Karty Leczenia PDF (.ZIP)';
-            if (subEl) subEl.innerHTML = 'Każda karta zostanie zapisana jako osobny plik <b>.PDF (A4 poziomo)</b> o oryginalnym wyglądzie Karty Leczenia i spakowana do archiwum <b>.ZIP</b>.';
+            if (subEl) subEl.innerHTML = 'Każda karta zostanie wygenerowana jako osobny plik <b>.PDF (A4 poziomo)</b> o wyglądzie Karty Leczenia i spakowana do archiwum <b>.ZIP</b>.';
             if (receiptModeRow) receiptModeRow.style.display = 'none';
         } else {
             if (titleEl) titleEl.textContent = '📦 Pobierz Paragony PDF (.ZIP)';
-            if (subEl) subEl.innerHTML = 'Każdy paragon zostanie zapisany jako osobny plik <b>.PDF</b> z podziałem na <b>Zapłacone</b> i <b>Dług</b> wraz z podsumowaniem finansowym PDF.';
+            if (subEl) subEl.innerHTML = 'Każdy paragon zostanie wygenerowany jako osobny plik <b>.PDF</b> z podziałem na <b>Zapłacone</b> i <b>Dług</b> wraz z podsumowaniem finansowym PDF.';
             if (receiptModeRow) receiptModeRow.style.display = 'block';
             if (receiptModeSel) receiptModeSel.value = 'ALL_SPLIT';
         }
@@ -38546,13 +38562,37 @@ document.addEventListener('DOMContentLoaded', () => {
         if (modal) modal.style.display = 'flex';
     }
 
-    function isValidSig(src) {
-        if (!src || typeof src !== 'string') return false;
+    async function resolveSafeSignatureSrc(src) {
+        if (!src || typeof src !== 'string') return '';
         const s = src.trim();
-        if (s.length < 40) return false;
-        if (s.startsWith('data:image/')) return true;
-        if (/^https?:\/\//i.test(s) && !s.endsWith('.html') && !s.endsWith('/')) return true;
-        return false;
+        if (s.length < 40) return '';
+        if (s.startsWith('data:image/')) return s;
+        if (!/^https?:\/\//i.test(s) || s.endsWith('.html') || s.endsWith('/')) return '';
+
+        if (externalSigCache.has(s)) return externalSigCache.get(s);
+
+        const dataUrl = await new Promise((resolve) => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            const timer = setTimeout(() => resolve(''), 3000);
+            img.onload = () => {
+                clearTimeout(timer);
+                try {
+                    const c = document.createElement('canvas');
+                    c.width = img.naturalWidth || 300;
+                    c.height = img.naturalHeight || 100;
+                    c.getContext('2d').drawImage(img, 0, 0);
+                    resolve(c.toDataURL('image/png'));
+                } catch (_) {
+                    resolve('');
+                }
+            };
+            img.onerror = () => { clearTimeout(timer); resolve(''); };
+            img.src = s;
+        });
+
+        externalSigCache.set(s, dataUrl);
+        return dataUrl;
     }
 
     function formatIloscDawkaHtml(raw) {
@@ -38567,8 +38607,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return esc(str.trim());
     }
 
-    // Buduje dokładny widok Karty Leczenia z aplikacji (#archiveCardContent / #kartaLeczeniaSection)
-    function buildOriginalCardDomHtml(card) {
+    async function buildOriginalCardDomHtml(card) {
         const h = card.header || {};
         const lecznica = h.nazwaLecznicy || (currentUserProfile && currentUserProfile['Nazwa lecznicy']) || '';
         const dataWyk = card.dataWykonania || h.dataWykonania || '';
@@ -38579,8 +38618,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const nrDok = card.nrDokumentu || h.nrDokumentu || '';
         const lekarzLinia = h.podpisLekarzaLinia || card.lekarz_nazwisko || '';
 
-        const sigDoc = isValidSig(h.podpisLekarzaImg) ? h.podpisLekarzaImg : '';
-        const sigOwner = isValidSig(card.podpisPosiadacza) ? card.podpisPosiadacza : '';
+        const [sigDoc, sigOwner] = await Promise.all([
+            resolveSafeSignatureSrc(h.podpisLekarzaImg),
+            resolveSafeSignatureSrc(card.podpisPosiadacza)
+        ]);
 
         const allRows = Array.isArray(card.table) ? card.table : [];
         const usedRows = [];
@@ -38601,7 +38642,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return rowsArr.map((r, i) => `
                 <tr>
                     <td style="text-align:center; width:28px;">${i + 1}.</td>
-                    <td style="max-width:210px;">${esc(r.opis || '')}</td>
+                    <td style="max-width:215px;">${esc(r.opis || '')}</td>
                     <td style="text-align:center; width:46px;">${esc(r.liczba || '')}</td>
                     <td style="text-align:center; width:95px;">${esc(r.rozpoznanie || '')}</td>
                     <td style="width:150px;">${esc(r.lek || '')}</td>
@@ -38612,11 +38653,8 @@ document.addEventListener('DOMContentLoaded', () => {
             `).join('');
         };
 
-        const docCorsAttr = sigDoc.startsWith('http') ? 'crossorigin="anonymous"' : '';
-        const ownCorsAttr = sigOwner.startsWith('http') ? 'crossorigin="anonymous"' : '';
-
         return `
-            <div>
+            <div style="background:#ffffff; color:#000000;">
                 <div class="pdf-card-title">
                     KARTA LECZENIA ZWIERZĄT GOSPODARSKICH ORAZ ZWIERZĄT, Z KTÓRYCH POZYSKANE TKANKI LUB PRODUKTY SĄ PRZEZNACZONE DO SPOŻYCIA PRZEZ LUDZI / EWIDENCJA LECZENIA ZWIERZĄT
                 </div>
@@ -38658,7 +38696,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <tbody>
                         ${buildSectionRows(usedRows)}
                         <tr>
-                            <td colspan="8" style="text-align:left !important; font-weight:bold; background:#f7f7f7; padding:5px 6px !important;">
+                            <td colspan="8" style="text-align:left !important; font-weight:bold; background:#f4f4f4 !important; padding:5px 6px !important;">
                                 Potwierdzenie nabycia produktu leczniczego weterynaryjnego/paszy leczniczej
                             </td>
                         </tr>
@@ -38666,23 +38704,23 @@ document.addEventListener('DOMContentLoaded', () => {
                     </tbody>
                 </table>
 
-                <p style="margin:6px 0; font-size:10.5px;">
+                <p style="margin:6px 0; font-size:10.5px; color:#000;">
                     <b>Oświadczam, że nabyte produkty lecznicze weterynaryjne/pasze lecznicze zostaną zastosowane zgodnie z zaleceniami lekarza weterynarii.</b>
                 </p>
 
-                <div class="pdf-signatures pdf-no-break">
+                <div class="pdf-signatures">
                     <div class="pdf-sig-box">
                         <b>Lekarz weterynarii</b>
-                        ${sigDoc ? `<img class="pdf-sig-img" src="${sigDoc}" ${docCorsAttr} onerror="this.style.display='none'">` : `<div style="height:45px;"></div>`}
+                        ${sigDoc ? `<img class="pdf-sig-img" src="${sigDoc}">` : `<div style="height:45px;"></div>`}
                         <span style="margin-top:2px;">${esc(lekarzLinia)}</span>
                     </div>
                     <div class="pdf-sig-box">
                         <b>Podpis posiadacza zwierzęcia</b>
-                        ${sigOwner ? `<img class="pdf-sig-img" src="${sigOwner}" ${ownCorsAttr} onerror="this.style.display='none'">` : `<div style="height:45px;"></div>`}
+                        ${sigOwner ? `<img class="pdf-sig-img" src="${sigOwner}">` : `<div style="height:45px;"></div>`}
                     </div>
                 </div>
 
-                <p style="margin:8px 0 0 0; font-size:10px;">
+                <p style="margin:8px 0 0 0; font-size:10px; color:#000;">
                     <b>Wyniki badań uzupełniających:</b><br>*W przypadku zwierząt znajdujących się w rejestrze zwierząt gospodarskich oznakowanych
                 </p>
             </div>
@@ -38719,16 +38757,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     </tr>
                 `;
             }).join('')
-            : `<tr><td colspan="5" style="text-align:center; color:#666;">Brak szczegółowych pozycji</td></tr>`;
+            : `<tr><td colspan="5" style="text-align:center;">Brak szczegółowych pozycji</td></tr>`;
 
         return `
-            <div style="padding:10px;">
+            <div style="padding:10px; background:#ffffff; color:#000000;">
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #000; padding-bottom:10px; margin-bottom:12px;">
                     <div>
                         <div style="font-size:16px; font-weight:800;">ROZLICZENIE WIZYTY (PARAGON WEWNĘTRZNY)</div>
-                        <div style="font-size:11.5px; color:#333; margin-top:3px;">${esc(lecznica)}</div>
+                        <div style="font-size:11.5px; margin-top:3px;">${esc(lecznica)}</div>
                     </div>
-                    <div style="padding:5px 12px; border-radius:6px; font-weight:800; font-size:12px; background:${badgeBg}; color:${badgeCol}; border:1px solid ${badgeCol};">
+                    <div style="padding:5px 12px; border-radius:6px; font-weight:800; font-size:12px; background:${badgeBg}; color:${badgeCol} !important; border:1px solid ${badgeCol};">
                         ${esc(status.toUpperCase())}
                     </div>
                 </div>
@@ -38740,7 +38778,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div><b>Wystawił:</b> ${esc(lekarz)}</div>
                 </div>
 
-                ${czynnosci ? `<div style="background:#f7f9f5; border:1px solid #dce4d8; padding:8px 10px; border-radius:6px; font-size:11.5px; margin-bottom:12px;"><b>Czynności / Usługi:</b> ${esc(czynnosci)}</div>` : ''}
+                ${czynnosci ? `<div style="background:#f7f9f5; border:1px solid #ccc; padding:8px 10px; border-radius:6px; font-size:11.5px; margin-bottom:12px;"><b>Czynności / Usługi:</b> ${esc(czynnosci)}</div>` : ''}
 
                 <table class="pdf-karta-table" style="font-size:11.5px !important;">
                     <thead>
@@ -38755,11 +38793,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     <tbody>${rowsHtml}</tbody>
                 </table>
 
-                <div style="text-align:right; font-size:16px; font-weight:800; color:${badgeCol}; margin-top:12px;">
+                <div style="text-align:right; font-size:16px; font-weight:800; color:${badgeCol} !important; margin-top:12px;">
                     SUMA: ${suma.toFixed(2).replace('.', ',')} zł
                 </div>
 
-                ${notatka ? `<div style="margin-top:10px; font-size:11px; border-top:1px dashed #aaa; padding-top:6px;"><b>Notatka:</b> ${esc(notatka)}</div>` : ''}
+                ${notatka ? `<div style="margin-top:10px; font-size:11px; border-top:1px dashed #999; padding-top:6px;"><b>Notatka:</b> ${esc(notatka)}</div>` : ''}
             </div>
         `;
     }
@@ -38772,19 +38810,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 <td>${esc(r.data || '')}</td>
                 <td>${esc(r.klient || '')}</td>
                 <td>${esc(r.nrDokumentu || '')}</td>
-                <td style="font-weight:bold; color:${r.status === 'Dług' ? '#c0392b' : '#1b5e20'};">${esc(r.status || '')}</td>
+                <td style="font-weight:bold; color:${r.status === 'Dług' ? '#c0392b' : '#1b5e20'} !important;">${esc(r.status || '')}</td>
                 <td style="text-align:right; font-weight:bold;">${(Number(r.suma) || 0).toFixed(2).replace('.', ',')} zł</td>
             </tr>
         `).join('');
 
         return `
-            <div style="padding:10px;">
+            <div style="padding:10px; background:#ffffff; color:#000000;">
                 <div style="font-size:16px; font-weight:800; margin-bottom:4px;">ZBIORCZE PODSUMOWANIE PARAGONÓW</div>
                 <div style="font-size:11.5px; margin-bottom:12px;"><b>${esc(lecznica)}</b><br>Okres: <b>${esc(formatDatePL(dateFrom))} – ${esc(formatDatePL(dateTo))}</b></div>
                 <div style="border:1px solid #000; padding:10px; margin-bottom:14px; font-size:12px; line-height:1.6;">
                     <div>✔️ <b>Gotówka:</b> ${sumCash.toFixed(2).replace('.', ',')} zł &nbsp;|&nbsp; 🏦 <b>Przelew:</b> ${sumTransfer.toFixed(2).replace('.', ',')} zł</div>
-                    <div style="color:#1b5e20; font-weight:800;">💰 Łącznie zapłacone (${cntPaid} dok.): ${(sumCash + sumTransfer).toFixed(2).replace('.', ',')} zł</div>
-                    <div style="color:#c0392b; font-weight:800;">📉 Niespłacony Dług (${cntDebt} dok.): ${sumDebt.toFixed(2).replace('.', ',')} zł</div>
+                    <div style="color:#1b5e20 !important; font-weight:800;">💰 Łącznie zapłacone (${cntPaid} dok.): ${(sumCash + sumTransfer).toFixed(2).replace('.', ',')} zł</div>
+                    <div style="color:#c0392b !important; font-weight:800;">📉 Niespłacony Dług (${cntDebt} dok.): ${sumDebt.toFixed(2).replace('.', ',')} zł</div>
                     <div style="border-top:1px solid #ccc; margin-top:4px; padding-top:4px; font-weight:800;">RAZEM (${receipts.length} dok.): ${(sumCash + sumTransfer + sumDebt).toFixed(2).replace('.', ',')} zł</div>
                 </div>
                 <table class="pdf-karta-table">
@@ -38804,58 +38842,136 @@ document.addEventListener('DOMContentLoaded', () => {
         `;
     }
 
-    // Renderuje HTML do binarnego pliku PDF (Uint8Array) przez html2pdf.js
+    // Bezpośredni render HTML -> Canvas -> jsPDF (bez wadliwego html2pdf)
     async function renderHtmlToPdfBytes(innerHtml, orientation = 'landscape') {
-        let stage = document.getElementById('klPdfRenderStageV3');
+        const JsPDFClass = (window.jspdf && window.jspdf.jsPDF) ? window.jspdf.jsPDF : window.jsPDF;
+        if (!JsPDFClass || typeof html2canvas === 'undefined') {
+            throw new Error('Biblioteki renderujące PDF nie zostały załadowane.');
+        }
+
+        let stage = document.getElementById('klDirectPdfStageV4');
         if (!stage) {
             stage = document.createElement('div');
-            stage.id = 'klPdfRenderStageV3';
+            stage.id = 'klDirectPdfStageV4';
             document.body.appendChild(stage);
         }
 
-        const widthPx = orientation === 'landscape' ? 1040 : 720;
-        stage.style.cssText = `position:absolute; top:0; left:0; width:${widthPx}px; background:#ffffff; color:#000000; z-index:22510; pointer-events:none; padding:10px 14px; box-sizing:border-box; transform:none;`;
+        const widthPx = orientation === 'landscape' ? 1060 : 740;
+        stage.style.cssText = [
+            'position: absolute',
+            'top: 0px',
+            'left: 0px',
+            `width: ${widthPx}px`,
+            'background-color: #ffffff',
+            'color: #000000',
+            'padding: 12px 16px',
+            'box-sizing: border-box',
+            'z-index: 22550',
+            'opacity: 1',
+            'visibility: visible',
+            'display: block',
+            'transform: none'
+        ].join(';');
+
         stage.innerHTML = innerHtml;
 
-        // Zaczekaj na załadowanie podpisów przed zrobieniem zrzutu do PDF
+        // Zaczekaj na pełne zdekodowanie obrazków podpisów
         const imgs = Array.from(stage.querySelectorAll('img'));
         await Promise.all(imgs.map(img => {
             if (img.complete && img.naturalWidth > 0) return Promise.resolve();
             return new Promise(res => {
                 const timer = setTimeout(res, 2000);
                 img.onload = () => { clearTimeout(timer); res(); };
-                img.onerror = () => { clearTimeout(timer); res(); };
+                img.onerror = () => { clearTimeout(timer); img.style.display = 'none'; res(); };
             });
         }));
 
-        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 25)));
+        // Dwie klatki na przeliczenie wysokości tabeli przez przeglądarkę
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 
-        const opt = {
-            margin: [7, 7, 7, 7],
-            image: { type: 'jpeg', quality: 0.96 },
-            html2canvas: {
-                scale: 2,
-                useCORS: true,
-                backgroundColor: '#ffffff',
-                x: 0,
-                y: 0,
-                scrollX: 0,
-                scrollY: 0,
-                width: widthPx,
-                windowWidth: widthPx
-            },
-            jsPDF: {
-                unit: 'mm',
-                format: 'a4',
-                orientation: orientation
-            },
-            pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', '.pdf-no-break'] }
-        };
+        const stageHeight = Math.max(stage.scrollHeight, stage.offsetHeight, 200);
 
-        const pdfInstance = await html2pdf().set(opt).from(stage).toPdf().get('pdf');
-        const arrayBuf = pdfInstance.output('arraybuffer');
+        const canvas = await html2canvas(stage, {
+            scale: 2,
+            useCORS: true,
+            backgroundColor: '#ffffff',
+            logging: false,
+            width: widthPx,
+            height: stageHeight,
+            windowWidth: Math.max(widthPx + 60, 1200),
+            windowHeight: Math.max(stageHeight + 120, 900),
+            onclone: (clonedDoc) => {
+                const ov = clonedDoc.getElementById('klPdfFullOverlayV4');
+                if (ov) ov.style.display = 'none';
+                const md = clonedDoc.getElementById('klPdfZipModalV4');
+                if (md) md.style.display = 'none';
+                const app = clonedDoc.getElementById('app-container');
+                if (app) app.style.display = 'none';
+            }
+        });
+
         stage.innerHTML = '';
-        return new Uint8Array(arrayBuf);
+
+        if (!canvas || canvas.width === 0 || canvas.height === 0) {
+            throw new Error('Nie udało się wyrenderować obrazu dokumentu (0px).');
+        }
+
+        const pdf = new JsPDFClass({
+            orientation: orientation === 'landscape' ? 'l' : 'p',
+            unit: 'mm',
+            format: 'a4',
+            compress: true
+        });
+
+        const pageW = orientation === 'landscape' ? 297 : 210;
+        const pageH = orientation === 'landscape' ? 210 : 297;
+        const margin = 8;
+        const maxW = pageW - margin * 2;
+        const maxH = pageH - margin * 2;
+
+        const naturalHeightMm = (canvas.height * maxW) / canvas.width;
+
+        // Standardowa karta mieści się na 1 stronie A4 (z lekkim dopasowaniem skali, by nie odrywać samych podpisów na 2. stronę)
+        if (naturalHeightMm <= maxH * 1.30) {
+            let drawW = maxW;
+            let drawH = naturalHeightMm;
+            if (drawH > maxH) {
+                drawH = maxH;
+                drawW = (canvas.width * maxH) / canvas.height;
+            }
+            const offsetX = margin + (maxW - drawW) / 2;
+            pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', offsetX, margin, drawW, drawH);
+        } else {
+            // Bardzo długa karta (wiele wierszy) — automatyczny podział na kolejne strony A4
+            const sliceHeightPx = Math.floor((maxH / maxW) * canvas.width);
+            let yPx = 0;
+            let pageIndex = 0;
+
+            while (yPx < canvas.height) {
+                const currentSlicePx = Math.min(sliceHeightPx, canvas.height - yPx);
+                const sliceCanvas = document.createElement('canvas');
+                sliceCanvas.width = canvas.width;
+                sliceCanvas.height = currentSlicePx;
+
+                const sCtx = sliceCanvas.getContext('2d');
+                sCtx.fillStyle = '#ffffff';
+                sCtx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+                sCtx.drawImage(
+                    canvas,
+                    0, yPx, canvas.width, currentSlicePx,
+                    0, 0, canvas.width, currentSlicePx
+                );
+
+                const sliceMmH = (currentSlicePx * maxW) / canvas.width;
+                if (pageIndex > 0) pdf.addPage();
+                pdf.addImage(sliceCanvas.toDataURL('image/jpeg', 0.95), 'JPEG', margin, margin, maxW, sliceMmH);
+
+                yPx += currentSlicePx;
+                pageIndex++;
+            }
+        }
+
+        return new Uint8Array(pdf.output('arraybuffer'));
     }
 
     async function fetchFilteredDocs(collectionName, dateField, dateFrom, dateTo, doctorUid, clientFilterLower) {
@@ -38919,11 +39035,11 @@ document.addEventListener('DOMContentLoaded', () => {
         window.scrollTo(0, 0);
 
         if (fullOverlay) fullOverlay.style.display = 'flex';
-        if (overlayBar) overlayBar.style.width = '2%';
-        if (overlayStatus) overlayStatus.textContent = 'Pobieranie dokumentów z bazy...';
+        if (overlayBar) overlayBar.style.width = '3%';
+        if (overlayStatus) overlayStatus.textContent = 'Przygotowywanie generatora PDF...';
 
         try {
-            await ensurePdfAndZipReady();
+            await ensureRenderLibrariesReady();
             const zip = new JSZip();
             const usedPaths = new Set();
 
@@ -38949,7 +39065,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     const nrStr = sanitizeFilePart(c.nrDokumentu || (c.header && c.header.nrDokumentu) || `ID-${c.id}`);
                     const filePath = makeUniquePath(usedPaths, 'Karty_Leczenia/', `${dStr}_${kStr}_KL_${nrStr}`, '.pdf');
 
-                    const pdfBytes = await renderHtmlToPdfBytes(buildOriginalCardDomHtml(c), 'landscape');
+                    const cardHtml = await buildOriginalCardDomHtml(c);
+                    const pdfBytes = await renderHtmlToPdfBytes(cardHtml, 'landscape');
                     zip.file(filePath, pdfBytes, { binary: true });
                 }
 
@@ -38968,7 +39085,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
 
                 if (typeof showToast === 'function') {
-                    showToast(`✅ Pobrano paczkę ZIP (${cards.length} oryginalnych kart PDF)!`, 'success', 4500);
+                    showToast(`✅ Pobrano paczkę ZIP (${cards.length} kart PDF)!`, 'success', 4500);
                 }
                 if (modal) modal.style.display = 'none';
 
@@ -39056,7 +39173,7 @@ document.addEventListener('DOMContentLoaded', () => {
             console.error('Błąd generowania plików PDF do ZIP:', err);
             alert('❌ Wystąpił błąd podczas tworzenia PDF: ' + (err.message || err));
         } finally {
-            document.getElementById('klPdfRenderStageV3')?.remove();
+            document.getElementById('klDirectPdfStageV4')?.remove();
             if (fullOverlay) fullOverlay.style.display = 'none';
             window.scrollTo(0, savedScrollY);
             isGenerating = false;
@@ -39065,13 +39182,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const closeModal = () => { if (!isGenerating && modal) modal.style.display = 'none'; };
-    document.getElementById('klZipCloseXBtnV3')?.addEventListener('click', closeModal);
-    document.getElementById('klZipCancelBtnV3')?.addEventListener('click', closeModal);
+    document.getElementById('klZipCloseXBtnV4')?.addEventListener('click', closeModal);
+    document.getElementById('klZipCancelBtnV4')?.addEventListener('click', closeModal);
     modal?.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
     startBtn?.addEventListener('click', executeBulkPdfZipExport);
 
-    document.querySelectorAll('[data-kl-preset]').forEach(btn => {
-        btn.addEventListener('click', () => applyDatePreset(btn.getAttribute('data-kl-preset')));
+    document.querySelectorAll('[data-kl-preset-v4]').forEach(btn => {
+        btn.addEventListener('click', () => applyDatePreset(btn.getAttribute('data-kl-preset-v4')));
     });
 
     document.getElementById('menuArchiwumKartyBtn')?.addEventListener('click', () => setTimeout(refreshBackupBanners, 50));
