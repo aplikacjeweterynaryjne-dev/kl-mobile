@@ -37116,10 +37116,10 @@ if (document.getElementById('faBlockAccountBox')) document.getElementById('faBlo
 });
 </script>
   <!-- ===================================================================== -->
-<!-- 🚗 SZYBKI SPIS Z AUTA (NIEOBOWIĄZKOWY, LOKALNY, TYLKO OSTATNI SPIS) -->
+<!-- 🚗 SZYBKI SPIS Z AUTA (LOKALNY + WCZYTYWANIE Z PLIKU + PEŁNA EDYCJA) -->
 <!-- ===================================================================== -->
 <div id="carStockCheckModal" class="product-search-modal" style="display: none; z-index: 22050;">
-    <div class="form-card" style="width: 96vw; max-width: 760px; height: auto; max-height: 92vh; display: flex; flex-direction: column;">
+    <div class="form-card" style="width: 96vw; max-width: 780px; height: auto; max-height: 92vh; display: flex; flex-direction: column;">
         <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 10px; flex-wrap: wrap;">
             <div>
                 <h3 id="carCheckHeaderTitle" style="margin: 0; font-size: 18px; color: #2c3e50; line-height: 1.3;">🚗 Spis z auta</h3>
@@ -37131,8 +37131,12 @@ if (document.getElementById('faBlockAccountBox')) document.getElementById('faBlo
                 <button type="button" class="btn small" id="carCheckUncheckedBtn" style="background: #fff8e1; border-color: #f39c12; color: #b76e00; font-weight: 800; font-size: 12.5px;">
                     📋 Nie policzyłeś, a mają stany (<span id="carCheckUncheckedCount">0</span>)
                 </button>
+                <button type="button" class="btn small" id="carCheckLoadFileBtn" style="background: #ede7f6; border-color: #b39ddb; color: #4527a0; font-weight: 800; font-size: 12.5px;" title="Wczytaj wcześniej zapisany plik spisu z telefonu lub komputera">
+                    📂 Wczytaj z pliku
+                </button>
+                <input type="file" id="carCheckFileInput" accept=".txt,.json,text/plain,application/json" style="display: none;">
                 <button type="button" class="btn small" id="carCheckNewBtn" style="background: #f4f6f8; border-color: #bbb; color: #333; font-weight: 800; font-size: 12.5px;">
-                    🆕 Zacznij nowy spis samochodu
+                    🆕 Zacznij nowy spis
                 </button>
                 <button type="button" class="btn ghost small" id="carCheckCloseXBtn">✕</button>
             </div>
@@ -37170,11 +37174,11 @@ if (document.getElementById('faBlockAccountBox')) document.getElementById('faBlo
             </div>
         </div>
 
-        <div style="flex: 1; min-height: 170px; max-height: 300px; overflow: auto; border: 1px solid #e0e0e0; border-radius: 8px; background: #fff;">
+        <div style="flex: 1; min-height: 170px; max-height: 310px; overflow: auto; border: 1px solid #e0e0e0; border-radius: 8px; background: #fff;">
             <table style="width: 100%; border-collapse: collapse; font-size: 13.5px;">
                 <thead style="background: #f8f9fa; position: sticky; top: 0; z-index: 1;">
                     <tr>
-                        <th style="padding: 8px; border-bottom: 1px solid #ddd; text-align: left;">Produkt</th>
+                        <th style="padding: 8px; border-bottom: 1px solid #ddd; text-align: left;">Produkt (kliknij, aby zmienić)</th>
                         <th style="padding: 8px; border-bottom: 1px solid #ddd; text-align: center; width: 105px;">Stan z apl.</th>
                         <th style="padding: 8px; border-bottom: 1px solid #ddd; text-align: center; width: 120px;">Stan z auta</th>
                         <th style="padding: 8px; border-bottom: 1px solid #ddd; text-align: center; width: 105px;">Różnica</th>
@@ -37183,7 +37187,7 @@ if (document.getElementById('faBlockAccountBox')) document.getElementById('faBlo
                 </thead>
                 <tbody id="carCheckListBody"></tbody>
             </table>
-            <p id="carCheckEmptyMsg" style="text-align: center; color: #999; padding: 20px; margin: 0;">Lista spisu z auta jest pusta.</p>
+            <p id="carCheckEmptyMsg" style="text-align: center; color: #999; padding: 20px; margin: 0;">Lista spisu z auta jest pusta. Dodaj pozycje powyżej lub kliknij „📂 Wczytaj z pliku”.</p>
         </div>
 
         <div class="form-actions" style="margin-top: 14px; justify-content: space-between; border-top: 1px solid #eee; padding-top: 12px; gap: 8px; flex-wrap: wrap;">
@@ -37221,11 +37225,14 @@ if (document.getElementById('faBlockAccountBox')) document.getElementById('faBlo
 <script>
 document.addEventListener('DOMContentLoaded', () => {
     const CAR_CHECK_STORAGE_PREFIX = 'kl_mobile_last_car_stock_v2';
+    const CAR_CHECK_DATA_MARKER = '###KL_CAR_CHECK_DATA###:';
+
     const modal = document.getElementById('carStockCheckModal');
     const uncheckedModal = document.getElementById('carCheckUncheckedModal');
     const uncheckedSearch = document.getElementById('carCheckUncheckedSearch');
     const uncheckedListEl = document.getElementById('carCheckUncheckedList');
     const uncheckedCountEl = document.getElementById('carCheckUncheckedCount');
+    const fileInput = document.getElementById('carCheckFileInput');
     const prodInput = document.getElementById('carCheckProductInput');
     const selectedStockBadge = document.getElementById('carCheckSelectedAppStockBadge');
     const qtyInput = document.getElementById('carCheckQtyInput');
@@ -37286,9 +37293,29 @@ document.addEventListener('DOMContentLoaded', () => {
         return `${CAR_CHECK_STORAGE_PREFIX}_${uid}`;
     }
 
+    // Dopasowuje wpisaną nazwę do dokładnej nazwy z bazy leków (ignorując wielkość liter)
+    function matchCanonicalProductName(rawName) {
+        const clean = String(rawName || '').trim();
+        if (!clean) return '';
+        const lower = clean.toLowerCase();
+
+        if (typeof produktyGlowneCache !== 'undefined' && produktyGlowneCache) {
+            if (produktyGlowneCache.has(clean)) return clean;
+            for (const kName of produktyGlowneCache.keys()) {
+                if (String(kName || '').trim().toLowerCase() === lower) return String(kName).trim();
+            }
+        }
+        if (typeof nazwyLekow !== 'undefined' && Array.isArray(nazwyLekow)) {
+            const hit = nazwyLekow.find(n => String(n || '').trim().toLowerCase() === lower);
+            if (hit) return String(hit).trim();
+        }
+        return clean;
+    }
+
     function getUnitForProductName(name) {
-        if (!name || typeof mapaIlosci === 'undefined') return '';
-        const rawDose = String(mapaIlosci[name] || '').trim();
+        const canonical = matchCanonicalProductName(name);
+        if (!canonical || typeof mapaIlosci === 'undefined') return '';
+        const rawDose = String(mapaIlosci[canonical] || mapaIlosci[name] || '').trim();
         if (!rawDose) return '';
         const firstToken = rawDose.split(/[\s/]+/)[0] || '';
         return /^[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ.]+$/.test(firstToken) ? firstToken : '';
@@ -37304,11 +37331,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function getAppStockForProductName(name) {
-        const cleanName = String(name || '').trim();
+        const cleanName = matchCanonicalProductName(name);
         if (!cleanName) return 0;
         const lowerName = cleanName.toLowerCase();
 
-        // Pobieramy wyłącznie z aktywnego magazynu użytkownika (magazynCache)
         if (typeof magazynCache !== 'undefined' && magazynCache && typeof magazynCache.has === 'function') {
             if (typeof produktyGlowneCache !== 'undefined' && produktyGlowneCache) {
                 if (produktyGlowneCache.has(cleanName)) {
@@ -37372,7 +37398,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (!prodName) return;
                 const lower = prodName.toLowerCase();
 
-                // Pomijamy usunięte/archiwalne rekordy spoza aktywnej bazy leków lecznicy
                 if (activeCatalogLower.size > 0 && !activeCatalogLower.has(lower)) return;
                 if (alreadyAddedNames.has(lower) || seenLower.has(lower)) return;
 
@@ -37473,7 +37498,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function syncAppStocksInItems() {
         carCheckItems.forEach(item => {
+            item.name = matchCanonicalProductName(item.name);
             item.appStock = getAppStockForProductName(item.name);
+            const resolvedUnit = getUnitForProductName(item.name);
+            if (resolvedUnit) item.unit = resolvedUnit;
         });
     }
 
@@ -37556,19 +37584,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
             return `
                 <tr>
-                    <td style="padding: 7px 8px; border-bottom: 1px solid #eee; font-weight: 600;">${esc(item.name)}</td>
-                    <td style="padding: 7px 8px; border-bottom: 1px solid #eee; text-align: center; color: #444; font-weight: 700;">
+                    <td style="padding: 6px 8px; border-bottom: 1px solid #eee;">
+                        <input type="text" list="listaLekow" value="${esc(item.name)}" onchange="updateCarCheckRowName(${idx}, this.value)" style="width: 100%; min-width: 150px; padding: 5px 7px; font-size: 13.5px; font-weight: 600; border: 1px solid #dcdcdc; border-radius: 5px; box-sizing: border-box; background: #fcfcfc;" title="Kliknij, aby edytować nazwę leku">
+                    </td>
+                    <td style="padding: 6px 8px; border-bottom: 1px solid #eee; text-align: center; color: #444; font-weight: 700; white-space: nowrap;">
                         ${formatNum(appStock)}${unitSuffix}
                     </td>
-                    <td style="padding: 7px 8px; border-bottom: 1px solid #eee; text-align: center;">
-                        <input type="number" min="0" step="any" value="${carStock}" onchange="updateCarCheckCarStock(${idx}, this.value)" style="width: 72px; padding: 4px 6px; font-size: 14px; font-weight: 700; text-align: center; border: 1px solid #ccc; border-radius: 5px;">
+                    <td style="padding: 6px 8px; border-bottom: 1px solid #eee; text-align: center; white-space: nowrap;">
+                        <input type="number" min="0" step="any" value="${carStock}" onchange="updateCarCheckCarStock(${idx}, this.value)" style="width: 72px; padding: 5px 6px; font-size: 14px; font-weight: 700; text-align: center; border: 1px solid #ccc; border-radius: 5px;">
                         ${unitSuffix ? `<span style="font-size: 12px; color: #555; margin-left: 2px;">${esc(unit)}</span>` : ''}
                     </td>
-                    <td style="padding: 7px 8px; border-bottom: 1px solid #eee; text-align: center; font-weight: 800; color: ${getDiffColor(diff)};">
+                    <td style="padding: 6px 8px; border-bottom: 1px solid #eee; text-align: center; font-weight: 800; color: ${getDiffColor(diff)}; white-space: nowrap;">
                         ${esc(formatDiffText(diff, unit))}
                     </td>
-                    <td style="padding: 7px 8px; border-bottom: 1px solid #eee; text-align: center;">
-                        <button type="button" class="btn warn small" onclick="removeCarCheckRow(${idx})" style="padding: 2px 7px; font-size: 12px;" title="Usuń pozycję">✕</button>
+                    <td style="padding: 6px 8px; border-bottom: 1px solid #eee; text-align: center;">
+                        <button type="button" class="btn warn small" onclick="removeCarCheckRow(${idx})" style="padding: 3px 7px; font-size: 12px;" title="Usuń pozycję">✕</button>
                     </td>
                 </tr>
             `;
@@ -37577,9 +37607,45 @@ document.addEventListener('DOMContentLoaded', () => {
         updateUncheckedCounterBadge();
     }
 
+    // Edycja nazwy produktu bezpośrednio w wierszu tabeli
+    window.updateCarCheckRowName = function(idx, newRawName) {
+        if (!carCheckItems[idx]) return;
+        const cleanName = matchCanonicalProductName(newRawName);
+        if (!cleanName) {
+            renderCarCheckList();
+            return;
+        }
+
+        const currentCarQty = Number(carCheckItems[idx].carStock) || 0;
+        const duplicateIdx = carCheckItems.findIndex((it, i) =>
+            i !== idx && String(it.name || '').trim().toLowerCase() === cleanName.toLowerCase()
+        );
+
+        if (duplicateIdx !== -1) {
+            if (confirm(`Produkt „${cleanName}” jest już na liście spisu. Połączyć obie pozycje (zsumować stan z auta)?`)) {
+                carCheckItems[duplicateIdx].carStock = parseFloat(
+                    ((Number(carCheckItems[duplicateIdx].carStock) || 0) + currentCarQty).toFixed(2)
+                );
+                carCheckItems[duplicateIdx].appStock = getAppStockForProductName(cleanName);
+                carCheckItems[duplicateIdx].unit = getUnitForProductName(cleanName);
+                carCheckItems.splice(idx, 1);
+            } else {
+                renderCarCheckList();
+                return;
+            }
+        } else {
+            carCheckItems[idx].name = cleanName;
+            carCheckItems[idx].appStock = getAppStockForProductName(cleanName);
+            carCheckItems[idx].unit = getUnitForProductName(cleanName);
+        }
+
+        renderCarCheckList();
+        persistLastCarCheck();
+    };
+
     window.updateCarCheckCarStock = function(idx, val) {
         if (!carCheckItems[idx]) return;
-        const num = parseFloat(val);
+        const num = parseFloat(String(val).replace(',', '.'));
         carCheckItems[idx].carStock = (!isNaN(num) && num >= 0) ? num : 0;
         renderCarCheckList();
         persistLastCarCheck();
@@ -37593,8 +37659,8 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     function addProductToCarCheck(name, carQty) {
-        const cleanName = String(name || '').trim();
-        const numCar = parseFloat(carQty);
+        const cleanName = matchCanonicalProductName(name);
+        const numCar = parseFloat(String(carQty).replace(',', '.'));
         if (!cleanName) {
             alert('Wybierz lub wpisz nazwę produktu.');
             prodInput?.focus();
@@ -37633,6 +37699,78 @@ document.addEventListener('DOMContentLoaded', () => {
         prodInput?.focus();
     }
 
+    // Parser wczytywanego pliku (.txt z metadanymi, starszego .txt tekstowego lub .json)
+    function parseCarCheckFileContent(rawText) {
+        const text = String(rawText || '').trim();
+        if (!text) return null;
+
+        // 1. Nowy plik .txt ze znacznikiem JSON na dole
+        const markerPos = text.indexOf(CAR_CHECK_DATA_MARKER);
+        if (markerPos !== -1) {
+            const jsonPart = text.slice(markerPos + CAR_CHECK_DATA_MARKER.length).trim().split(/\r?\n/)[0];
+            try {
+                const parsed = JSON.parse(jsonPart);
+                if (parsed && Array.isArray(parsed.items)) return parsed;
+            } catch (e) {
+                console.warn('Błąd odczytu sekcji JSON z pliku spisu, próba odczytu tekstowego:', e);
+            }
+        }
+
+        // 2. Czysty plik .json
+        if (text.startsWith('{') || text.startsWith('[')) {
+            try {
+                const parsed = JSON.parse(text);
+                if (Array.isArray(parsed)) return { dateISO: '', items: parsed };
+                if (parsed && Array.isArray(parsed.items)) return parsed;
+            } catch (_) {}
+        }
+
+        // 3. Starsze pliki .txt wygenerowane wcześniej (parsowanie wierszy tekstowych)
+        const lines = text.split(/\r?\n/);
+        let parsedDateISO = '';
+        const items = [];
+
+        for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line) continue;
+
+            // Wyciągnięcie daty z nagłówka "SPIS Z AUTA — DD.MM.RRRR — ..."
+            const hdrMatch = line.match(/SPIS Z AUTA\s*[—\-]\s*(\d{2})\.(\d{2})\.(\d{4})/i);
+            if (hdrMatch) {
+                parsedDateISO = `${hdrMatch[3]}-${hdrMatch[2]}-${hdrMatch[1]}`;
+                continue;
+            }
+
+            // Format 4-kolumnowy: "1. Nazwa | Aplikacja: 10 ml | Auto: 8 ml | Roznica: -2 ml"
+            const pipeMatch = line.match(/^\d+\.\s*(.+?)\s*\|\s*Aplikacja:\s*([+-]?\d+(?:[.,]\d+)?)(?:\s*([^\s|]+))?\s*\|\s*Auto:\s*([+-]?\d+(?:[.,]\d+)?)(?:\s*([^\s|]+))?/i);
+            if (pipeMatch) {
+                const name = pipeMatch[1].trim();
+                const carStock = parseFloat(pipeMatch[4].replace(',', '.'));
+                const unit = (pipeMatch[5] || pipeMatch[3] || '').trim();
+                if (name && !isNaN(carStock)) {
+                    items.push({ name, carStock: Math.max(0, carStock), unit });
+                }
+                continue;
+            }
+
+            // Najstarszy format: "1. Nazwa — 8 ml"
+            const dashMatch = line.match(/^\d+\.\s*(.+?)\s*[—\-]\s*([+-]?\d+(?:[.,]\d+)?)(?:\s*(.+))?$/);
+            if (dashMatch && !line.includes('|')) {
+                const name = dashMatch[1].trim();
+                const carStock = parseFloat(dashMatch[2].replace(',', '.'));
+                const unit = (dashMatch[3] || '').trim();
+                if (name && !isNaN(carStock)) {
+                    items.push({ name, carStock: Math.max(0, carStock), unit });
+                }
+            }
+        }
+
+        if (items.length > 0) {
+            return { dateISO: parsedDateISO, items };
+        }
+        return null;
+    }
+
     function resolveProductByPlu(code) {
         const cleanCode = String(code || '').trim();
         if (!cleanCode) return null;
@@ -37667,6 +37805,73 @@ document.addEventListener('DOMContentLoaded', () => {
         if (pluInput) pluInput.value = '';
         refreshSelectedProductHint();
         if (modal) modal.style.display = 'flex';
+    });
+
+    // Obsługa przycisku "📂 Wczytaj z pliku"
+    document.getElementById('carCheckLoadFileBtn')?.addEventListener('click', () => {
+        if (!fileInput) return;
+        fileInput.value = '';
+        fileInput.click();
+    });
+
+    fileInput?.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            const parsed = parseCarCheckFileContent(ev.target?.result || '');
+            if (!parsed || !Array.isArray(parsed.items) || parsed.items.length === 0) {
+                alert('Nie udało się rozpoznać pozycji spisu w wybranym pliku. Wskaż plik .txt pobrany ze „Spisu z auta”.');
+                return;
+            }
+
+            if (carCheckItems.length > 0) {
+                const ok = confirm(
+                    `Wczytać spis z pliku „${file.name}” (${parsed.items.length} poz.)?\n\n` +
+                    `Obecna lista na ekranie zostanie zastąpiona wczytanym spisem i od razu będziesz mógł go edytować.`
+                );
+                if (!ok) return;
+            }
+
+            // Scalenie ewentualnych duplikatów i podpięcie pod aktualne stany bazy leków
+            const merged = [];
+            parsed.items.forEach(rawIt => {
+                const canonicalName = matchCanonicalProductName(rawIt.name || '');
+                if (!canonicalName) return;
+                const carVal = parseFloat(String(rawIt.carStock ?? rawIt.qty ?? 0).replace(',', '.'));
+                const cleanCarStock = (!isNaN(carVal) && carVal >= 0) ? carVal : 0;
+                const unit = getUnitForProductName(canonicalName) || String(rawIt.unit || '').trim();
+                const appStock = getAppStockForProductName(canonicalName);
+
+                const existing = merged.find(m => m.name.toLowerCase() === canonicalName.toLowerCase());
+                if (existing) {
+                    existing.carStock = parseFloat((existing.carStock + cleanCarStock).toFixed(2));
+                } else {
+                    merged.push({
+                        name: canonicalName,
+                        appStock,
+                        carStock: cleanCarStock,
+                        unit
+                    });
+                }
+            });
+
+            carCheckItems = merged;
+            carCheckDateISO = parsed.dateISO || getLocalTodayISO();
+            carCheckCreatedAtISO = new Date().toISOString();
+            syncAppStocksInItems();
+            renderCarCheckList();
+            persistLastCarCheck();
+
+            if (typeof showToast === 'function') {
+                showToast(`📂 Wczytano spis z pliku (${carCheckItems.length} poz.) — gotowy do edycji!`, 'success');
+            }
+        };
+        reader.onerror = () => {
+            alert('Wystąpił błąd podczas odczytu pliku z urządzenia.');
+        };
+        reader.readAsText(file, 'UTF-8');
     });
 
     const closeCarCheckModal = () => { if (modal) modal.style.display = 'none'; };
@@ -37736,6 +37941,16 @@ document.addEventListener('DOMContentLoaded', () => {
         const userName = getCurrentUserFullName();
         const stamp = `${carCheckDateISO || getLocalTodayISO()}_${userName.toLowerCase().replace(/[^a-z0-9]+/gi, '-')}`;
 
+        const exportPayload = JSON.stringify({
+            dateISO: carCheckDateISO || getLocalTodayISO(),
+            exportedAt: new Date().toISOString(),
+            items: carCheckItems.map(it => ({
+                name: it.name,
+                carStock: Number(it.carStock) || 0,
+                unit: it.unit || ''
+            }))
+        });
+
         const lines = [
             `SPIS Z AUTA — ${dateLabel} — ${userName}`,
             'Spis roboczy (nie zmienia stanów magazynowych)',
@@ -37750,7 +37965,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 return `${idx + 1}. ${it.name} | Aplikacja: ${formatNum(appS)}${u} | Auto: ${formatNum(carS)}${u} | Roznica: ${formatDiffText(diff, it.unit)}`;
             }),
             '----------------------------------------------------------------------------',
-            `Łącznie pozycji: ${carCheckItems.length}`
+            `Łącznie pozycji: ${carCheckItems.length}`,
+            '',
+            `${CAR_CHECK_DATA_MARKER}${exportPayload}`
         ];
 
         const blob = new Blob([lines.join('\r\n')], { type: 'text/plain;charset=utf-8' });
