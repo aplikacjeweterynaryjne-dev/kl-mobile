@@ -37115,7 +37115,7 @@ if (document.getElementById('faBlockAccountBox')) document.getElementById('faBlo
     });
 });
 </script>
-   <!-- ===================================================================== -->
+  <!-- ===================================================================== -->
 <!-- 🚗 SZYBKI SPIS Z AUTA (NIEOBOWIĄZKOWY, LOKALNY, TYLKO OSTATNI SPIS) -->
 <!-- ===================================================================== -->
 <div id="carStockCheckModal" class="product-search-modal" style="display: none; z-index: 22050;">
@@ -37294,41 +37294,99 @@ document.addEventListener('DOMContentLoaded', () => {
         return /^[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ.]+$/.test(firstToken) ? firstToken : '';
     }
 
+    function extractStockNumber(entry) {
+        if (entry === undefined || entry === null || entry === '') return 0;
+        const val = (typeof entry === 'object')
+            ? (entry.stan !== undefined ? entry.stan : (entry.ilosc !== undefined ? entry.ilosc : 0))
+            : entry;
+        const num = parseFloat(val);
+        return isNaN(num) ? 0 : num;
+    }
+
     function getAppStockForProductName(name) {
         const cleanName = String(name || '').trim();
         if (!cleanName) return 0;
+        const lowerName = cleanName.toLowerCase();
 
-        if (typeof magazynCache !== 'undefined' && magazynCache && typeof magazynCache.forEach === 'function') {
-            if (typeof produktyGlowneCache !== 'undefined' && produktyGlowneCache && produktyGlowneCache.has(cleanName)) {
-                const pid = produktyGlowneCache.get(cleanName);
-                if (magazynCache.has(pid)) {
-                    const entry = magazynCache.get(pid);
-                    const val = (typeof entry === 'object' && entry !== null) ? entry.stan : entry;
-                    const num = parseFloat(val);
-                    if (!isNaN(num)) return num;
+        // Pobieramy wyłącznie z aktywnego magazynu użytkownika (magazynCache)
+        if (typeof magazynCache !== 'undefined' && magazynCache && typeof magazynCache.has === 'function') {
+            if (typeof produktyGlowneCache !== 'undefined' && produktyGlowneCache) {
+                if (produktyGlowneCache.has(cleanName)) {
+                    const pid = produktyGlowneCache.get(cleanName);
+                    return magazynCache.has(pid) ? extractStockNumber(magazynCache.get(pid)) : 0;
+                }
+                for (const [kName, pid] of produktyGlowneCache.entries()) {
+                    if (String(kName || '').trim().toLowerCase() === lowerName) {
+                        return magazynCache.has(pid) ? extractStockNumber(magazynCache.get(pid)) : 0;
+                    }
                 }
             }
             if (typeof productIDtoNameMap !== 'undefined' && productIDtoNameMap) {
                 for (const [pid, pName] of productIDtoNameMap.entries()) {
-                    if (String(pName || '').trim().toLowerCase() === cleanName.toLowerCase() && magazynCache.has(pid)) {
-                        const entry = magazynCache.get(pid);
-                        const val = (typeof entry === 'object' && entry !== null) ? entry.stan : entry;
-                        const num = parseFloat(val);
-                        if (!isNaN(num)) return num;
+                    if (String(pName || '').trim().toLowerCase() === lowerName && magazynCache.has(pid)) {
+                        return extractStockNumber(magazynCache.get(pid));
                     }
                 }
             }
-        }
-
-        if (typeof cachedProducts !== 'undefined' && Array.isArray(cachedProducts)) {
-            const hit = cachedProducts.find(p => String(p.nazwa || '').trim().toLowerCase() === cleanName.toLowerCase());
-            if (hit && hit.stan !== undefined && hit.stan !== null && hit.stan !== '') {
-                const num = parseFloat(hit.stan);
-                if (!isNaN(num)) return num;
-            }
+            return 0;
         }
 
         return 0;
+    }
+
+    function getUncheckedPositiveStockProducts() {
+        const alreadyAddedNames = new Set(
+            carCheckItems.map(it => String(it.name || '').trim().toLowerCase())
+        );
+
+        const activeCatalogLower = new Set();
+        if (typeof produktyGlowneCache !== 'undefined' && produktyGlowneCache && produktyGlowneCache.size > 0) {
+            for (const kName of produktyGlowneCache.keys()) {
+                activeCatalogLower.add(String(kName || '').trim().toLowerCase());
+            }
+        } else if (typeof nazwyLekow !== 'undefined' && Array.isArray(nazwyLekow) && nazwyLekow.length > 0) {
+            nazwyLekow.forEach(n => activeCatalogLower.add(String(n || '').trim().toLowerCase()));
+        }
+
+        const result = [];
+        const seenLower = new Set();
+
+        if (typeof magazynCache !== 'undefined' && magazynCache && typeof magazynCache.forEach === 'function') {
+            magazynCache.forEach((entry, pid) => {
+                const stock = extractStockNumber(entry);
+                if (stock <= 0) return;
+
+                let prodName = '';
+                if (typeof productIDtoNameMap !== 'undefined' && productIDtoNameMap && productIDtoNameMap.has(pid)) {
+                    prodName = String(productIDtoNameMap.get(pid) || '').trim();
+                }
+                if (!prodName && typeof produktyGlowneCache !== 'undefined' && produktyGlowneCache) {
+                    for (const [kName, kPid] of produktyGlowneCache.entries()) {
+                        if (String(kPid) === String(pid)) {
+                            prodName = String(kName || '').trim();
+                            break;
+                        }
+                    }
+                }
+
+                if (!prodName) return;
+                const lower = prodName.toLowerCase();
+
+                // Pomijamy usunięte/archiwalne rekordy spoza aktywnej bazy leków lecznicy
+                if (activeCatalogLower.size > 0 && !activeCatalogLower.has(lower)) return;
+                if (alreadyAddedNames.has(lower) || seenLower.has(lower)) return;
+
+                seenLower.add(lower);
+                result.push({
+                    name: prodName,
+                    stock,
+                    unit: getUnitForProductName(prodName)
+                });
+            });
+        }
+
+        result.sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+        return result;
     }
 
     function formatNum(val) {
@@ -37364,45 +37422,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (selectedStockBadge) {
             selectedStockBadge.textContent = `(Stan z aplikacji: ${formatNum(appStock)}${unitSuffix})`;
         }
-    }
-
-    function getUncheckedPositiveStockProducts() {
-        const alreadyAddedNames = new Set(
-            carCheckItems.map(it => String(it.name || '').trim().toLowerCase())
-        );
-        const candidateNames = new Set();
-
-        if (typeof cachedProducts !== 'undefined' && Array.isArray(cachedProducts)) {
-            cachedProducts.forEach(p => {
-                if (p && p.nazwa) candidateNames.add(String(p.nazwa).trim());
-            });
-        }
-        if (typeof nazwyLekow !== 'undefined' && Array.isArray(nazwyLekow)) {
-            nazwyLekow.forEach(n => {
-                if (n) candidateNames.add(String(n).trim());
-            });
-        }
-        if (typeof productIDtoNameMap !== 'undefined' && productIDtoNameMap) {
-            productIDtoNameMap.forEach(n => {
-                if (n) candidateNames.add(String(n).trim());
-            });
-        }
-
-        const result = [];
-        candidateNames.forEach(name => {
-            if (!name || alreadyAddedNames.has(name.toLowerCase())) return;
-            const stock = getAppStockForProductName(name);
-            if (stock > 0) {
-                result.push({
-                    name,
-                    stock,
-                    unit: getUnitForProductName(name)
-                });
-            }
-        });
-
-        result.sort((a, b) => a.name.localeCompare(b.name, 'pl'));
-        return result;
     }
 
     function updateUncheckedCounterBadge() {
