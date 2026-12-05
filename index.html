@@ -38050,11 +38050,13 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 });
 </script>
-    <!-- ===================================================================== -->
-<!-- 📦 ZBIORCZE POBIERANIE KOPII LOKALNEJ (.ZIP) + PRZYPOMINAJKA (5 LAT)  -->
+ <!-- ===================================================================== -->
+<!-- 📦 ZBIORCZE POBIERANIE KOPII LOKALNEJ (.ZIP Z PLIKAMI .PDF + 5 LAT)   -->
 <!-- Dostępne wyłącznie dla ról: właściciel oraz administrator             -->
 <!-- ===================================================================== -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/pdfmake.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
 
 <style>
     .zip-backup-banner {
@@ -38105,12 +38107,12 @@ document.addEventListener('DOMContentLoaded', () => {
 <div id="zipBulkExportModal" class="product-search-modal" style="display: none; z-index: 22500;">
     <div class="form-card" style="width: 95vw; max-width: 540px; height: auto; max-height: 92vh; overflow-y: auto;">
         <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px;">
-            <h3 id="zipModalTitle" style="margin: 0; font-size: 20px; color: #1b5e20;">📦 Pobierz zbiorczo (ZIP)</h3>
+            <h3 id="zipModalTitle" style="margin: 0; font-size: 20px; color: #1b5e20;">📦 Pobierz zbiorczo PDF (.ZIP)</h3>
             <button type="button" class="btn ghost small" id="zipModalCloseXBtn">✕</button>
         </div>
 
         <p id="zipModalSubtitle" style="font-size: 13px; color: #555; margin: 0 0 12px 0; line-height: 1.4;">
-            Wybierz przedział dat, aby pobrać dokumenty na dysk lokalny w jednej paczce ZIP (każdy dokument jako osobny plik z nazwiskiem klienta i datą w nazwie).
+            Wybierz przedział dat, aby pobrać gotowe dokumenty <b>.PDF</b> spakowane w jedną paczkę <b>.ZIP</b>.
         </p>
 
         <div class="zip-preset-bar">
@@ -38155,13 +38157,13 @@ document.addEventListener('DOMContentLoaded', () => {
         </div>
 
         <div id="zipProgressBox" style="display: none; background: #e8f5e9; border: 1px solid #a5d6a7; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 13.5px; color: #1b5e20; font-weight: 700;">
-            <div id="zipProgressText">Trwa przygotowywanie archiwum...</div>
+            <div id="zipProgressText">Trwa przygotowywanie plików PDF...</div>
         </div>
 
         <div class="form-actions" style="justify-content: space-between; border-top: 1px solid #eee; padding-top: 12px; margin-top: 8px;">
             <button type="button" class="btn ghost" id="zipModalCancelBtn">Anuluj</button>
             <button type="button" class="btn primary" id="zipStartDownloadBtn" style="font-size: 16px; font-weight: 800; padding: 10px 18px;">
-                📥 Pobierz paczkę .ZIP
+                📥 Pobierz PDF-y w .ZIP
             </button>
         </div>
     </div>
@@ -38174,6 +38176,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let currentZipExportType = 'cards'; // 'cards' | 'receipts'
     let isExportRunning = false;
+    const signaturePngCache = new Map();
 
     const modal = document.getElementById('zipBulkExportModal');
     const dateFromInp = document.getElementById('zipDateFrom');
@@ -38191,6 +38194,49 @@ document.addEventListener('DOMContentLoaded', () => {
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
+
+    // Czyści tekst pod kątem czcionki Roboto w PDF (zachowuje wszystkie polskie znaki, usuwa emoji i znaki sterujące)
+    function cleanPdfText(val) {
+        return String(val ?? '')
+            .replace(/\r\n/g, '\n')
+            .replace(/\r/g, '\n')
+            .replace(/\t/g, ' ')
+            .replace(/\u00A0/g, ' ')
+            .replace(/[\u200B-\u200D\uFEFF\uFE0F]/g, '')
+            .replace(/[\u{1F000}-\u{1FFFF}]/gu, '')
+            .trim();
+    }
+
+    // Ułatwia łamanie bardzo długich ciągów kolczyków rozdzielonych ukośnikiem (np. PL0054.../5483.../5468...)
+    function formatAnimalOpisForPdf(rawOpis) {
+        const cleaned = cleanPdfText(rawOpis);
+        if (cleaned.length > 20) {
+            return cleaned.replace(/([0-9A-Za-z])\/([0-9A-Za-z])/g, '$1 / $2');
+        }
+        return cleaned;
+    }
+
+    function loadScriptDynamic(url) {
+        return new Promise((resolve, reject) => {
+            const s = document.createElement('script');
+            s.src = url;
+            s.onload = resolve;
+            s.onerror = () => reject(new Error('Nie udało się pobrać biblioteki: ' + url));
+            document.head.appendChild(s);
+        });
+    }
+
+    async function ensureExportLibrariesLoaded() {
+        if (typeof JSZip === 'undefined') {
+            await loadScriptDynamic('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
+        }
+        if (typeof pdfMake === 'undefined') {
+            await loadScriptDynamic('https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/pdfmake.min.js');
+        }
+        if (typeof pdfMake !== 'undefined' && !pdfMake.vfs) {
+            await loadScriptDynamic('https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js');
+        }
+    }
 
     function isOwnerOrAdminUser() {
         if (typeof currentUserProfile === 'undefined' || !currentUserProfile) return false;
@@ -38231,7 +38277,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return clean ? clean.slice(0, 65) : fallback;
     }
 
-    function makeUniquePath(usedSet, folderPrefix, baseName, ext = '.html') {
+    function makeUniquePath(usedSet, folderPrefix, baseName, ext = '.pdf') {
         let candidate = `${folderPrefix}${baseName}${ext}`;
         let counter = 2;
         while (usedSet.has(candidate.toLowerCase())) {
@@ -38252,7 +38298,6 @@ document.addEventListener('DOMContentLoaded', () => {
             if (raw) meta = JSON.parse(raw);
         } catch (_) {}
 
-        // Fallback z dokumentu profilu w Firestore (jeśli pobrano na innym komputerze)
         if (typeof currentUserProfile !== 'undefined' && currentUserProfile) {
             const profileField = type === 'cards' ? 'ostatniBackupKartZip' : 'ostatniBackupParagonowZip';
             const remoteMeta = currentUserProfile[profileField];
@@ -38317,8 +38362,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function refreshArchiveBackupBanners() {
-        ensureBannerInjected('archiwumKartySection', 'cardsZipBackupBanner', 'cards', '📦 Pobierz zbiorczo Karty (ZIP)');
-        ensureBannerInjected('archiwumParagonySection', 'receiptsZipBackupBanner', 'receipts', '📦 Pobierz zbiorczo Paragony (ZIP)');
+        ensureBannerInjected('archiwumKartySection', 'cardsZipBackupBanner', 'cards', '📦 Pobierz zbiorczo PDF (ZIP)');
+        ensureBannerInjected('archiwumParagonySection', 'receiptsZipBackupBanner', 'receipts', '📦 Pobierz zbiorczo PDF (ZIP)');
 
         const allowed = isOwnerOrAdminUser();
         const cardsBanner = document.getElementById('cardsZipBackupBanner');
@@ -38336,11 +38381,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const txtEl = document.getElementById('cardsZipBackupBanner_text');
             if (meta && meta.downloadedAt) {
                 cardsBanner.classList.remove('never-downloaded');
-                txtEl.innerHTML = `🛡️ <b>Ostatnia kopia lokalna (ZIP):</b> pobrano <b>${esc(formatDateTimePL(meta.downloadedAt))}</b><br>` +
-                    `📅 <b>Zgrany przedział dat:</b> od <b>${esc(formatDatePL(meta.dateFrom))}</b> do <b>${esc(formatDatePL(meta.dateTo))}</b> (${Number(meta.count) || 0} kart)`;
+                txtEl.innerHTML = `🛡️ <b>Ostatnia kopia lokalna (PDF w ZIP):</b> pobrano <b>${esc(formatDateTimePL(meta.downloadedAt))}</b><br>` +
+                    `📅 <b>Zgrany przedział dat:</b> od <b>${esc(formatDatePL(meta.dateFrom))}</b> do <b>${esc(formatDatePL(meta.dateTo))}</b> (${Number(meta.count) || 0} kart PDF)`;
             } else {
                 cardsBanner.classList.add('never-downloaded');
-                txtEl.innerHTML = `🛡️ <b>Kopia bezpieczeństwa (5 lat):</b> Nie pobrano jeszcze zbiorczej paczki ZIP z kartami leczenia.`;
+                txtEl.innerHTML = `🛡️ <b>Kopia bezpieczeństwa (5 lat):</b> Nie pobrano jeszcze zbiorczej paczki ZIP z kartami PDF.`;
             }
         }
 
@@ -38356,11 +38401,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     DEBT_ONLY: 'Tylko Dług'
                 };
                 const modeLabel = modeMap[meta.mode] || 'Wszystkie';
-                txtEl.innerHTML = `🛡️ <b>Ostatnia kopia lokalna (ZIP):</b> pobrano <b>${esc(formatDateTimePL(meta.downloadedAt))}</b><br>` +
-                    `📅 <b>Zgrany przedział dat:</b> od <b>${esc(formatDatePL(meta.dateFrom))}</b> do <b>${esc(formatDatePL(meta.dateTo))}</b> • Zakres: <b>${esc(modeLabel)}</b> (${Number(meta.count) || 0} dok.)`;
+                txtEl.innerHTML = `🛡️ <b>Ostatnia kopia lokalna (PDF w ZIP):</b> pobrano <b>${esc(formatDateTimePL(meta.downloadedAt))}</b><br>` +
+                    `📅 <b>Zgrany przedział dat:</b> od <b>${esc(formatDatePL(meta.dateFrom))}</b> do <b>${esc(formatDatePL(meta.dateTo))}</b> • Zakres: <b>${esc(modeLabel)}</b> (${Number(meta.count) || 0} dok. PDF)`;
             } else {
                 receiptsBanner.classList.add('never-downloaded');
-                txtEl.innerHTML = `🛡️ <b>Kopia rozliczeń:</b> Nie pobrano jeszcze zbiorczej paczki ZIP z paragonami.`;
+                txtEl.innerHTML = `🛡️ <b>Kopia rozliczeń:</b> Nie pobrano jeszcze zbiorczej paczki ZIP z paragonami PDF.`;
             }
         }
     }
@@ -38429,17 +38474,16 @@ document.addEventListener('DOMContentLoaded', () => {
         const subEl = document.getElementById('zipModalSubtitle');
 
         if (type === 'cards') {
-            if (titleEl) titleEl.textContent = '📦 Pobierz zbiorczo Karty Leczenia (.ZIP)';
-            if (subEl) subEl.textContent = 'Pobiera oficjalne Karty Leczenia z wybranego okresu jako osobne pliki gotowe do otwarcia, przesłania po nazwie lub wydruku A4.';
+            if (titleEl) titleEl.textContent = '📦 Pobierz Karty Leczenia PDF (.ZIP)';
+            if (subEl) subEl.innerHTML = 'Każda karta leczenia z wybranego przedziału zostanie wygenerowana jako osobny, urzędowy dokument <b>.PDF (A4 poziomo)</b> i spakowana do pliku <b>.ZIP</b>.';
             if (receiptModeRow) receiptModeRow.style.display = 'none';
         } else {
-            if (titleEl) titleEl.textContent = '📦 Pobierz zbiorczo Paragony (.ZIP)';
-            if (subEl) subEl.textContent = 'Pobiera paragony z wybranego okresu z podziałem na Zapłacone oraz Dług wraz ze zbiorczym podsumowaniem kwot.';
+            if (titleEl) titleEl.textContent = '📦 Pobierz Paragony PDF (.ZIP)';
+            if (subEl) subEl.innerHTML = 'Każdy paragon zostanie zapisany jako osobny dokument <b>.PDF</b> z podziałem na <b>Zapłacone</b> oraz <b>Dług</b> wraz z podsumowaniem finansowym PDF.';
             if (receiptModeRow) receiptModeRow.style.display = 'block';
             if (receiptModeSel) receiptModeSel.value = 'ALL_SPLIT';
         }
 
-        // Domyślnie ustaw bieżący miesiąc (jeśli pola puste)
         if (!dateFromInp.value || !dateToInp.value) {
             applyDatePreset('this_month');
         }
@@ -38450,39 +38494,99 @@ document.addEventListener('DOMContentLoaded', () => {
         if (modal) modal.style.display = 'flex';
     }
 
-    function isValidSignatureSrc(src) {
-        if (!src || typeof src !== 'string') return false;
-        const s = src.trim();
-        if (s.length < 30) return false;
-        if (s.startsWith('data:image/')) return true;
-        if (/^https?:\/\//i.test(s) && !s.endsWith('.html') && !s.endsWith('/')) return true;
-        return false;
+    // Bezpieczna normalizacja podpisu (Base64 lub URL) do czystego PNG dla silnika PDF
+    async function normalizeSignatureToPngDataUrl(src) {
+        if (!src || typeof src !== 'string') return null;
+        const trimmed = src.trim();
+        if (trimmed.length < 40) return null;
+        if (trimmed === window.location.href || trimmed.endsWith('.html') || trimmed.endsWith('/')) return null;
+
+        if (signaturePngCache.has(trimmed)) {
+            return signaturePngCache.get(trimmed);
+        }
+
+        const result = await new Promise((resolve) => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            const timer = setTimeout(() => resolve(null), 3500);
+
+            img.onload = () => {
+                clearTimeout(timer);
+                try {
+                    const w = img.naturalWidth || img.width || 300;
+                    const h = img.naturalHeight || img.height || 100;
+                    if (w <= 1 || h <= 1) return resolve(null);
+
+                    const maxW = 420;
+                    const scale = w > maxW ? (maxW / w) : 1;
+                    const cw = Math.max(1, Math.round(w * scale));
+                    const ch = Math.max(1, Math.round(h * scale));
+
+                    const canvas = document.createElement('canvas');
+                    canvas.width = cw;
+                    canvas.height = ch;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, cw, ch);
+                    const pngUrl = canvas.toDataURL('image/png');
+                    resolve(pngUrl && pngUrl.length > 100 ? pngUrl : null);
+                } catch (_) {
+                    resolve(trimmed.startsWith('data:image/png;base64,') ? trimmed : null);
+                }
+            };
+            img.onerror = () => {
+                clearTimeout(timer);
+                resolve(null);
+            };
+            img.src = trimmed;
+        });
+
+        // Cache'uj podpisy lekarzy (URL lub krótsze klucze), aby nie powtarzać konwersji przy setkach kart
+        if (signaturePngCache.size < 60) {
+            signaturePngCache.set(trimmed, result);
+        }
+        return result;
     }
 
     function cleanIloscDawkaFromHtml(raw) {
         if (!raw) return '';
-        const str = String(raw);
+        let str = String(raw);
         if (str.includes('<input')) {
             const m = str.match(/value="([^"]*)"/i);
             const val = m ? m[1].trim() : '';
             const rest = str.replace(/<input[^>]*>/gi, '').trim();
-            return [val, rest].filter(Boolean).join(' ');
+            str = [val, rest].filter(Boolean).join(' ');
         }
-        return str.trim();
+        return cleanPdfText(str.replace(/([^\s])\[/g, '$1 ['));
     }
 
-    function buildStandaloneCardHTML(card) {
+    function generatePdfBlobFromDocDef(docDefinition) {
+        return new Promise((resolve, reject) => {
+            try {
+                pdfMake.createPdf(docDefinition).getBlob((blob) => {
+                    resolve(blob);
+                });
+            } catch (e) {
+                reject(e);
+            }
+        });
+    }
+
+    // Buduje oficjalną Kartę Leczenia Zwierząt A4 Poziomo w formacie wektorowym PDF
+    async function buildCardPdfBlob(card) {
         const h = card.header || {};
-        const lecznica = h.nazwaLecznicy || (currentUserProfile && currentUserProfile['Nazwa lecznicy']) || '';
-        const dataWyk = card.dataWykonania || h.dataWykonania || '';
-        const dataZgl = h.dataZgloszenia || dataWyk;
-        const nrStada = h.nrStada || '';
-        const klient = card.klient_nazwa || h.klient || '';
-        const adres = h.adresKlienta || '';
-        const nrDok = card.nrDokumentu || h.nrDokumentu || '';
-        const lekarzLinia = h.podpisLekarzaLinia || card.lekarz_nazwisko || '';
-        const sigDoc = isValidSignatureSrc(h.podpisLekarzaImg) ? h.podpisLekarzaImg : '';
-        const sigOwner = isValidSignatureSrc(card.podpisPosiadacza) ? card.podpisPosiadacza : '';
+        const lecznica = cleanPdfText(h.nazwaLecznicy || (currentUserProfile && currentUserProfile['Nazwa lecznicy']) || '');
+        const dataWyk = cleanPdfText(card.dataWykonania || h.dataWykonania || '');
+        const dataZgl = cleanPdfText(h.dataZgloszenia || dataWyk);
+        const nrStada = cleanPdfText(h.nrStada || '');
+        const klient = cleanPdfText(card.klient_nazwa || h.klient || '');
+        const adres = cleanPdfText(h.adresKlienta || '');
+        const nrDok = cleanPdfText(card.nrDokumentu || h.nrDokumentu || '');
+        const lekarzLinia = cleanPdfText(h.podpisLekarzaLinia || card.lekarz_nazwisko || '');
+
+        const [sigDocUrl, sigOwnerUrl] = await Promise.all([
+            normalizeSignatureToPngDataUrl(h.podpisLekarzaImg),
+            normalizeSignatureToPngDataUrl(card.podpisPosiadacza)
+        ]);
 
         const allRows = Array.isArray(card.table) ? card.table : [];
         const usedRows = [];
@@ -38494,214 +38598,401 @@ document.addEventListener('DOMContentLoaded', () => {
             else usedRows.push(r);
         });
 
-        const renderRowsHTML = (rowsArr) => {
-            if (rowsArr.length === 0) {
-                return `<tr><td style="text-align:center;">1.</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
+        const buildPdfDataRows = (arr) => {
+            if (arr.length === 0) {
+                return [[
+                    { text: '1.', alignment: 'center' },
+                    { text: '' },
+                    { text: '', alignment: 'center' },
+                    { text: '', alignment: 'center' },
+                    { text: '' },
+                    { text: '' },
+                    { text: '' },
+                    { text: '' }
+                ]];
             }
-            return rowsArr.map((r, i) => `
-                <tr>
-                    <td style="text-align:center;">${i + 1}.</td>
-                    <td>${esc(r.opis || '')}</td>
-                    <td style="text-align:center;">${esc(r.liczba || '')}</td>
-                    <td style="text-align:center;">${esc(r.rozpoznanie || '')}</td>
-                    <td>${esc(r.lek || '')}</td>
-                    <td>${esc(r.seria || '')}</td>
-                    <td>${esc(cleanIloscDawkaFromHtml(r.iloscDawka))}</td>
-                    <td style="white-space: pre-wrap;">${esc(r.karencja || '')}</td>
-                </tr>
-            `).join('');
+            return arr.map((r, idx) => [
+                { text: `${idx + 1}.`, alignment: 'center' },
+                { text: formatAnimalOpisForPdf(r.opis || '') },
+                { text: cleanPdfText(r.liczba || ''), alignment: 'center' },
+                { text: cleanPdfText(r.rozpoznanie || ''), alignment: 'center' },
+                { text: cleanPdfText(r.lek || '') },
+                { text: cleanPdfText(r.seria || '') },
+                { text: cleanIloscDawkaFromHtml(r.iloscDawka) },
+                { text: cleanPdfText(r.karencja || '') }
+            ]);
         };
 
-        return `<!DOCTYPE html>
-<html lang="pl">
-<head>
-<meta charset="utf-8">
-<title>Karta Leczenia - ${esc(klient)} - ${esc(nrDok)}</title>
-<style>
-    body { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; color: #000; margin: 16px; background: #fff; }
-    .print-bar { margin-bottom: 14px; padding: 10px; background: #f1f8f2; border: 1px solid #b7dfb9; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }
-    .print-bar button { padding: 8px 16px; font-size: 14px; font-weight: bold; background: #2e7d32; color: #fff; border: none; border-radius: 6px; cursor: pointer; }
-    h2 { text-align: center; font-size: 11.5pt; text-transform: uppercase; margin: 0 0 10px 0; }
-    .top-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; font-size: 9.5pt; margin-bottom: 10px; }
-    .top-grid > div { border: 1px solid #ddd; padding: 6px 8px; border-radius: 4px; }
-    table { width: 100%; border-collapse: collapse; font-size: 8.5pt; margin-bottom: 8px; }
-    th, td { border: 1px solid #000; padding: 4px 5px; vertical-align: middle; word-break: break-word; }
-    th { background: #EBF5E6; text-align: center; font-weight: bold; }
-    .divider { font-weight: bold; background: #f5f5f5; padding: 5px 8px; }
-    .signatures { display: flex; justify-content: space-between; margin-top: 14px; page-break-inside: avoid; }
-    .sig-box { width: 46%; text-align: center; font-size: 9pt; }
-    .sig-img { height: 55px; max-width: 240px; object-fit: contain; display: block; margin: 4px auto; }
-    .sig-placeholder { height: 55px; border-bottom: 1px dotted #777; width: 220px; margin: 4px auto; }
-    @media print {
-        @page { size: A4 landscape; margin: 1cm; }
-        body { margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-        .print-bar { display: none !important; }
+        const tableBody = [
+            // Wiersz nagłówkowy 1 (dokładnie 8 komórek)
+            [
+                { text: 'Lp.', rowSpan: 2, style: 'th' },
+                { text: 'Nazwa siedziby stada i opis leczonego zwierzęcia\n(gatunek, płeć, numer identyfikacyjny, sposób oznakowania, wiek, masa ciała)', rowSpan: 2, style: 'th' },
+                { text: 'Liczba leczonych zwierząt', rowSpan: 2, style: 'th' },
+                { text: 'Rozpoznanie albo wstępne rozpoznanie choroby', rowSpan: 2, style: 'th' },
+                { text: 'Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posiadacza zwierzęcia produkty lecznicze weterynaryjne lub pasze lecznicze', colSpan: 3, style: 'th' },
+                {},
+                {},
+                { text: 'Okres karencji / Zabieg leczniczy lub profilaktyczne zalecenia lekarskie oraz uwagi', rowSpan: 2, style: 'th' }
+            ],
+            // Wiersz nagłówkowy 2 (dokładnie 8 komórek)
+            [
+                {},
+                {},
+                {},
+                {},
+                { text: 'Nazwa produktu leczniczego / produktu leczniczego weterynaryjnego / paszy leczniczej', style: 'th' },
+                { text: 'Numer serii produktu leczniczego', style: 'th' },
+                { text: 'Ilość, dawkowanie zastosowanego lub nabytego produktu leczniczego i okres stosowania', style: 'th' },
+                {}
+            ],
+            ...buildPdfDataRows(usedRows),
+            // Wiersz rozdzielający sekcję produktów pozostawionych (8 komórek)
+            [
+                {
+                    text: 'Potwierdzenie nabycia produktu leczniczego weterynaryjnego / paszy leczniczej',
+                    colSpan: 8,
+                    bold: true,
+                    fillColor: '#F2F2F2',
+                    fontSize: 8,
+                    margin: [2, 2, 2, 2]
+                },
+                {}, {}, {}, {}, {}, {}, {}
+            ],
+            ...buildPdfDataRows(leftRows)
+        ];
+
+        const docDef = {
+            pageSize: 'A4',
+            pageOrientation: 'landscape',
+            pageMargins: [22, 18, 22, 18],
+            defaultStyle: {
+                font: 'Roboto',
+                fontSize: 8,
+                color: '#000000'
+            },
+            styles: {
+                mainTitle: { fontSize: 9.5, bold: true, alignment: 'center', margin: [0, 0, 0, 6] },
+                th: { bold: true, fontSize: 7.2, alignment: 'center', fillColor: '#EBF5E6' }
+            },
+            content: [
+                {
+                    text: 'KARTA LECZENIA ZWIERZĄT GOSPODARSKICH ORAZ ZWIERZĄT, Z KTÓRYCH POZYSKANE TKANKI LUB PRODUKTY SĄ PRZEZNACZONE DO SPOŻYCIA PRZEZ LUDZI / EWIDENCJA LECZENIA ZWIERZĄT',
+                    style: 'mainTitle'
+                },
+                {
+                    table: {
+                        widths: ['38%', '37%', '25%'],
+                        body: [[
+                            {
+                                stack: [
+                                    { text: 'Nazwa i adres zakładu leczniczego dla zwierząt:', fontSize: 7.5 },
+                                    { text: lecznica || '---', bold: true, fontSize: 8.5, margin: [0, 1, 0, 4] },
+                                    { text: [{ text: 'Wykonanie czynności lekarsko-weterynaryjnych dnia: ' }, { text: dataWyk || '---', bold: true }] },
+                                    { text: [{ text: 'Nr stada: ' }, { text: nrStada || '---', bold: true }], margin: [0, 2, 0, 0] }
+                                ]
+                            },
+                            {
+                                stack: [
+                                    { text: 'Imię, nazwisko i adres albo nazwa siedziby i adres posiadacza zwierzęcia:', fontSize: 7.5 },
+                                    { text: klient || '---', bold: true, fontSize: 9, margin: [0, 2, 0, 2] },
+                                    { text: adres || '', fontSize: 8 }
+                                ]
+                            },
+                            {
+                                stack: [
+                                    { text: [{ text: 'Zgłoszenie: Data: ' }, { text: dataZgl || '---', bold: true }] },
+                                    { text: [{ text: 'Nr dokumentu: ' }, { text: nrDok || '---', bold: true, fontSize: 9.5 }], margin: [0, 8, 0, 0] }
+                                ]
+                            }
+                        ]]
+                    },
+                    layout: {
+                        hLineColor: () => '#CCCCCC',
+                        vLineColor: () => '#CCCCCC',
+                        paddingLeft: () => 5,
+                        paddingRight: () => 5,
+                        paddingTop: () => 4,
+                        paddingBottom: () => 4
+                    },
+                    margin: [0, 0, 0, 6]
+                },
+                {
+                    table: {
+                        headerRows: 2,
+                        widths: [20, 130, 34, 72, 112, 58, '*', 145],
+                        body: tableBody
+                    },
+                    layout: {
+                        hLineWidth: () => 0.6,
+                        vLineWidth: () => 0.6,
+                        hLineColor: () => '#000000',
+                        vLineColor: () => '#000000',
+                        paddingLeft: () => 3,
+                        paddingRight: () => 3,
+                        paddingTop: () => 2.5,
+                        paddingBottom: () => 2.5
+                    }
+                },
+                {
+                    text: 'Oświadczam, że nabyte produkty lecznicze weterynaryjne/pasze lecznicze zostaną zastosowane zgodnie z zaleceniami lekarza weterynarii.',
+                    bold: true,
+                    fontSize: 8,
+                    margin: [0, 5, 0, 6]
+                },
+                {
+                    unbreakable: true,
+                    columns: [
+                        {
+                            width: '48%',
+                            stack: [
+                                { text: 'Lekarz weterynarii', bold: true, alignment: 'center', margin: [0, 0, 0, 2] },
+                                sigDocUrl
+                                    ? { image: sigDocUrl, fit: [155, 42], alignment: 'center', margin: [0, 2, 0, 2] }
+                                    : { text: '......................................................', alignment: 'center', margin: [0, 24, 0, 4], color: '#666666' },
+                                { text: lekarzLinia, alignment: 'center', fontSize: 7.5 }
+                            ]
+                        },
+                        { width: '4%', text: '' },
+                        {
+                            width: '48%',
+                            stack: [
+                                { text: 'Podpis posiadacza zwierzęcia', bold: true, alignment: 'center', margin: [0, 0, 0, 2] },
+                                sigOwnerUrl
+                                    ? { image: sigOwnerUrl, fit: [155, 42], alignment: 'center', margin: [0, 2, 0, 2] }
+                                    : { text: '......................................................', alignment: 'center', margin: [0, 24, 0, 4], color: '#666666' }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    text: [
+                        { text: 'Wyniki badań uzupełniających:\n', bold: true },
+                        { text: '*W przypadku zwierząt znajdujących się w rejestrze zwierząt gospodarskich oznakowanych', fontSize: 7 }
+                    ],
+                    margin: [0, 4, 0, 0]
+                }
+            ]
+        };
+
+        return generatePdfBlobFromDocDef(docDef);
     }
-</style>
-</head>
-<body>
-    <div class="print-bar">
-        <span>📄 <b>Karta Leczenia:</b> ${esc(nrDok)} • <b>Klient:</b> ${esc(klient)} • <b>Data:</b> ${esc(dataWyk)}</span>
-        <button onclick="window.print()">🖨️ Drukuj / Zapisz PDF</button>
-    </div>
 
-    <h2>KARTA LECZENIA ZWIERZĄT GOSPODARSKICH ORAZ ZWIERZĄT, Z KTÓRYCH POZYSKANE TKANKI LUB PRODUKTY SĄ PRZEZNACZONE DO SPOŻYCIA PRZEZ LUDZI / EWIDENCJA LECZENIA ZWIERZĄT</h2>
-
-    <div class="top-grid">
-        <div>
-            Nazwa i adres zakładu leczniczego dla zwierząt:<br>
-            <b>${esc(lecznica)}</b><br><br>
-            Wykonanie czynności lekarsko-weterynaryjnych dnia: <b>${esc(dataWyk)}</b><br>
-            Nr stada: <b>${esc(nrStada)}</b>
-        </div>
-        <div>
-            Imię, nazwisko i adres albo nazwa siedziby i adres posiadacza zwierzęcia:<br>
-            <b>${esc(klient)}</b><br>
-            ${esc(adres)}
-        </div>
-        <div>
-            Zgłoszenie: Data: <b>${esc(dataZgl)}</b><br><br>
-            Nr dokumentu: <b>${esc(nrDok)}</b>
-        </div>
-    </div>
-
-    <table>
-        <thead>
-            <tr>
-                <th rowspan="2" style="width:28px;">Lp.</th>
-                <th rowspan="2">Nazwa siedziby stada i opis leczonego zwierzęcia<br>(gatunek, płeć, numer identyfikacyjny, sposób oznakowania, wiek, masa ciała)</th>
-                <th rowspan="2" style="width:55px;">Liczba leczonych zwierząt</th>
-                <th rowspan="2">Rozpoznanie albo wstępne rozpoznanie choroby</th>
-                <th colspan="3">Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posiadacza zwierzęcia produkty lecznicze weterynaryjne lub pasze lecznicze</th>
-                <th rowspan="2">Okres karencji / Zabieg leczniczy lub profilaktyczne zalecenia lekarskie oraz uwagi</th>
-            </tr>
-            <tr>
-                <th>Nazwa produktu leczniczego / paszy leczniczej</th>
-                <th style="width:85px;">Numer serii</th>
-                <th>Ilość, dawkowanie i okres stosowania</th>
-            </tr>
-        </thead>
-        <tbody>
-            ${renderRowsHTML(usedRows)}
-            <tr>
-                <td colspan="8" class="divider">Potwierdzenie nabycia produktu leczniczego weterynaryjnego / paszy leczniczej</td>
-            </tr>
-            ${renderRowsHTML(leftRows)}
-        </tbody>
-    </table>
-
-    <p style="margin: 6px 0; font-size: 9pt;"><b>Oświadczam, że nabyte produkty lecznicze weterynaryjne/pasze lecznicze zostaną zastosowane zgodnie z zaleceniami lekarza weterynarii.</b></p>
-
-    <div class="signatures">
-        <div class="sig-box">
-            <b>Lekarz weterynarii</b>
-            ${sigDoc ? `<img class="sig-img" src="${sigDoc}" alt="Podpis lekarza">` : `<div class="sig-placeholder"></div>`}
-            <div>${esc(lekarzLinia)}</div>
-        </div>
-        <div class="sig-box">
-            <b>Podpis posiadacza zwierzęcia</b>
-            ${sigOwner ? `<img class="sig-img" src="${sigOwner}" alt="Podpis posiadacza">` : `<div class="sig-placeholder"></div>`}
-        </div>
-    </div>
-
-    <p style="margin-top: 8px; font-size: 8.5pt;"><b>Wyniki badań uzupełniających:</b><br>*W przypadku zwierząt znajdujących się w rejestrze zwierząt gospodarskich oznakowanych</p>
-</body>
-</html>`;
-    }
-
-    function buildStandaloneReceiptHTML(rec) {
-        const lecznica = (currentUserProfile && currentUserProfile['Nazwa lecznicy']) || '';
-        const dataWiz = rec.data || '';
-        const klient = rec.klient || 'Brak klienta';
-        const nrDok = rec.nrDokumentu || '---';
-        const status = rec.status || 'Brak statusu';
-        const lekarz = rec.lekarz_nazwisko || '';
-        const czynnosci = rec.czynnosci || '';
-        const notatka = rec.notatka || '';
+    // Buduje pojedynczy Paragon / Rozliczenie wizyty jako plik PDF
+    async function buildReceiptPdfBlob(rec) {
+        const lecznica = cleanPdfText((currentUserProfile && currentUserProfile['Nazwa lecznicy']) || '');
+        const dataWiz = cleanPdfText(rec.data || '');
+        const klient = cleanPdfText(rec.klient || 'Brak klienta');
+        const nrDok = cleanPdfText(rec.nrDokumentu || '---');
+        const status = cleanPdfText(rec.status || 'Zapłacone');
+        const lekarz = cleanPdfText(rec.lekarz_nazwisko || '');
+        const czynnosci = cleanPdfText(rec.czynnosci || '');
+        const notatka = cleanPdfText(rec.notatka || '');
         const suma = Number(rec.suma) || 0;
         const pozycje = Array.isArray(rec.pozycje) ? rec.pozycje : [];
 
         const isDebt = status === 'Dług';
-        const badgeBg = isDebt ? '#fdecea' : '#e8f5e9';
-        const badgeColor = isDebt ? '#c0392b' : '#1b5e20';
+        const statusColor = isDebt ? '#C0392B' : '#1B5E20';
+        const statusBg = isDebt ? '#FDECEA' : '#E8F5E9';
 
-        const rowsHtml = pozycje.length > 0
+        const itemRows = pozycje.length > 0
             ? pozycje.map((p, idx) => {
                 const qty = Number(p.quantity) || 0;
                 const price = Number(p.price) || 0;
                 const val = qty * price;
-                return `
-                    <tr>
-                        <td style="text-align:center;">${idx + 1}.</td>
-                        <td>${esc(p.name || '')}</td>
-                        <td style="text-align:center;">${qty}</td>
-                        <td style="text-align:right;">${price.toFixed(2).replace('.', ',')} zł</td>
-                        <td style="text-align:right; font-weight:bold;">${val.toFixed(2).replace('.', ',')} zł</td>
-                    </tr>
-                `;
-            }).join('')
-            : `<tr><td colspan="5" style="text-align:center; color:#777;">Brak pozycji szczegółowych</td></tr>`;
+                return [
+                    { text: `${idx + 1}.`, alignment: 'center' },
+                    { text: cleanPdfText(p.name || '') },
+                    { text: String(qty), alignment: 'center' },
+                    { text: `${price.toFixed(2).replace('.', ',')} zł`, alignment: 'right' },
+                    { text: `${val.toFixed(2).replace('.', ',')} zł`, alignment: 'right', bold: true }
+                ];
+            })
+            : [[
+                { text: '-', alignment: 'center' },
+                { text: 'Brak szczegółowych pozycji na paragonie', colSpan: 4, color: '#666666', alignment: 'center' },
+                {}, {}, {}
+            ]];
 
-        return `<!DOCTYPE html>
-<html lang="pl">
-<head>
-<meta charset="utf-8">
-<title>Paragon - ${esc(klient)} - ${esc(dataWiz)}</title>
-<style>
-    body { font-family: Arial, Helvetica, sans-serif; font-size: 11pt; color: #111; max-width: 680px; margin: 20px auto; padding: 0 12px; background: #fff; }
-    .print-bar { margin-bottom: 16px; padding: 10px 12px; background: #f4f7f9; border: 1px solid #d5dfe6; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }
-    .print-bar button { padding: 8px 14px; font-weight: bold; background: #2c3e50; color: #fff; border: none; border-radius: 6px; cursor: pointer; }
-    .card { border: 1px solid #ccc; border-radius: 8px; padding: 18px; }
-    .hdr { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; border-bottom: 2px solid #222; padding-bottom: 10px; margin-bottom: 12px; }
-    .status-badge { display: inline-block; padding: 5px 12px; border-radius: 6px; font-weight: 800; background: ${badgeBg}; color: ${badgeColor}; border: 1px solid ${badgeColor}; }
-    table { width: 100%; border-collapse: collapse; font-size: 10pt; margin-top: 12px; }
-    th, td { border: 1px solid #ccc; padding: 7px 8px; }
-    th { background: #f2f2f2; text-align: left; }
-    .total-box { margin-top: 14px; text-align: right; font-size: 14pt; font-weight: 800; }
-    @media print { .print-bar { display: none !important; } .card { border: none; padding: 0; } }
-</style>
-</head>
-<body>
-    <div class="print-bar">
-        <span>🧾 <b>Rozliczenie / Paragon:</b> ${esc(nrDok)}</span>
-        <button onclick="window.print()">🖨️ Drukuj / Zapisz PDF</button>
-    </div>
-    <div class="card">
-        <div class="hdr">
-            <div>
-                <h2 style="margin:0 0 4px 0; font-size:15pt;">ROZLICZENIE WIZYTY (DRUK WEWNĘTRZNY)</h2>
-                <div style="font-size:10pt; color:#444;">${esc(lecznica)}</div>
-            </div>
-            <div class="status-badge">${esc(status.toUpperCase())}</div>
-        </div>
+        const content = [
+            {
+                columns: [
+                    {
+                        width: '*',
+                        stack: [
+                            { text: 'ROZLICZENIE WIZYTY (DRUK WEWNĘTRZNY)', fontSize: 13, bold: true },
+                            { text: lecznica, fontSize: 9, color: '#444444', margin: [0, 2, 0, 0] }
+                        ]
+                    },
+                    {
+                        width: 120,
+                        table: {
+                            widths: ['*'],
+                            body: [[{
+                                text: status.toUpperCase(),
+                                bold: true,
+                                fontSize: 10,
+                                color: statusColor,
+                                fillColor: statusBg,
+                                alignment: 'center',
+                                margin: [4, 4, 4, 4]
+                            }]]
+                        },
+                        layout: {
+                            hLineColor: () => statusColor,
+                            vLineColor: () => statusColor
+                        }
+                    }
+                ],
+                margin: [0, 0, 0, 10]
+            },
+            {
+                table: {
+                    widths: ['50%', '50%'],
+                    body: [
+                        [
+                            { text: [{ text: 'Klient: ', bold: true }, { text: klient }] },
+                            { text: [{ text: 'Data wizyty: ', bold: true }, { text: dataWiz }] }
+                        ],
+                        [
+                            { text: [{ text: 'Nr dokumentu: ', bold: true }, { text: nrDok }] },
+                            { text: [{ text: 'Wystawił: ', bold: true }, { text: lekarz || '---' }] }
+                        ]
+                    ]
+                },
+                layout: 'lightHorizontalLines',
+                margin: [0, 0, 0, 10]
+            }
+        ];
 
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:10.5pt; margin-bottom:10px;">
-            <div><b>Klient:</b> ${esc(klient)}</div>
-            <div><b>Data wizyty:</b> ${esc(dataWiz)}</div>
-            <div><b>Nr dokumentu:</b> ${esc(nrDok)}</div>
-            <div><b>Wystawił:</b> ${esc(lekarz)}</div>
-        </div>
+        if (czynnosci) {
+            content.push({
+                table: {
+                    widths: ['*'],
+                    body: [[{
+                        text: [{ text: 'Wykonane czynności / usługi: ', bold: true }, { text: czynnosci }],
+                        fillColor: '#F8F9FA',
+                        margin: [4, 4, 4, 4]
+                    }]]
+                },
+                layout: { hLineColor: () => '#DDDDDD', vLineColor: () => '#DDDDDD' },
+                margin: [0, 0, 0, 10]
+            });
+        }
 
-        ${czynnosci ? `<div style="background:#f9f9f9; padding:8px 10px; border-radius:6px; border:1px solid #eee; font-size:10pt; margin-bottom:8px;"><b>Wykonane czynności:</b> ${esc(czynnosci)}</div>` : ''}
+        content.push({
+            table: {
+                headerRows: 1,
+                widths: [28, '*', 50, 78, 86],
+                body: [
+                    [
+                        { text: 'Lp.', bold: true, fillColor: '#EBF5E6', alignment: 'center' },
+                        { text: 'Pozycja / Produkt', bold: true, fillColor: '#EBF5E6' },
+                        { text: 'Ilość', bold: true, fillColor: '#EBF5E6', alignment: 'center' },
+                        { text: 'Cena jedn.', bold: true, fillColor: '#EBF5E6', alignment: 'right' },
+                        { text: 'Wartość', bold: true, fillColor: '#EBF5E6', alignment: 'right' }
+                    ],
+                    ...itemRows
+                ]
+            },
+            layout: {
+                hLineWidth: () => 0.6,
+                vLineWidth: () => 0.6,
+                hLineColor: () => '#AAAAAA',
+                vLineColor: () => '#AAAAAA',
+                paddingLeft: () => 5,
+                paddingRight: () => 5,
+                paddingTop: () => 4,
+                paddingBottom: () => 4
+            }
+        });
 
-        <table>
-            <thead>
-                <tr>
-                    <th style="width:36px; text-align:center;">Lp.</th>
-                    <th>Pozycja / Produkt</th>
-                    <th style="width:65px; text-align:center;">Ilość</th>
-                    <th style="width:95px; text-align:right;">Cena jedn.</th>
-                    <th style="width:105px; text-align:right;">Wartość</th>
-                </tr>
-            </thead>
-            <tbody>${rowsHtml}</tbody>
-        </table>
+        content.push({
+            text: `SUMA: ${suma.toFixed(2).replace('.', ',')} zł`,
+            fontSize: 13,
+            bold: true,
+            alignment: 'right',
+            color: statusColor,
+            margin: [0, 10, 0, 6]
+        });
 
-        <div class="total-box">SUMA: ${suma.toFixed(2).replace('.', ',')} zł</div>
-        ${notatka ? `<div style="margin-top:12px; font-size:9.5pt; color:#444; border-top:1px dashed #ccc; padding-top:8px;"><b>Notatka:</b> ${esc(notatka)}</div>` : ''}
-    </div>
-</body>
-</html>`;
+        if (notatka) {
+            content.push({
+                text: [{ text: 'Notatka: ', bold: true }, { text: notatka }],
+                fontSize: 9,
+                color: '#333333',
+                margin: [0, 6, 0, 0]
+            });
+        }
+
+        const docDef = {
+            pageSize: 'A4',
+            pageOrientation: 'portrait',
+            pageMargins: [32, 30, 32, 30],
+            defaultStyle: { font: 'Roboto', fontSize: 9.5, color: '#111111' },
+            content
+        };
+
+        return generatePdfBlobFromDocDef(docDef);
+    }
+
+    // Buduje zbiorczy raport podsumowujący Paragony w pliku PDF
+    async function buildReceiptsSummaryPdfBlob(dateFrom, dateTo, receipts, sumCash, sumTransfer, sumDebt, cntPaid, cntDebt) {
+        const lecznica = cleanPdfText((currentUserProfile && currentUserProfile['Nazwa lecznicy']) || '');
+        const rows = receipts.map((r, i) => [
+            { text: `${i + 1}.`, alignment: 'center' },
+            { text: cleanPdfText(r.data || '') },
+            { text: cleanPdfText(r.klient || '') },
+            { text: cleanPdfText(r.nrDokumentu || '') },
+            { text: cleanPdfText(r.status || ''), color: r.status === 'Dług' ? '#C0392B' : '#1B5E20', bold: true },
+            { text: `${(Number(r.suma) || 0).toFixed(2).replace('.', ',')} zł`, alignment: 'right', bold: true }
+        ]);
+
+        const docDef = {
+            pageSize: 'A4',
+            pageOrientation: 'portrait',
+            pageMargins: [28, 28, 28, 28],
+            defaultStyle: { font: 'Roboto', fontSize: 8.5, color: '#111111' },
+            content: [
+                { text: 'ZBIORCZE PODSUMOWANIE PARAGONÓW / ROZLICZEŃ', fontSize: 13, bold: true, margin: [0, 0, 0, 3] },
+                { text: `${lecznica}`, fontSize: 9, color: '#555555', margin: [0, 0, 0, 4] },
+                { text: ` Zakres dat: ${formatDatePL(dateFrom)} – ${formatDatePL(dateTo)}  •  Wygenerowano: ${formatDateTimePL(new Date().toISOString())}`, fontSize: 9, bold: true, margin: [0, 0, 0, 10] },
+                {
+                    table: {
+                        widths: ['50%', '50%'],
+                        body: [
+                            [{ text: 'Zapłacone (Gotówka):', bold: true }, { text: `${sumCash.toFixed(2).replace('.', ',')} zł`, alignment: 'right' }],
+                            [{ text: 'Zapłacone (Przelew):', bold: true }, { text: `${sumTransfer.toFixed(2).replace('.', ',')} zł`, alignment: 'right' }],
+                            [{ text: `Łącznie opłacone (${cntPaid} dok.):`, bold: true, color: '#1B5E20', fillColor: '#E8F5E9' }, { text: `${(sumCash + sumTransfer).toFixed(2).replace('.', ',')} zł`, alignment: 'right', bold: true, color: '#1B5E20', fillColor: '#E8F5E9' }],
+                            [{ text: `Niespłacony Dług (${cntDebt} dok.):`, bold: true, color: '#C0392B', fillColor: '#FDECEA' }, { text: `${sumDebt.toFixed(2).replace('.', ',')} zł`, alignment: 'right', bold: true, color: '#C0392B', fillColor: '#FDECEA' }],
+                            [{ text: `SUMA WSZYSTKICH (${receipts.length} dok.):`, bold: true, fontSize: 10 }, { text: `${(sumCash + sumTransfer + sumDebt).toFixed(2).replace('.', ',')} zł`, alignment: 'right', bold: true, fontSize: 10 }]
+                        ]
+                    },
+                    layout: { hLineColor: () => '#CCCCCC', vLineColor: () => '#CCCCCC', paddingLeft: () => 6, paddingRight: () => 6, paddingTop: () => 4, paddingBottom: () => 4 },
+                    margin: [0, 0, 0, 14]
+                },
+                {
+                    table: {
+                        headerRows: 1,
+                        widths: [24, 58, '*', 85, 62, 68],
+                        body: [
+                            [
+                                { text: 'Lp.', bold: true, fillColor: '#F2F2F2', alignment: 'center' },
+                                { text: 'Data', bold: true, fillColor: '#F2F2F2' },
+                                { text: 'Klient', bold: true, fillColor: '#F2F2F2' },
+                                { text: 'Nr dokumentu', bold: true, fillColor: '#F2F2F2' },
+                                { text: 'Status', bold: true, fillColor: '#F2F2F2' },
+                                { text: 'Kwota', bold: true, fillColor: '#F2F2F2', alignment: 'right' }
+                            ],
+                            ...rows
+                        ]
+                    },
+                    layout: 'lightHorizontalLines'
+                }
+            ]
+        };
+
+        return generatePdfBlobFromDocDef(docDef);
     }
 
     async function fetchFilteredCollectionDocs(collectionName, dateFieldName, dateFrom, dateTo, doctorUid, clientFilterLower) {
@@ -38710,7 +39001,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
         let rawDocs = [];
 
-        // Próba szybkiego zapytania zakresowego w Firestore, a w razie braku indeksu — automatyczny fallback
         try {
             let q = db.collection(collectionName);
             if (clinicId) {
@@ -38754,7 +39044,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(url), 2500);
+        setTimeout(() => URL.revokeObjectURL(url), 3000);
     }
 
     function csvEscape(val) {
@@ -38769,9 +39059,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (isExportRunning) return;
         if (!isOwnerOrAdminUser()) {
             return alert('⛔ Brak uprawnień.');
-        }
-        if (typeof JSZip === 'undefined') {
-            return alert('Biblioteka pakująca JSZip jeszcze się ładuje lub brak połączenia z internetem. Odśwież stronę i spróbuj ponownie.');
         }
 
         const dateFrom = dateFromInp?.value || '';
@@ -38788,11 +39075,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
         isExportRunning = true;
         startBtn.disabled = true;
-        startBtn.textContent = '⏳ Pobieranie...';
+        startBtn.textContent = '⏳ Generowanie PDF...';
         if (progressBox) progressBox.style.display = 'block';
-        if (progressText) progressText.textContent = 'Pobieranie dokumentów z bazy Firebase...';
+        if (progressText) progressText.textContent = 'Ładowanie generatora PDF i pobieranie danych...';
 
         try {
+            await ensureExportLibrariesLoaded();
+
             const zip = new JSZip();
             const usedPaths = new Set();
 
@@ -38806,18 +39095,23 @@ document.addEventListener('DOMContentLoaded', () => {
                 cards.sort((a, b) => String(a.dataWykonania || '').localeCompare(String(b.dataWykonania || '')));
 
                 const csvLines = [
-                    'Lp.;Data wykonania;Klient;Nr stada;Nr dokumentu;Lekarz;Liczba wierszy lekow;Nazwa pliku w paczce'
+                    'Lp.;Data wykonania;Klient;Nr stada;Nr dokumentu;Lekarz;Liczba wierszy lekow;Plik PDF w paczce'
                 ];
 
                 for (let i = 0; i < cards.length; i++) {
                     const c = cards[i];
+                    if (progressText) {
+                        progressText.textContent = `Generowanie kart PDF: ${i + 1} / ${cards.length}...`;
+                    }
+
                     const dStr = sanitizeFilePart(c.dataWykonania || (c.header && c.header.dataWykonania) || 'Brak-daty');
                     const kStr = sanitizeFilePart(c.klient_nazwa || (c.header && c.header.klient) || 'Klient');
                     const nrStr = sanitizeFilePart(c.nrDokumentu || (c.header && c.header.nrDokumentu) || `ID-${c.id}`);
                     const baseFileName = `${dStr}_${kStr}_KL_${nrStr}`;
-                    const filePath = makeUniquePath(usedPaths, 'Karty_Leczenia/', baseFileName, '.html');
+                    const filePath = makeUniquePath(usedPaths, 'Karty_Leczenia/', baseFileName, '.pdf');
 
-                    zip.file(filePath, buildStandaloneCardHTML(c));
+                    const pdfBlob = await buildCardPdfBlob(c);
+                    zip.file(filePath, pdfBlob);
 
                     csvLines.push([
                         i + 1,
@@ -38830,17 +39124,16 @@ document.addEventListener('DOMContentLoaded', () => {
                         csvEscape(filePath)
                     ].join(';'));
 
-                    if (i % 25 === 0 && progressText) {
-                        progressText.textContent = `Przygotowywanie kart: ${i + 1} / ${cards.length}...`;
+                    if (i % 8 === 0) {
                         await new Promise(r => setTimeout(r, 0));
                     }
                 }
 
-                zip.file('00_SPIS_KART_LECZENIA.csv', '\uFEFF' + csvLines.join('\r\n'));
+                zip.file('00_SPIS_KART_EXCEL.csv', '\uFEFF' + csvLines.join('\r\n'));
 
-                if (progressText) progressText.textContent = `Kompresowanie paczki ZIP (${cards.length} kart)...`;
-                const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
-                triggerBlobDownload(blob, `Karty_Leczenia_${dateFrom}_do_${dateTo}.zip`);
+                if (progressText) progressText.textContent = `Pakowanie ${cards.length} plików PDF do archiwum ZIP...`;
+                const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+                triggerBlobDownload(zipBlob, `Karty_Leczenia_PDF_${dateFrom}_do_${dateTo}.zip`);
 
                 await saveBackupMeta('cards', {
                     downloadedAt: new Date().toISOString(),
@@ -38851,12 +39144,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
 
                 if (typeof showToast === 'function') {
-                    showToast(`✅ Pobrano paczkę ZIP (${cards.length} kart leczenia)!`, 'success', 4000);
+                    showToast(`✅ Pobrano ZIP (${cards.length} plików PDF z kartami leczenia)!`, 'success', 4000);
                 }
                 if (modal) modal.style.display = 'none';
 
             } else {
-                // ARCHIWUM PARAGONÓW
+                // ARCHIWUM PARAGONÓW -> PLIKI PDF
                 const statusMode = receiptModeSel?.value || 'ALL_SPLIT';
                 let receipts = await fetchFilteredCollectionDocs('archiwumParagony', 'data', dateFrom, dateTo, doctorUid, clientFilterLower);
 
@@ -38877,11 +39170,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 let cntPaid = 0, cntDebt = 0;
 
                 const csvLines = [
-                    'Lp.;Data;Klient;Nr dokumentu;Status platnosci;Suma (zl);Wystawil;Czynnosci;Plik w paczce'
+                    'Lp.;Data;Klient;Nr dokumentu;Status platnosci;Suma (zl);Wystawil;Czynnosci;Plik PDF w paczce'
                 ];
 
                 for (let i = 0; i < receipts.length; i++) {
                     const r = receipts[i];
+                    if (progressText) {
+                        progressText.textContent = `Generowanie paragonów PDF: ${i + 1} / ${receipts.length}...`;
+                    }
+
                     const amount = Number(r.suma) || 0;
                     const st = r.status || 'Zapłacone';
                     const isDebt = st === 'Dług';
@@ -38906,9 +39203,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     const nrStr = sanitizeFilePart(r.nrDokumentu || `ID-${r.id}`);
 
                     const baseName = `${dStr}_${kStr}_${stTag}_${kwotaStr}_${nrStr}`;
-                    const filePath = makeUniquePath(usedPaths, folder, baseName, '.html');
+                    const filePath = makeUniquePath(usedPaths, folder, baseName, '.pdf');
 
-                    zip.file(filePath, buildStandaloneReceiptHTML(r));
+                    const pdfBlob = await buildReceiptPdfBlob(r);
+                    zip.file(filePath, pdfBlob);
 
                     csvLines.push([
                         i + 1,
@@ -38922,36 +39220,21 @@ document.addEventListener('DOMContentLoaded', () => {
                         csvEscape(filePath)
                     ].join(';'));
 
-                    if (i % 30 === 0 && progressText) {
-                        progressText.textContent = `Pakowanie paragonów: ${i + 1} / ${receipts.length}...`;
+                    if (i % 10 === 0) {
                         await new Promise(res => setTimeout(res, 0));
                     }
                 }
 
-                const summaryHtml = `<!DOCTYPE html>
-<html lang="pl"><head><meta charset="utf-8"><title>Podsumowanie paragonów ${esc(dateFrom)} - ${esc(dateTo)}</title>
-<style>body{font-family:Arial,sans-serif;max-width:720px;margin:24px auto;padding:0 15px;color:#222;} .box{border:1px solid #ccc;border-radius:8px;padding:16px;margin-bottom:16px;}</style>
-</head><body>
-    <h2>📊 Zbiorcze podsumowanie pobranych paragonów</h2>
-    <p>Przedział dat: <b>${esc(formatDatePL(dateFrom))} – ${esc(formatDatePL(dateTo))}</b> • Wygenerowano: ${esc(formatDateTimePL(new Date().toISOString()))}</p>
-    <div class="box">
-        <p>✔️ <b>Zapłacone (Gotówka):</b> ${sumCash.toFixed(2).replace('.', ',')} zł</p>
-        <p>🏦 <b>Zapłacone (Przelew):</b> ${sumTransfer.toFixed(2).replace('.', ',')} zł</p>
-        <p style="color:#1b5e20;font-size:16px;">💰 <b>Łącznie opłacone (${cntPaid} dok.): ${(sumCash + sumTransfer).toFixed(2).replace('.', ',')} zł</b></p>
-        <hr>
-        <p style="color:#c0392b;font-size:16px;">📉 <b>Niespłacony Dług (${cntDebt} dok.): ${sumDebt.toFixed(2).replace('.', ',')} zł</b></p>
-        <hr>
-        <p style="font-size:17px;"><b>SUMA WSZYSTKICH DOKUMENTÓW (${receipts.length}): ${(sumCash + sumTransfer + sumDebt).toFixed(2).replace('.', ',')} zł</b></p>
-    </div>
-</body></html>`;
+                const summaryPdfBlob = await buildReceiptsSummaryPdfBlob(
+                    dateFrom, dateTo, receipts, sumCash, sumTransfer, sumDebt, cntPaid, cntDebt
+                );
+                zip.file('00_PODSUMOWANIE_FINANSOWE.pdf', summaryPdfBlob);
+                zip.file('00_ZESTAWIENIE_EXCEL.csv', '\uFEFF' + csvLines.join('\r\n'));
 
-                zip.file('00_PODSUMOWANIE_FINANSOWE.html', summaryHtml);
-                zip.file('00_ZESTAWIENIE_PARAGONOW.csv', '\uFEFF' + csvLines.join('\r\n'));
-
-                if (progressText) progressText.textContent = `Kompresowanie paczki ZIP (${receipts.length} paragonów)...`;
+                if (progressText) progressText.textContent = `Pakowanie ${receipts.length} plików PDF do archiwum ZIP...`;
                 const suffixMap = { ALL_SPLIT: 'Wszystkie_Podzial', PAID_ONLY: 'Tylko_Zaplacone', DEBT_ONLY: 'Tylko_Dlug' };
-                const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
-                triggerBlobDownload(blob, `Paragony_${suffixMap[statusMode] || 'Kopia'}_${dateFrom}_do_${dateTo}.zip`);
+                const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+                triggerBlobDownload(zipBlob, `Paragony_PDF_${suffixMap[statusMode] || 'Kopia'}_${dateFrom}_do_${dateTo}.zip`);
 
                 await saveBackupMeta('receipts', {
                     downloadedAt: new Date().toISOString(),
@@ -38963,22 +39246,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
 
                 if (typeof showToast === 'function') {
-                    showToast(`✅ Pobrano paczkę ZIP (${receipts.length} paragonów)!`, 'success', 4000);
+                    showToast(`✅ Pobrano ZIP (${receipts.length} plików PDF z paragonami)!`, 'success', 4000);
                 }
                 if (modal) modal.style.display = 'none';
             }
         } catch (err) {
-            console.error('Błąd generowania paczki ZIP:', err);
-            alert('❌ Wystąpił błąd podczas tworzenia archiwum ZIP: ' + (err.message || err));
+            console.error('Błąd generowania paczki ZIP z PDF:', err);
+            alert('❌ Wystąpił błąd podczas tworzenia plików PDF: ' + (err.message || err));
         } finally {
             isExportRunning = false;
             startBtn.disabled = false;
-            startBtn.textContent = '📥 Pobierz paczkę .ZIP';
+            startBtn.textContent = '📥 Pobierz PDF-y w .ZIP';
             if (progressBox) progressBox.style.display = 'none';
         }
     }
 
-    // Podpięcie przycisków w modalu
     const closeZipModal = () => { if (!isExportRunning && modal) modal.style.display = 'none'; };
     document.getElementById('zipModalCloseXBtn')?.addEventListener('click', closeZipModal);
     document.getElementById('zipModalCancelBtn')?.addEventListener('click', closeZipModal);
@@ -38989,7 +39271,6 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.addEventListener('click', () => applyDatePreset(btn.getAttribute('data-zip-preset')));
     });
 
-    // Automatyczne odświeżanie widoczności paska i przypominajki przy otwieraniu zakładek Archiwum
     document.getElementById('menuArchiwumKartyBtn')?.addEventListener('click', () => setTimeout(refreshArchiveBackupBanners, 50));
     document.getElementById('menuArchiwumParagonyBtn')?.addEventListener('click', () => setTimeout(refreshArchiveBackupBanners, 50));
 
