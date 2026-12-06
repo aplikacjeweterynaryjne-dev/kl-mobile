@@ -8023,7 +8023,7 @@ function generateAndPrintBulkPassports() {
 }
 // =========================================================================
 // ✅ MODUŁ SYNCHRONIZACJI STADA Z PLIKAMI PDF IRZplus (WIELE SIEDZIB STADA)
-// Obsługuje: Nowe sztuki, Uzupełnianie braków/przemieszczeń oraz Ubytki
+// Wersja V2 — precyzyjne rozpoznawanie siedzib XXXXXXXXX-XXX i auto-korekta
 // =========================================================================
 
 (function () {
@@ -8032,11 +8032,11 @@ function generateAndPrintBulkPassports() {
 
     let irzLoadedFiles = []; // [{ id, fileName, exportDateISO, holdings: Set, animals: Map }]
     let irzMergedAnimals = new Map(); // normTag -> animalObj
-    let irzUploadedHoldings = new Set(); // znormalizowane PL...
+    let irzUploadedHoldings = new Set(); // znormalizowane PL... (tylko prawdziwe siedziby)
     let irzActiveTab = 'new'; // 'new' | 'update' | 'missing'
 
     let irzNewItems = [];     // kandydaci do dodania
-    let irzUpdateItems = [];  // istniejące sztuki z brakami / zmianą siedziby
+    let irzUpdateItems = [];  // istniejące sztuki z brakami / korektą siedziby
     let irzMissingItems = []; // sztuki w aplikacji, których nie ma w PDF
 
     const esc = (v) => String(v ?? '')
@@ -8049,15 +8049,33 @@ function generateAndPrintBulkPassports() {
         return String(tag || '').replace(/[\s\-]/g, '').toUpperCase();
     }
 
+    // Wyciąga numer działalności z tekstu PDF IRZplus WYŁĄCZNIE z formatu 9 cyfr + myślnik + 3 cyfry (np. 070421595-001 -> PL070421595001)
+    function extractHoldingFromPdfText(text) {
+        if (!text) return '';
+        const m = String(text).match(/(?:^|[^A-Z0-9])(?:PL\s*)?(\d{9})\s*-\s*(\d{3})(?!\d)/i);
+        if (m) return `PL${m[1]}${m[2]}`;
+        return '';
+    }
+
+    // Normalizacja numeru siedziby już zapisanego w bazie aplikacji
     function normalizeIrzHoldingNumber(raw) {
         const clean = String(raw || '').trim().toUpperCase();
         if (!clean) return '';
-        const mDash = clean.match(/(?:PL)?\s*(\d{9})\s*-\s*(\d{3})\b/);
-        if (mDash) return `PL${mDash[1]}${mDash[2]}`;
+        const fromDash = extractHoldingFromPdfText(clean);
+        if (fromDash) return fromDash;
         const stripped = clean.replace(/[\s\-]/g, '');
         if (/^\d{12}$/.test(stripped)) return `PL${stripped}`;
         if (/^PL\d{12}$/.test(stripped)) return stripped;
         return stripped;
+    }
+
+    // Rozpoznaje, czy wpisany w bazie "nr siedziby" jest omyłkowo skopiowanym kolczykiem zwierzęcia (np. PL005...)
+    function isMistakenEarTag(code, knownEarTagsSet) {
+        const norm = normEarTag(code);
+        if (!norm) return false;
+        if (knownEarTagsSet && knownEarTagsSet.has(norm)) return true;
+        if (/^PL00[3456]\d{9}$/.test(norm)) return true;
+        return false;
     }
 
     function dmyToIso(dmyStr) {
@@ -8207,7 +8225,6 @@ function generateAndPrintBulkPassports() {
         const detailLinesStream = [];
 
         const EAR_TAG_REGEX = /\b([A-Z]{2}\d{8,14})\b/;
-        const HOLDING_PART_REGEX = /(\d{9})\s*-\s*(\d{3})|PL\d{12}/i;
 
         const getOrCreateRecord = (rawTag) => {
             const cleanTag = rawTag.replace(/\s+/g, '').toUpperCase();
@@ -8245,11 +8262,8 @@ function generateAndPrintBulkPassports() {
                     exportDateISO = dmyToIso(expMatch[1]);
                 }
                 if (p === 1) {
-                    const hParam = ln.text.match(/\b(\d{9}\s*-\s*\d{3}|PL\d{12})\b/i);
-                    if (hParam) {
-                        const nh = normalizeIrzHoldingNumber(hParam[1]);
-                        if (nh) detectedHoldings.add(nh);
-                    }
+                    const nh = extractHoldingFromPdfText(ln.text);
+                    if (nh) detectedHoldings.add(nh);
                 }
             }
 
@@ -8268,6 +8282,7 @@ function generateAndPrintBulkPassports() {
                 }
             }
 
+            // 1. TABELA ZBIORCZA
             const summaryItems = pageItems.filter(it => {
                 if (reachedDetailsSection && detailsStartY === Infinity) return false;
                 if (detailsStartY > -Infinity && it.y <= detailsStartY) return false;
@@ -8295,18 +8310,16 @@ function generateAndPrintBulkPassports() {
 
                     const rec = getOrCreateRecord(tagAnchors[idx].tag);
 
-                    const holdingBandText = rowItems
-                        .filter(it => it.x >= W * 0.16 && it.x <= W * 0.42)
+                    // Wąskie pasmo kolumny "Numer działalności" (wyklucza "bydło" po lewej i datę po prawej)
+                    const holdingColText = rowItems
+                        .filter(it => it.x >= W * 0.24 && it.x <= W * 0.37 && !/\b\d{2}-\d{2}-\d{4}\b/.test(it.str) && !/byd[łl]o/i.test(it.str))
                         .sort((a, b) => b.y - a.y || a.x - b.x)
                         .map(it => it.str)
                         .join(' ');
-                    const hMatch = holdingBandText.match(HOLDING_PART_REGEX);
-                    if (hMatch) {
-                        const normH = normalizeIrzHoldingNumber(hMatch[0]);
-                        if (normH) {
-                            rec.herdNumber = normH;
-                            detectedHoldings.add(normH);
-                        }
+                    const normH = extractHoldingFromPdfText(holdingColText);
+                    if (normH) {
+                        rec.herdNumber = normH;
+                        detectedHoldings.add(normH);
                     }
 
                     const dateTokens = [];
@@ -8330,18 +8343,18 @@ function generateAndPrintBulkPassports() {
                     if (/Żyje|Zyje/i.test(fullRowText)) rec.status = 'ALIVE';
                     else if (/Pad[łl]|Ubit|Ub[óo]j|Wywiez|Zlikwid/i.test(fullRowText)) rec.status = 'INACTIVE';
 
-                    const usageTokens = rowItems
-                        .filter(it => it.x >= W * 0.50 && it.x <= W * 0.78 && /^(Mleczny|Mi[ęe]sny|Kombinowany)$/i.test(it.str))
-                        .sort((a, b) => a.x - b.x);
-                    if (usageTokens.length >= 2) {
-                        rec.usageType = usageTokens[0].str;
-                        rec.usageDir = usageTokens[1].str;
-                    } else if (usageTokens.length === 1) {
-                        rec.usageType = usageTokens[0].str;
+                    // Pasmo Typu użytkowego i Kierunku użytkowania (obsługuje też "Do opasu" / "Mleczny do opasu")
+                    const usageBandText = rowItems
+                        .filter(it => it.x >= W * 0.52 && it.x <= W * 0.74 && !/^(Samiec|Samica)$/i.test(it.str) && !/\b\d{2}-\d{2}-\d{4}\b/.test(it.str))
+                        .sort((a, b) => b.y - a.y || a.x - b.x)
+                        .map(it => it.str)
+                        .join(' ');
+                    if (usageBandText) {
+                        rec.usageDir = usageBandText;
                     }
 
                     const breedTokens = rowItems
-                        .filter(it => it.x >= W * 0.38 && it.x <= W * 0.57 && !/\d{2}-\d{2}-\d{4}/.test(it.str) && !/^(Mleczny|Mi[ęe]sny|Kombinowany|byd[łl]o)$/i.test(it.str))
+                        .filter(it => it.x >= W * 0.38 && it.x <= W * 0.54 && !/\d{2}-\d{2}-\d{4}/.test(it.str) && !/^(Mleczny|Mi[ęe]sny|Kombinowany|byd[łl]o)$/i.test(it.str))
                         .sort((a, b) => b.y - a.y || a.x - b.x)
                         .map(it => it.str);
                     if (breedTokens.length > 0) {
@@ -8351,6 +8364,7 @@ function generateAndPrintBulkPassports() {
                 }
             }
 
+            // 2. DANE SZCZEGÓŁOWE ZWIERZĄT
             if (reachedDetailsSection) {
                 const detItems = (detailsStartY === Infinity)
                     ? pageItems
@@ -8373,9 +8387,10 @@ function generateAndPrintBulkPassports() {
             if (/^Gatunek\b.*Status zwierz/i.test(txt)) continue;
 
             const leftTagItem = ln.items.find(it => it.x >= W * 0.05 && it.x <= W * 0.38 && EAR_TAG_REGEX.test(it.str));
-            const hasDateOrHoldingOnLine = /\b\d{2}-\d{2}-\d{4}\b/.test(txt) || HOLDING_PART_REGEX.test(txt);
+            const detailHolding = extractHoldingFromPdfText(txt);
+            const hasDateOnLine = /\b\d{2}-\d{2}-\d{4}\b/.test(txt);
 
-            if (leftTagItem && hasDateOrHoldingOnLine) {
+            if (leftTagItem && (hasDateOnLine || detailHolding)) {
                 const mTag = leftTagItem.str.match(EAR_TAG_REGEX);
                 if (mTag) {
                     currentDetailRec = getOrCreateRecord(mTag[1]);
@@ -8393,13 +8408,10 @@ function generateAndPrintBulkPassports() {
                         currentDetailRec.arrivalDate = currentDetailRec.arrivalDate || dmyToIso(dItems[1].dmy);
                     }
 
-                    const hm = txt.match(HOLDING_PART_REGEX);
-                    if (hm) {
-                        const nh = normalizeIrzHoldingNumber(hm[0]);
-                        if (nh) {
-                            currentDetailRec.herdNumber = currentDetailRec.herdNumber || nh;
-                            detectedHoldings.add(nh);
-                        }
+                    if (detailHolding) {
+                        // W Danych Szczegółowych numer działalności jest zawsze w 1 linii (np. 032585390-001) — ma najwyższy priorytet
+                        currentDetailRec.herdNumber = detailHolding;
+                        detectedHoldings.add(detailHolding);
                     }
                     continue;
                 }
@@ -8425,7 +8437,8 @@ function generateAndPrintBulkPassports() {
                 }
             }
 
-            const rightMotherItem = ln.items.find(it => it.x >= W * 0.62 && EAR_TAG_REGEX.test(it.str));
+            // Kolumna 5 (prawa strona >= 0.70 * W): Numer identyfikacyjny matki
+            const rightMotherItem = ln.items.find(it => it.x >= W * 0.70 && EAR_TAG_REGEX.test(it.str));
             if (rightMotherItem) {
                 const mm = rightMotherItem.str.match(EAR_TAG_REGEX);
                 if (mm && normEarTag(mm[1]) !== normEarTag(currentDetailRec.tag)) {
@@ -8450,6 +8463,15 @@ function generateAndPrintBulkPassports() {
             holdings: detectedHoldings,
             animals: livingAnimals
         };
+    }
+
+    function getAllKnownEarTagsSet() {
+        const set = new Set();
+        irzMergedAnimals.forEach((_, normKey) => set.add(normKey));
+        (myHerd || []).forEach(a => {
+            if (a.tag) set.add(normEarTag(a.tag));
+        });
+        return set;
     }
 
     function rebuildIrzComparisonState() {
@@ -8477,6 +8499,8 @@ function generateAndPrintBulkPassports() {
                 }
             });
         });
+
+        const knownEarTagsSet = getAllKnownEarTagsSet();
 
         const motherCalvingDatesMap = new Map();
         const registerOffspringDob = (motherTagRaw, calfDobIso) => {
@@ -8515,7 +8539,7 @@ function generateAndPrintBulkPassports() {
 
             const dirText = `${rec.usageDir || ''} ${rec.usageType || ''}`.toLowerCase();
             let inferredSpec = 'mleko';
-            if (dirText.includes('mięsn') || dirText.includes('miesn')) inferredSpec = 'opas';
+            if (dirText.includes('mięsn') || dirText.includes('miesn') || dirText.includes('opas')) inferredSpec = 'opas';
             else if (rec.sex === 'M' && !dirText.includes('mlecz')) inferredSpec = 'opas';
 
             let inferredType = 'krowa';
@@ -8561,8 +8585,8 @@ function generateAndPrintBulkPassports() {
                 const exHerdNorm = normalizeIrzHoldingNumber(ex.herdNumber || '');
                 if (rec.herdNumber && exHerdNorm !== rec.herdNumber) {
                     patch.herdNumber = rec.herdNumber;
-                    if (!exHerdNorm) {
-                        changes.push(`🏠 Nr siedziby: <b>${esc(rec.herdNumber)}</b>`);
+                    if (!exHerdNorm || isMistakenEarTag(exHerdNorm, knownEarTagsSet)) {
+                        changes.push(`🏠 Korekta nr siedziby: <b>${esc(rec.herdNumber)}</b>`);
                     } else {
                         changes.push(`<span style="color:#1565c0;">🔄 Zmiana siedziby: ${esc(exHerdNorm)} ➔ <b>${esc(rec.herdNumber)}</b></span>`);
                     }
@@ -8605,11 +8629,13 @@ function generateAndPrintBulkPassports() {
                 const nTag = normEarTag(a.tag);
                 if (!nTag || irzMergedAnimals.has(nTag)) return;
 
-                const animalHoldingNorm = normalizeIrzHoldingNumber(a.herdNumber || '');
+                const rawHoldingNorm = normalizeIrzHoldingNumber(a.herdNumber || '');
+                const validHoldingNorm = isMistakenEarTag(rawHoldingNorm, knownEarTagsSet) ? '' : rawHoldingNorm;
+
                 const isFromOtherUnloadedHolding = Boolean(
-                    animalHoldingNorm &&
+                    validHoldingNorm &&
                     irzUploadedHoldings.size > 0 &&
-                    !irzUploadedHoldings.has(animalHoldingNorm)
+                    !irzUploadedHoldings.has(validHoldingNorm)
                 );
 
                 irzMissingItems.push({
@@ -8617,7 +8643,7 @@ function generateAndPrintBulkPassports() {
                     tag: a.tag,
                     type: a.type || 'krowa',
                     location: a.location || '',
-                    herdNumber: animalHoldingNorm || '',
+                    herdNumber: validHoldingNorm,
                     isOtherHolding: isFromOtherUnloadedHolding,
                     selected: !isFromOtherUnloadedHolding
                 });
@@ -8755,7 +8781,7 @@ function generateAndPrintBulkPassports() {
             else irzActiveTab = 'new';
 
             if (statusEl) {
-                statusEl.textContent = `✅ Przeanalizowano żywych sztuk w PDF: ${irzMergedAnimals.size}`;
+                statusEl.textContent = `✅ W plikach PDF: ${irzMergedAnimals.size} żywych szt. (${irzUploadedHoldings.size} siedziby)`;
             }
             renderIrzModalUI();
         } catch (err) {
@@ -8820,7 +8846,7 @@ function generateAndPrintBulkPassports() {
                 const hList = Array.from(f.holdings).join(', ') || 'brak nr siedziby';
                 return `
                     <div style="display:inline-flex; align-items:center; gap:6px; background:#fff; border:1px solid #a5d6a7; border-radius:20px; padding:4px 10px; font-size:11.5px; color:#1b5e20; font-weight:700;">
-                        <span>📄 ${esc(f.fileName)} (${f.animals.size} szt. • 🏠 ${esc(hList)})</span>
+                        <span>📄 ${esc(f.fileName)} (<b>${f.animals.size} szt.</b> • 🏠 ${esc(hList)})</span>
                         <button type="button" onclick="removeLoadedIrzFile('${f.id}')" style="background:none; border:none; color:#c0392b; font-weight:900; cursor:pointer; padding:0 2px; font-size:13px;" title="Usuń ten plik z zestawienia">✕</button>
                     </div>
                 `;
@@ -8831,7 +8857,7 @@ function generateAndPrintBulkPassports() {
             if (irzUploadedHoldings.size > 0) {
                 const allH = Array.from(irzUploadedHoldings).join(', ');
                 holdingsSyncRow.style.display = 'block';
-                holdingsSyncLabel.innerHTML = `Dopisz wykryte siedziby (<b>${esc(allH)}</b>) do ustawień mojego konta (Karty Leczenia)`;
+                holdingsSyncLabel.innerHTML = `Zapisz wykryte siedziby (<b>${esc(allH)}</b>) w ustawieniach mojego konta (Karty Leczenia)`;
             } else {
                 holdingsSyncRow.style.display = 'none';
             }
@@ -8890,7 +8916,7 @@ function generateAndPrintBulkPassports() {
         `;
 
         if (irzNewItems.length === 0) {
-            listScroll.innerHTML = `<div style="padding:35px 20px; text-align:center; color:#2e7d32; font-weight:700;">🎉 Wszystkie żywe sztuki z wgranych plików PDF znajdują się już w Twoim stadzie!</div>`;
+            listScroll.innerHTML = `<div style="padding:35px 20px; text-align:center; color:#2e7d32; font-weight:700;">🎉 Wszystkie żywe sztuki (${irzMergedAnimals.size} szt.) z wgranych plików PDF znajdują się już w Twoim stadzie!${irzUpdateItems.length > 0 ? `<br><br><span style="color:#1565c0;">👉 Przejdź do zakładki <b>„🔧 Uzupełnij obecne (${irzUpdateItems.length})”</b>, aby zaktualizować numery siedzib stada.</span>` : ''}</div>`;
             updateIrzActionFooter();
             return;
         }
@@ -8994,7 +9020,7 @@ function generateAndPrintBulkPassports() {
         `;
 
         if (irzUpdateItems.length === 0) {
-            listScroll.innerHTML = `<div style="padding:35px 20px; text-align:center; color:#666;">Wszystkie obecne w aplikacji sztuki mają już kompletne dane z IRZplus.</div>`;
+            listScroll.innerHTML = `<div style="padding:35px 20px; text-align:center; color:#666;">Wszystkie obecne w aplikacji sztuki mają już kompletne i poprawne dane z IRZplus.</div>`;
             updateIrzActionFooter();
             return;
         }
@@ -9091,7 +9117,7 @@ function generateAndPrintBulkPassports() {
             btn.textContent = `➕ Dodaj zaznaczone do stada (${sel})`;
         } else if (irzActiveTab === 'update') {
             const sel = irzUpdateItems.filter(x => x.selected).length;
-            summary.textContent = `Zaznaczono do uzupełnienia: ${sel} z ${irzUpdateItems.length} szt.`;
+            summary.textContent = `Zaznaczono do uzupełnienia / korekty: ${sel} z ${irzUpdateItems.length} szt.`;
             btn.style.display = irzUpdateItems.length > 0 ? 'inline-block' : 'none';
             btn.style.background = '#1565c0';
             btn.disabled = sel === 0;
@@ -9106,26 +9132,26 @@ function generateAndPrintBulkPassports() {
         }
     }
 
+    // Zapisuje prawdziwe numery siedzib w profilu i automatycznie usuwa ewentualne omyłkowe kolczyki
     async function syncDetectedHoldingsToUserProfileIfChecked() {
         const syncCb = document.getElementById('irzSyncAccountFarmNumsCb');
         if (!syncCb || !syncCb.checked || irzUploadedHoldings.size === 0 || !currentUser || !currentUser.id) return;
 
-        const existingParts = String(currentUser.numer_gospodarstwa || '')
+        const knownEarTagsSet = getAllKnownEarTagsSet();
+        const existingCleanParts = String(currentUser.numer_gospodarstwa || '')
             .split(',')
             .map(s => normalizeIrzHoldingNumber(s))
-            .filter(Boolean);
+            .filter(code => code && !isMistakenEarTag(code, knownEarTagsSet));
 
-        const mergedSet = new Set(existingParts);
-        let changed = false;
+        const mergedSet = new Set(existingCleanParts);
         irzUploadedHoldings.forEach(h => {
-            if (!mergedSet.has(h) && mergedSet.size < 10) {
+            if (!isMistakenEarTag(h, knownEarTagsSet) && mergedSet.size < 10) {
                 mergedSet.add(h);
-                changed = true;
             }
         });
 
-        if (changed) {
-            const newFarmStr = Array.from(mergedSet).join(', ');
+        const newFarmStr = Array.from(mergedSet).join(', ');
+        if (newFarmStr !== (currentUser.numer_gospodarstwa || '')) {
             currentUser.numer_gospodarstwa = newFarmStr;
             const farmInp = document.getElementById('cfgFarmNumber');
             if (farmInp) farmInp.value = newFarmStr;
@@ -9134,7 +9160,7 @@ function generateAndPrintBulkPassports() {
                     numer_gospodarstwa: newFarmStr
                 });
             } catch (e) {
-                console.warn('Nie udało się dopisać nr siedziby do konfiguracji:', e);
+                console.warn('Nie udało się zaktualizować nr siedziby w konfiguracji:', e);
             }
         }
     }
@@ -9202,6 +9228,7 @@ function generateAndPrintBulkPassports() {
 
                 if (ops > 0) await batch.commit();
 
+                if (typeof refreshHerdNumberDatalist === 'function') setTimeout(refreshHerdNumberDatalist, 400);
                 if (typeof showToast === 'function') showToast(`✅ Dodano ${toAdd.length} nowych sztuk z IRZplus!`, 'success');
                 setTimeout(() => {
                     rebuildIrzComparisonState();
@@ -9241,6 +9268,10 @@ function generateAndPrintBulkPassports() {
                     delete cleanPatch._inferredLastCalving;
                     delete cleanPatch._inferredCalvingList;
 
+                    // Natychmiastowa aktualizacja lokalnego obiektu w myHerd
+                    const localAnimal = (myHerd || []).find(a => a.id === it.animalId);
+                    if (localAnimal) Object.assign(localAnimal, cleanPatch);
+
                     batch.update(db.collection('animals').doc(it.animalId), cleanPatch);
                     ops++;
                     if (ops >= 400) {
@@ -9252,7 +9283,8 @@ function generateAndPrintBulkPassports() {
 
                 if (ops > 0) await batch.commit();
 
-                if (typeof showToast === 'function') showToast(`💾 Uzupełniono dane u ${toUpd.length} sztuk!`, 'success');
+                if (typeof refreshHerdNumberDatalist === 'function') refreshHerdNumberDatalist();
+                if (typeof showToast === 'function') showToast(`💾 Zaktualizowano dane u ${toUpd.length} sztuk!`, 'success');
                 setTimeout(() => {
                     rebuildIrzComparisonState();
                     renderIrzModalUI();
