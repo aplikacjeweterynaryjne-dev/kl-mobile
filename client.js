@@ -8021,3 +8021,1306 @@ function generateAndPrintBulkPassports() {
     printWin.focus();
     closeModal('bulkPassportModal');
 }
+// =========================================================================
+// ✅ MODUŁ SYNCHRONIZACJI STADA Z PLIKAMI PDF IRZplus (WIELE SIEDZIB STADA)
+// Obsługuje: Nowe sztuki, Uzupełnianie braków/przemieszczeń oraz Ubytki
+// =========================================================================
+
+(function () {
+    const PDFJS_CDN_MAIN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    const PDFJS_CDN_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    let irzLoadedFiles = []; // [{ id, fileName, exportDateISO, holdings: Set, animals: Map }]
+    let irzMergedAnimals = new Map(); // normTag -> animalObj
+    let irzUploadedHoldings = new Set(); // znormalizowane PL...
+    let irzActiveTab = 'new'; // 'new' | 'update' | 'missing'
+
+    let irzNewItems = [];     // kandydaci do dodania
+    let irzUpdateItems = [];  // istniejące sztuki z brakami / zmianą siedziby
+    let irzMissingItems = []; // sztuki w aplikacji, których nie ma w PDF
+
+    const esc = (v) => String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    function normEarTag(tag) {
+        return String(tag || '').replace(/[\s\-]/g, '').toUpperCase();
+    }
+
+    function normalizeIrzHoldingNumber(raw) {
+        const clean = String(raw || '').trim().toUpperCase();
+        if (!clean) return '';
+        const mDash = clean.match(/(?:PL)?\s*(\d{9})\s*-\s*(\d{3})\b/);
+        if (mDash) return `PL${mDash[1]}${mDash[2]}`;
+        const stripped = clean.replace(/[\s\-]/g, '');
+        if (/^\d{12}$/.test(stripped)) return `PL${stripped}`;
+        if (/^PL\d{12}$/.test(stripped)) return stripped;
+        return stripped;
+    }
+
+    function dmyToIso(dmyStr) {
+        if (!dmyStr) return '';
+        const m = String(dmyStr).trim().match(/^(\d{2})[.\-/](\d{2})[.\-/](\d{4})$/);
+        if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dmyStr)) return dmyStr;
+        return '';
+    }
+
+    function isoToPL(isoStr) {
+        if (!isoStr) return '---';
+        const m = String(isoStr).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        return m ? `${m[3]}.${m[2]}.${m[1]}` : isoStr;
+    }
+
+    function mapPolishBreedToArimrCode(rawBreed) {
+        const b = String(rawBreed || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        if (!b) return '';
+        if (/^[a-z]{2,3}$/i.test(b)) return b.toUpperCase();
+
+        if (b.includes('holszty') || b.includes('fryzyj')) {
+            if (b.includes('czerwon')) return 'RW';
+            return 'HO';
+        }
+        if (b.includes('krzyżówka') || b.includes('krzyzowka') || b.includes('mieszaniec') || b.includes('mieszance')) {
+            if (b.includes('mięsn') || b.includes('miesn')) return 'MM';
+            return 'MS';
+        }
+        if (b.includes('simental') || b.includes('simmental')) return 'SM';
+        if (b.includes('limousin')) return 'LM';
+        if (b.includes('charolais')) return 'CH';
+        if (b.includes('hereford')) return 'HH';
+        if (b.includes('angus')) return b.includes('czerwon') ? 'AR' : 'AN';
+        if (b.includes('belgijsk')) return 'BB';
+        if (b.includes('blonde')) return 'BD';
+        if (b.includes('piemont')) return 'PI';
+        if (b.includes('salers')) return 'SL';
+        if (b.includes('montbeliard')) return 'MO';
+        if (b.includes('jersey')) return 'JE';
+        if (b.includes('brown swiss') || b.includes('szwyck')) return 'BS';
+        if (b.includes('norwesk')) return 'NR';
+        if (b.includes('białogrzbiet') || b.includes('bialogrzbiet')) return 'BG';
+        if (b.includes('polska czerwona')) return 'RP';
+        if (b.includes('polska czarno')) return 'ZB';
+        if (b.includes('polska czerwono')) return 'ZR';
+        return '';
+    }
+
+    async function ensurePdfJsReady() {
+        if (typeof window.pdfjsLib === 'undefined') {
+            await new Promise((resolve, reject) => {
+                const s = document.createElement('script');
+                s.src = PDFJS_CDN_MAIN;
+                s.onload = resolve;
+                s.onerror = () => reject(new Error('Nie udało się pobrać biblioteki czytnika PDF (sprawdź połączenie z internetem).'));
+                document.head.appendChild(s);
+            });
+        }
+        if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
+            window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_CDN_WORKER;
+        }
+    }
+
+    function normalizePageItems(rawItems) {
+        const clean = [];
+        for (const it of rawItems) {
+            if (!it.str || !it.str.trim()) continue;
+            clean.push({
+                str: it.str.trim(),
+                x: it.transform[4],
+                y: it.transform[5],
+                w: it.width || 0
+            });
+        }
+        clean.sort((a, b) => {
+            if (Math.abs(b.y - a.y) > 2.5) return b.y - a.y;
+            return a.x - b.x;
+        });
+
+        const merged = [];
+        for (const item of clean) {
+            const prev = merged[merged.length - 1];
+            if (prev && Math.abs(prev.y - item.y) <= 2.2) {
+                const gap = item.x - (prev.x + prev.w);
+                if (gap >= -1.5 && gap <= 2.8) {
+                    prev.str += item.str;
+                    prev.w = (item.x + item.w) - prev.x;
+                    continue;
+                }
+            }
+            merged.push({ ...item });
+        }
+        return merged;
+    }
+
+    function isPageHeaderOrFooterText(lineStr) {
+        const s = lineStr.trim();
+        if (!s) return true;
+        if (/^ARIMR$/i.test(s)) return true;
+        if (/Agencja Restrukturyzacji i Modernizacji Rolnictwa/i.test(s)) return true;
+        if (/Lista zwierząt znakowanych indywidualnie/i.test(s)) return true;
+        if (/Eksport danych z IRZplus/i.test(s)) return true;
+        if (/www\.gov\.pl\/web\/arimr/i.test(s)) return true;
+        if (/info@arimr\.gov\.pl/i.test(s)) return true;
+        if (/infolinia:\s*800/i.test(s)) return true;
+        if (/^Strona\s+\d+\s+z\s+\d+$/i.test(s)) return true;
+        return false;
+    }
+
+    function groupItemsIntoLines(items, yTolerance = 4.5) {
+        const sorted = [...items].sort((a, b) => {
+            if (Math.abs(b.y - a.y) > yTolerance) return b.y - a.y;
+            return a.x - b.x;
+        });
+        const lines = [];
+        for (const it of sorted) {
+            let targetLine = null;
+            for (let i = lines.length - 1; i >= 0; i--) {
+                if (Math.abs(lines[i].y - it.y) <= yTolerance) {
+                    targetLine = lines[i];
+                    break;
+                }
+            }
+            if (targetLine) {
+                targetLine.items.push(it);
+            } else {
+                lines.push({ y: it.y, items: [it] });
+            }
+        }
+        lines.forEach(l => {
+            l.items.sort((a, b) => a.x - b.x);
+            l.text = l.items.map(x => x.str).join(' ');
+        });
+        return lines;
+    }
+
+    async function parseSingleIrzPdfFile(file, progressCb) {
+        await ensurePdfJsReady();
+        const arrayBuf = await file.arrayBuffer();
+        const pdf = await window.pdfjsLib.getDocument({ data: arrayBuf }).promise;
+
+        const animalsMap = new Map();
+        const detectedHoldings = new Set();
+        let exportDateISO = '';
+        let reachedDetailsSection = false;
+        const detailLinesStream = [];
+
+        const EAR_TAG_REGEX = /\b([A-Z]{2}\d{8,14})\b/;
+        const HOLDING_PART_REGEX = /(\d{9})\s*-\s*(\d{3})|PL\d{12}/i;
+
+        const getOrCreateRecord = (rawTag) => {
+            const cleanTag = rawTag.replace(/\s+/g, '').toUpperCase();
+            const key = normEarTag(cleanTag);
+            if (!animalsMap.has(key)) {
+                animalsMap.set(key, {
+                    tag: cleanTag,
+                    herdNumber: '',
+                    dob: '',
+                    arrivalDate: '',
+                    sex: '',
+                    rawBreed: '',
+                    breed: '',
+                    usageType: '',
+                    usageDir: '',
+                    status: '',
+                    motherTag: ''
+                });
+            }
+            return animalsMap.get(key);
+        };
+
+        for (let p = 1; p <= pdf.numPages; p++) {
+            if (progressCb) progressCb(p, pdf.numPages);
+            const page = await pdf.getPage(p);
+            const viewport = page.getViewport({ scale: 1.0 });
+            const W = viewport.width || 595.28;
+            const rawContent = await page.getTextContent();
+            const pageItems = normalizePageItems(rawContent.items || []);
+            const lines = groupItemsIntoLines(pageItems, 4.5);
+
+            for (const ln of lines) {
+                const expMatch = ln.text.match(/stanu na dzie[ńn]\s*(\d{2}-\d{2}-\d{4})/i);
+                if (expMatch && !exportDateISO) {
+                    exportDateISO = dmyToIso(expMatch[1]);
+                }
+                if (p === 1) {
+                    const hParam = ln.text.match(/\b(\d{9}\s*-\s*\d{3}|PL\d{12})\b/i);
+                    if (hParam) {
+                        const nh = normalizeIrzHoldingNumber(hParam[1]);
+                        if (nh) detectedHoldings.add(nh);
+                    }
+                }
+            }
+
+            let detailsStartY = -Infinity;
+            if (reachedDetailsSection) {
+                detailsStartY = Infinity;
+            } else {
+                for (const ln of lines) {
+                    const isDetailsHeading = /DANE\s+SZCZEG[ÓO][ŁL]OWE\s+ZWIERZ[ĄA]T/i.test(ln.text);
+                    const hasDetailRow1Header = /Data urodzenia/i.test(ln.text) && /Numer dzia[łl]alno[śs]ci/i.test(ln.text) && !/Typ u[żz]ytkowy/i.test(ln.text);
+                    if (isDetailsHeading || hasDetailRow1Header) {
+                        detailsStartY = Math.max(detailsStartY, ln.y + 4);
+                        reachedDetailsSection = true;
+                        break;
+                    }
+                }
+            }
+
+            const summaryItems = pageItems.filter(it => {
+                if (reachedDetailsSection && detailsStartY === Infinity) return false;
+                if (detailsStartY > -Infinity && it.y <= detailsStartY) return false;
+                return true;
+            });
+
+            if (summaryItems.length > 0) {
+                const summaryLines = groupItemsIntoLines(summaryItems, 4.2)
+                    .filter(ln => !isPageHeaderOrFooterText(ln.text));
+
+                const tagAnchors = [];
+                for (const ln of summaryLines) {
+                    if (/Numer identyfikacyjny|PARAMETRY WYSZUKIWANIA|Stan danych/i.test(ln.text)) continue;
+                    const tagItem = ln.items.find(it => it.x < W * 0.28 && EAR_TAG_REGEX.test(it.str));
+                    if (tagItem) {
+                        const m = tagItem.str.match(EAR_TAG_REGEX);
+                        if (m) tagAnchors.push({ tag: m[1], y: ln.y });
+                    }
+                }
+
+                for (let idx = 0; idx < tagAnchors.length; idx++) {
+                    const topY = tagAnchors[idx].y + 6;
+                    const bottomY = (idx + 1 < tagAnchors.length) ? (tagAnchors[idx + 1].y + 6) : -Infinity;
+                    const rowItems = summaryItems.filter(it => it.y <= topY && it.y > bottomY && !isPageHeaderOrFooterText(it.str));
+
+                    const rec = getOrCreateRecord(tagAnchors[idx].tag);
+
+                    const holdingBandText = rowItems
+                        .filter(it => it.x >= W * 0.16 && it.x <= W * 0.42)
+                        .sort((a, b) => b.y - a.y || a.x - b.x)
+                        .map(it => it.str)
+                        .join(' ');
+                    const hMatch = holdingBandText.match(HOLDING_PART_REGEX);
+                    if (hMatch) {
+                        const normH = normalizeIrzHoldingNumber(hMatch[0]);
+                        if (normH) {
+                            rec.herdNumber = normH;
+                            detectedHoldings.add(normH);
+                        }
+                    }
+
+                    const dateTokens = [];
+                    rowItems.forEach(it => {
+                        const dm = it.str.match(/\b(\d{2}-\d{2}-\d{4})\b/);
+                        if (dm) dateTokens.push({ dmy: dm[1], x: it.x });
+                    });
+                    dateTokens.sort((a, b) => a.x - b.x);
+                    if (dateTokens.length >= 2) {
+                        rec.arrivalDate = dmyToIso(dateTokens[0].dmy) || rec.arrivalDate;
+                        rec.dob = dmyToIso(dateTokens[dateTokens.length - 1].dmy) || rec.dob;
+                    } else if (dateTokens.length === 1) {
+                        if (dateTokens[0].x > W * 0.62) rec.dob = dmyToIso(dateTokens[0].dmy) || rec.dob;
+                        else rec.arrivalDate = dmyToIso(dateTokens[0].dmy) || rec.arrivalDate;
+                    }
+
+                    const fullRowText = rowItems.map(x => x.str).join(' ');
+                    if (/Samiec/i.test(fullRowText)) rec.sex = 'M';
+                    else if (/Samica/i.test(fullRowText)) rec.sex = 'F';
+
+                    if (/Żyje|Zyje/i.test(fullRowText)) rec.status = 'ALIVE';
+                    else if (/Pad[łl]|Ubit|Ub[óo]j|Wywiez|Zlikwid/i.test(fullRowText)) rec.status = 'INACTIVE';
+
+                    const usageTokens = rowItems
+                        .filter(it => it.x >= W * 0.50 && it.x <= W * 0.78 && /^(Mleczny|Mi[ęe]sny|Kombinowany)$/i.test(it.str))
+                        .sort((a, b) => a.x - b.x);
+                    if (usageTokens.length >= 2) {
+                        rec.usageType = usageTokens[0].str;
+                        rec.usageDir = usageTokens[1].str;
+                    } else if (usageTokens.length === 1) {
+                        rec.usageType = usageTokens[0].str;
+                    }
+
+                    const breedTokens = rowItems
+                        .filter(it => it.x >= W * 0.38 && it.x <= W * 0.57 && !/\d{2}-\d{2}-\d{4}/.test(it.str) && !/^(Mleczny|Mi[ęe]sny|Kombinowany|byd[łl]o)$/i.test(it.str))
+                        .sort((a, b) => b.y - a.y || a.x - b.x)
+                        .map(it => it.str);
+                    if (breedTokens.length > 0) {
+                        rec.rawBreed = breedTokens.join(' ').replace(/-\s+/g, '-');
+                        rec.breed = mapPolishBreedToArimrCode(rec.rawBreed) || rec.breed;
+                    }
+                }
+            }
+
+            if (reachedDetailsSection) {
+                const detItems = (detailsStartY === Infinity)
+                    ? pageItems
+                    : pageItems.filter(it => it.y <= detailsStartY);
+
+                const detLines = groupItemsIntoLines(detItems, 4.5)
+                    .filter(ln => !isPageHeaderOrFooterText(ln.text));
+
+                detLines.forEach(ln => detailLinesStream.push({ ...ln, pageWidth: W }));
+            }
+        }
+
+        let currentDetailRec = null;
+        for (const ln of detailLinesStream) {
+            const W = ln.pageWidth || 595.28;
+            const txt = ln.text;
+
+            if (/DANE\s+SZCZEG[ÓO][ŁL]OWE/i.test(txt)) continue;
+            if (/Numer identyfikacyjny zwierz|Historia zdarze[ńn] zwierz|Numer identyfikacyjny dawczyni/i.test(txt)) continue;
+            if (/^Gatunek\b.*Status zwierz/i.test(txt)) continue;
+
+            const leftTagItem = ln.items.find(it => it.x >= W * 0.05 && it.x <= W * 0.38 && EAR_TAG_REGEX.test(it.str));
+            const hasDateOrHoldingOnLine = /\b\d{2}-\d{2}-\d{4}\b/.test(txt) || HOLDING_PART_REGEX.test(txt);
+
+            if (leftTagItem && hasDateOrHoldingOnLine) {
+                const mTag = leftTagItem.str.match(EAR_TAG_REGEX);
+                if (mTag) {
+                    currentDetailRec = getOrCreateRecord(mTag[1]);
+
+                    const dItems = [];
+                    ln.items.forEach(it => {
+                        const dm = it.str.match(/\b(\d{2}-\d{2}-\d{4})\b/);
+                        if (dm) dItems.push({ dmy: dm[1], x: it.x });
+                    });
+                    dItems.sort((a, b) => a.x - b.x);
+                    if (dItems.length >= 1) {
+                        currentDetailRec.dob = currentDetailRec.dob || dmyToIso(dItems[0].dmy);
+                    }
+                    if (dItems.length >= 2) {
+                        currentDetailRec.arrivalDate = currentDetailRec.arrivalDate || dmyToIso(dItems[1].dmy);
+                    }
+
+                    const hm = txt.match(HOLDING_PART_REGEX);
+                    if (hm) {
+                        const nh = normalizeIrzHoldingNumber(hm[0]);
+                        if (nh) {
+                            currentDetailRec.herdNumber = currentDetailRec.herdNumber || nh;
+                            detectedHoldings.add(nh);
+                        }
+                    }
+                    continue;
+                }
+            }
+
+            if (!currentDetailRec) continue;
+
+            if (!currentDetailRec.sex) {
+                if (/Samiec/i.test(txt)) currentDetailRec.sex = 'M';
+                else if (/Samica/i.test(txt)) currentDetailRec.sex = 'F';
+            }
+            if (!currentDetailRec.status) {
+                if (/Żyje|Zyje/i.test(txt)) currentDetailRec.status = 'ALIVE';
+                else if (/Pad[łl]|Ubit|Ub[óo]j|Wywiez/i.test(txt)) currentDetailRec.status = 'INACTIVE';
+            }
+            if (!currentDetailRec.breed && /byd[łl]o/i.test(txt)) {
+                const bParts = ln.items
+                    .filter(it => it.x >= W * 0.30 && it.x <= W * 0.65 && !/^(byd[łl]o|Samiec|Samica|Żyje|Zyje)$/i.test(it.str))
+                    .map(it => it.str);
+                if (bParts.length > 0) {
+                    currentDetailRec.rawBreed = bParts.join(' ');
+                    currentDetailRec.breed = mapPolishBreedToArimrCode(currentDetailRec.rawBreed);
+                }
+            }
+
+            const rightMotherItem = ln.items.find(it => it.x >= W * 0.62 && EAR_TAG_REGEX.test(it.str));
+            if (rightMotherItem) {
+                const mm = rightMotherItem.str.match(EAR_TAG_REGEX);
+                if (mm && normEarTag(mm[1]) !== normEarTag(currentDetailRec.tag)) {
+                    currentDetailRec.motherTag = mm[1].toUpperCase();
+                }
+            }
+        }
+
+        const livingAnimals = new Map();
+        animalsMap.forEach((val, key) => {
+            if (val.status === 'INACTIVE') return;
+            if (!val.herdNumber && detectedHoldings.size === 1) {
+                val.herdNumber = Array.from(detectedHoldings)[0];
+            }
+            livingAnimals.set(key, val);
+        });
+
+        return {
+            id: 'irz_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+            fileName: file.name,
+            exportDateISO: exportDateISO || new Date().toISOString().split('T')[0],
+            holdings: detectedHoldings,
+            animals: livingAnimals
+        };
+    }
+
+    function rebuildIrzComparisonState() {
+        irzMergedAnimals.clear();
+        irzUploadedHoldings.clear();
+
+        const sortedFiles = [...irzLoadedFiles].sort((a, b) => String(a.exportDateISO).localeCompare(String(b.exportDateISO)));
+
+        sortedFiles.forEach(f => {
+            f.holdings.forEach(h => irzUploadedHoldings.add(h));
+            f.animals.forEach((rec, normKey) => {
+                if (rec.herdNumber) irzUploadedHoldings.add(rec.herdNumber);
+                const prev = irzMergedAnimals.get(normKey);
+                if (!prev) {
+                    irzMergedAnimals.set(normKey, { ...rec });
+                } else {
+                    irzMergedAnimals.set(normKey, {
+                        ...prev,
+                        ...rec,
+                        motherTag: rec.motherTag || prev.motherTag,
+                        breed: rec.breed || prev.breed,
+                        herdNumber: rec.herdNumber || prev.herdNumber,
+                        dob: rec.dob || prev.dob
+                    });
+                }
+            });
+        });
+
+        const motherCalvingDatesMap = new Map();
+        const registerOffspringDob = (motherTagRaw, calfDobIso) => {
+            if (!motherTagRaw || !calfDobIso) return;
+            const mKey = normEarTag(motherTagRaw);
+            if (!mKey) return;
+            if (!motherCalvingDatesMap.has(mKey)) motherCalvingDatesMap.set(mKey, new Set());
+            motherCalvingDatesMap.get(mKey).add(calfDobIso);
+        };
+
+        irzMergedAnimals.forEach(rec => registerOffspringDob(rec.motherTag, rec.dob));
+        (myHerd || []).forEach(a => registerOffspringDob(a.motherTag, a.dob));
+
+        const existingByNormTag = new Map();
+        (myHerd || []).forEach(a => {
+            if (a.tag) existingByNormTag.set(normEarTag(a.tag), a);
+        });
+
+        irzNewItems = [];
+        irzUpdateItems = [];
+        irzMissingItems = [];
+
+        const today = new Date();
+
+        irzMergedAnimals.forEach((rec, normKey) => {
+            const rawOffspringDates = motherCalvingDatesMap.has(normKey)
+                ? Array.from(motherCalvingDatesMap.get(normKey)).sort()
+                : [];
+
+            const validCalvingDates = rawOffspringDates.filter(cDate => {
+                if (!rec.dob) return true;
+                const diffMonths = (new Date(cDate) - new Date(rec.dob)) / (1000 * 60 * 60 * 24 * 30.44);
+                return diffMonths >= 14;
+            });
+            const latestInferredCalving = validCalvingDates.length > 0 ? validCalvingDates[validCalvingDates.length - 1] : '';
+
+            const dirText = `${rec.usageDir || ''} ${rec.usageType || ''}`.toLowerCase();
+            let inferredSpec = 'mleko';
+            if (dirText.includes('mięsn') || dirText.includes('miesn')) inferredSpec = 'opas';
+            else if (rec.sex === 'M' && !dirText.includes('mlecz')) inferredSpec = 'opas';
+
+            let inferredType = 'krowa';
+            if (rec.sex === 'M') {
+                inferredType = 'byk';
+            } else {
+                if (validCalvingDates.length > 0) {
+                    inferredType = 'krowa';
+                } else if (rec.dob) {
+                    const ageMonths = (today - new Date(rec.dob)) / (1000 * 60 * 60 * 24 * 30.44);
+                    inferredType = ageMonths >= 26 ? 'krowa' : 'jalowka';
+                }
+            }
+
+            const defaultBreed = rec.breed || (inferredSpec === 'opas' ? 'MM' : 'HO');
+
+            if (!existingByNormTag.has(normKey)) {
+                irzNewItems.push({
+                    normKey,
+                    selected: true,
+                    tag: rec.tag,
+                    herdNumber: rec.herdNumber || '',
+                    dob: rec.dob || '',
+                    breed: defaultBreed,
+                    rawBreed: rec.rawBreed || '',
+                    motherTag: rec.motherTag || '',
+                    type: inferredType,
+                    spec: inferredSpec,
+                    location: '',
+                    inferredCalvings: validCalvingDates,
+                    latestInferredCalving
+                });
+            } else {
+                const ex = existingByNormTag.get(normKey);
+                const changes = [];
+                const patch = {};
+
+                if (!ex.dob && rec.dob) {
+                    patch.dob = rec.dob;
+                    changes.push(`📅 Data ur.: <b>${isoToPL(rec.dob)}</b>`);
+                }
+
+                const exHerdNorm = normalizeIrzHoldingNumber(ex.herdNumber || '');
+                if (rec.herdNumber && exHerdNorm !== rec.herdNumber) {
+                    patch.herdNumber = rec.herdNumber;
+                    if (!exHerdNorm) {
+                        changes.push(`🏠 Nr siedziby: <b>${esc(rec.herdNumber)}</b>`);
+                    } else {
+                        changes.push(`<span style="color:#1565c0;">🔄 Zmiana siedziby: ${esc(exHerdNorm)} ➔ <b>${esc(rec.herdNumber)}</b></span>`);
+                    }
+                }
+
+                if (!ex.breed && defaultBreed) {
+                    patch.breed = defaultBreed;
+                    changes.push(`🧬 Rasa: <b>${esc(defaultBreed)}</b>`);
+                }
+
+                if (!ex.motherTag && rec.motherTag) {
+                    patch.motherTag = rec.motherTag;
+                    changes.push(`🐮 Matka: <b>${esc(rec.motherTag)}</b>`);
+                }
+
+                if (ex.type !== 'byk' && !ex.lastCalving && latestInferredCalving) {
+                    patch._inferredLastCalving = latestInferredCalving;
+                    patch._inferredCalvingList = validCalvingDates;
+                    changes.push(`🍼 Wykryte wycielenie (z cielęcia): <b>${isoToPL(latestInferredCalving)}</b>`);
+                }
+
+                if (changes.length > 0) {
+                    irzUpdateItems.push({
+                        animalId: ex.id,
+                        tag: ex.tag,
+                        existingType: ex.type,
+                        selected: true,
+                        patch,
+                        changesHtml: changes.join(' &nbsp;•&nbsp; ')
+                    });
+                }
+            }
+        });
+
+        const tOrder = { krowa: 1, jalowka: 2, byk: 3 };
+        irzNewItems.sort((a, b) => (tOrder[a.type] || 9) - (tOrder[b.type] || 9) || String(a.dob).localeCompare(String(b.dob)));
+
+        if (irzLoadedFiles.length > 0) {
+            (myHerd || []).forEach(a => {
+                const nTag = normEarTag(a.tag);
+                if (!nTag || irzMergedAnimals.has(nTag)) return;
+
+                const animalHoldingNorm = normalizeIrzHoldingNumber(a.herdNumber || '');
+                const isFromOtherUnloadedHolding = Boolean(
+                    animalHoldingNorm &&
+                    irzUploadedHoldings.size > 0 &&
+                    !irzUploadedHoldings.has(animalHoldingNorm)
+                );
+
+                irzMissingItems.push({
+                    animalId: a.id,
+                    tag: a.tag,
+                    type: a.type || 'krowa',
+                    location: a.location || '',
+                    herdNumber: animalHoldingNorm || '',
+                    isOtherHolding: isFromOtherUnloadedHolding,
+                    selected: !isFromOtherUnloadedHolding
+                });
+            });
+        }
+    }
+
+    function ensureIrzModalInjected() {
+        if (document.getElementById('irzPdfSyncModal')) return;
+
+        const modal = document.createElement('div');
+        modal.id = 'irzPdfSyncModal';
+        modal.className = 'modal';
+        modal.style.zIndex = '10100';
+        modal.onclick = (e) => { if (e.target === modal) closeModal('irzPdfSyncModal'); };
+
+        modal.innerHTML = `
+            <div class="modal-content" style="max-width: 880px; width: 96%; height: 92vh; padding: 18px; display: flex; flex-direction: column;">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:10px;">
+                    <div>
+                        <h3 style="margin:0; color:#1b5e20; font-size:19px;">📄 Synchronizacja Stada z PDF (IRZplus ARiMR)</h3>
+                        <small style="color:#666;">Wgraj jeden lub kilka plików <i>„Lista zwierząt znakowanych indywidualnie”</i> z różnych siedzib stada.</small>
+                    </div>
+                    <button type="button" style="background:none; border:none; font-size:26px; cursor:pointer; color:#888; line-height:1;" onclick="closeModal('irzPdfSyncModal')">✕</button>
+                </div>
+
+                <div style="background:#f1f8f2; border:1.5px dashed #81c784; border-radius:12px; padding:12px; margin-bottom:10px;">
+                    <input type="file" id="irzPdfInputEl" accept=".pdf,application/pdf" multiple style="display:none;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                            <button type="button" id="irzPickFilesBtn" class="btn small" style="width:auto; margin:0; padding:9px 15px; background:#2e7d32; color:#fff; font-size:13px;">
+                                📂 Wybierz plik(i) PDF z IRZplus
+                            </button>
+                            <button type="button" id="irzClearFilesBtn" class="btn small" style="display:none; width:auto; margin:0; padding:8px 12px; background:#fff; color:#c0392b; border:1px solid #ef9a9a; font-size:12px;">
+                                🗑️ Wyczyść pliki
+                            </button>
+                        </div>
+                        <span id="irzParseStatusText" style="font-size:12.5px; font-weight:700; color:#1b5e20;"></span>
+                    </div>
+
+                    <div id="irzFilesBadgesArea" style="display:none; margin-top:8px; gap:6px; flex-wrap:wrap;"></div>
+
+                    <div id="irzHoldingsSyncRow" style="display:none; margin-top:8px; padding-top:8px; border-top:1px solid #c8e6c9; font-size:12px; color:#1b5e20;">
+                        <label style="display:flex; align-items:center; gap:7px; cursor:pointer; font-weight:700;">
+                            <input type="checkbox" id="irzSyncAccountFarmNumsCb" checked style="width:16px; height:16px; accent-color:#2e7d32;">
+                            <span id="irzHoldingsSyncLabel">Dopisz wykryte numery siedzib stada do ustawień mojego konta</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div id="irzTabsBar" style="display:none; gap:6px; margin-bottom:10px; background:#e8ecef; padding:4px; border-radius:10px;">
+                    <button type="button" id="irzTabBtnNew" onclick="switchIrzSyncTab('new')" style="flex:1; padding:8px 6px; border:none; border-radius:8px; font-weight:800; font-size:12.5px; cursor:pointer; background:#2e7d32; color:#fff;">
+                        ➕ Nowe sztuki (<span id="irzCountNew">0</span>)
+                    </button>
+                    <button type="button" id="irzTabBtnUpdate" onclick="switchIrzSyncTab('update')" style="flex:1; padding:8px 6px; border:none; border-radius:8px; font-weight:800; font-size:12.5px; cursor:pointer; background:transparent; color:#444;">
+                        🔧 Uzupełnij obecne (<span id="irzCountUpdate">0</span>)
+                    </button>
+                    <button type="button" id="irzTabBtnMissing" onclick="switchIrzSyncTab('missing')" style="flex:1; padding:8px 6px; border:none; border-radius:8px; font-weight:800; font-size:12.5px; cursor:pointer; background:transparent; color:#444;">
+                        🗑️ Ubyłe / Brak w IRZ (<span id="irzCountMissing">0</span>)
+                    </button>
+                </div>
+
+                <div id="irzWorkspaceContainer" style="flex:1; min-height:180px; display:flex; flex-direction:column; overflow:hidden; border:1px solid #ddd; border-radius:10px; background:#fff;">
+                    <div id="irzEmptyStateBox" style="flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; padding:24px; color:#777;">
+                        <div style="font-size:42px; margin-bottom:8px;">🐄📄</div>
+                        <strong style="color:#333; font-size:15px; margin-bottom:6px;">Wskaż wykaz stada PDF pobrany z portalu IRZplus</strong>
+                        <span style="font-size:12.5px; max-width:460px; line-height:1.5;">
+                            Masz kilka numerów siedzib stada? Możesz zaznaczyć wszystkie pliki PDF naraz lub dodawać je po kolei — aplikacja sama połączy wykazy, wybierze brakujące sztuki i nie naruszy historii rozrodu.
+                        </span>
+                    </div>
+
+                    <div id="irzSubToolbar" style="display:none; padding:8px 10px; background:#f8f9fa; border-bottom:1px solid #e0e0e0; gap:8px; flex-wrap:wrap; align-items:center; font-size:12px;"></div>
+                    <div id="irzItemsListScroll" style="display:none; flex:1; overflow-y:auto; padding:0;"></div>
+                </div>
+
+                <div style="margin-top:12px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <span id="irzFooterSummary" style="font-size:12.5px; font-weight:700; color:#555;"></span>
+                    <div style="display:flex; gap:8px;">
+                        <button type="button" class="btn small" style="width:auto; margin:0; padding:10px 16px; background:#eee; color:#333;" onclick="closeModal('irzPdfSyncModal')">Zamknij</button>
+                        <button type="button" id="irzPrimaryActionBtn" class="btn btn-primary small" style="display:none; width:auto; margin:0; padding:10px 20px; font-size:13.5px;" onclick="executeActiveIrzTabAction()">
+                            ✅ Wykonaj
+                        </button>
+                    </div>
+                </div>
+            </div>
+        `;
+
+        document.body.appendChild(modal);
+
+        const fileInp = document.getElementById('irzPdfInputEl');
+        document.getElementById('irzPickFilesBtn')?.addEventListener('click', () => {
+            fileInp.value = '';
+            fileInp.click();
+        });
+        document.getElementById('irzClearFilesBtn')?.addEventListener('click', () => {
+            irzLoadedFiles = [];
+            rebuildIrzComparisonState();
+            renderIrzModalUI();
+        });
+        fileInp?.addEventListener('change', async (e) => {
+            const files = Array.from(e.target.files || []);
+            if (files.length === 0) return;
+            await handleIrzFilesUpload(files);
+        });
+    }
+
+    async function handleIrzFilesUpload(files) {
+        const statusEl = document.getElementById('irzParseStatusText');
+        const pickBtn = document.getElementById('irzPickFilesBtn');
+        if (pickBtn) pickBtn.disabled = true;
+
+        try {
+            for (let i = 0; i < files.length; i++) {
+                const f = files[i];
+                if (statusEl) statusEl.textContent = `⏳ Odczytywanie pliku ${i + 1}/${files.length}: ${f.name}...`;
+
+                irzLoadedFiles = irzLoadedFiles.filter(x => x.fileName !== f.name);
+
+                const parsed = await parseSingleIrzPdfFile(f, (page, total) => {
+                    if (statusEl) statusEl.textContent = `⏳ Analiza ${f.name} (strona ${page} z ${total})...`;
+                });
+
+                if (parsed.animals.size === 0 && parsed.holdings.size === 0) {
+                    alert(`⚠️ W pliku „${f.name}” nie wykryto kolczyków bydła z IRZplus. Upewnij się, że to oryginalny plik PDF pobrany z IRZplus (nie zdjęcie/skan).`);
+                    continue;
+                }
+                irzLoadedFiles.push(parsed);
+            }
+
+            rebuildIrzComparisonState();
+
+            if (irzNewItems.length > 0) irzActiveTab = 'new';
+            else if (irzUpdateItems.length > 0) irzActiveTab = 'update';
+            else if (irzMissingItems.length > 0) irzActiveTab = 'missing';
+            else irzActiveTab = 'new';
+
+            if (statusEl) {
+                statusEl.textContent = `✅ Przeanalizowano żywych sztuk w PDF: ${irzMergedAnimals.size}`;
+            }
+            renderIrzModalUI();
+        } catch (err) {
+            console.error('Błąd odczytu PDF z IRZplus:', err);
+            alert('Błąd podczas czytania pliku PDF: ' + (err.message || err));
+            if (statusEl) statusEl.textContent = '❌ Błąd odczytu PDF';
+        } finally {
+            if (pickBtn) pickBtn.disabled = false;
+        }
+    }
+
+    window.removeLoadedIrzFile = function (fileId) {
+        irzLoadedFiles = irzLoadedFiles.filter(f => f.id !== fileId);
+        rebuildIrzComparisonState();
+        renderIrzModalUI();
+    };
+
+    window.switchIrzSyncTab = function (tabName) {
+        irzActiveTab = tabName;
+        renderIrzModalUI();
+    };
+
+    function renderIrzModalUI() {
+        const pickBtn = document.getElementById('irzPickFilesBtn');
+        const clearBtn = document.getElementById('irzClearFilesBtn');
+        const badgesArea = document.getElementById('irzFilesBadgesArea');
+        const holdingsSyncRow = document.getElementById('irzHoldingsSyncRow');
+        const holdingsSyncLabel = document.getElementById('irzHoldingsSyncLabel');
+        const tabsBar = document.getElementById('irzTabsBar');
+        const emptyBox = document.getElementById('irzEmptyStateBox');
+        const subToolbar = document.getElementById('irzSubToolbar');
+        const listScroll = document.getElementById('irzItemsListScroll');
+        const actionBtn = document.getElementById('irzPrimaryActionBtn');
+        const footerSummary = document.getElementById('irzFooterSummary');
+        const statusEl = document.getElementById('irzParseStatusText');
+
+        if (irzLoadedFiles.length === 0) {
+            if (pickBtn) pickBtn.innerHTML = '📂 Wybierz plik(i) PDF z IRZplus';
+            if (clearBtn) clearBtn.style.display = 'none';
+            if (badgesArea) { badgesArea.style.display = 'none'; badgesArea.innerHTML = ''; }
+            if (holdingsSyncRow) holdingsSyncRow.style.display = 'none';
+            if (tabsBar) tabsBar.style.display = 'none';
+            if (emptyBox) emptyBox.style.display = 'flex';
+            if (subToolbar) subToolbar.style.display = 'none';
+            if (listScroll) listScroll.style.display = 'none';
+            if (actionBtn) actionBtn.style.display = 'none';
+            if (footerSummary) footerSummary.textContent = '';
+            if (statusEl) statusEl.textContent = '';
+            return;
+        }
+
+        if (pickBtn) pickBtn.innerHTML = '➕ Dołącz kolejny plik PDF (inna siedziba)';
+        if (clearBtn) clearBtn.style.display = 'inline-block';
+        if (emptyBox) emptyBox.style.display = 'none';
+        if (tabsBar) tabsBar.style.display = 'flex';
+        if (subToolbar) subToolbar.style.display = 'flex';
+        if (listScroll) listScroll.style.display = 'block';
+
+        if (badgesArea) {
+            badgesArea.style.display = 'flex';
+            badgesArea.innerHTML = irzLoadedFiles.map(f => {
+                const hList = Array.from(f.holdings).join(', ') || 'brak nr siedziby';
+                return `
+                    <div style="display:inline-flex; align-items:center; gap:6px; background:#fff; border:1px solid #a5d6a7; border-radius:20px; padding:4px 10px; font-size:11.5px; color:#1b5e20; font-weight:700;">
+                        <span>📄 ${esc(f.fileName)} (${f.animals.size} szt. • 🏠 ${esc(hList)})</span>
+                        <button type="button" onclick="removeLoadedIrzFile('${f.id}')" style="background:none; border:none; color:#c0392b; font-weight:900; cursor:pointer; padding:0 2px; font-size:13px;" title="Usuń ten plik z zestawienia">✕</button>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        if (holdingsSyncRow && holdingsSyncLabel) {
+            if (irzUploadedHoldings.size > 0) {
+                const allH = Array.from(irzUploadedHoldings).join(', ');
+                holdingsSyncRow.style.display = 'block';
+                holdingsSyncLabel.innerHTML = `Dopisz wykryte siedziby (<b>${esc(allH)}</b>) do ustawień mojego konta (Karty Leczenia)`;
+            } else {
+                holdingsSyncRow.style.display = 'none';
+            }
+        }
+
+        document.getElementById('irzCountNew').textContent = irzNewItems.length;
+        document.getElementById('irzCountUpdate').textContent = irzUpdateItems.length;
+        const defaultScopedMissingCount = irzMissingItems.filter(m => !m.isOtherHolding).length;
+        document.getElementById('irzCountMissing').textContent = defaultScopedMissingCount;
+
+        const tabConfigs = [
+            { id: 'irzTabBtnNew', key: 'new', bg: '#2e7d32' },
+            { id: 'irzTabBtnUpdate', key: 'update', bg: '#1565c0' },
+            { id: 'irzTabBtnMissing', key: 'missing', bg: '#c0392b' }
+        ];
+        tabConfigs.forEach(tc => {
+            const btn = document.getElementById(tc.id);
+            if (!btn) return;
+            if (irzActiveTab === tc.key) {
+                btn.style.background = tc.bg;
+                btn.style.color = '#fff';
+            } else {
+                btn.style.background = 'transparent';
+                btn.style.color = '#444';
+            }
+        });
+
+        if (irzActiveTab === 'new') renderIrzNewTab();
+        else if (irzActiveTab === 'update') renderIrzUpdateTab();
+        else renderIrzMissingTab();
+    }
+
+    function renderIrzNewTab() {
+        const subToolbar = document.getElementById('irzSubToolbar');
+        const listScroll = document.getElementById('irzItemsListScroll');
+        const holdingsArr = Array.from(irzUploadedHoldings);
+
+        const holdingOptions = `<option value="ALL">Wszystkie siedziby (${irzNewItems.length})</option>` +
+            holdingsArr.map(h => `<option value="${esc(h)}">${esc(h)}</option>`).join('');
+
+        subToolbar.innerHTML = `
+            <select id="irzNewHoldingFilter" onchange="filterIrzNewRowsUI()" style="padding:6px 8px; border:1px solid #ccc; border-radius:6px; font-size:12px; background:#fff; font-weight:700;">
+                ${holdingOptions}
+            </select>
+            <input type="search" id="irzNewSearchInp" oninput="filterIrzNewRowsUI()" placeholder="🔍 Kolczyk..." style="padding:6px 8px; border:1px solid #ccc; border-radius:6px; font-size:12px; width:130px; background:#fff;">
+            <div style="display:flex; gap:4px; align-items:center;">
+                <input type="text" id="irzNewBulkLocInp" placeholder="📍 Lokalizacja dla widocznych..." style="padding:6px 8px; border:1px solid #90caf9; border-radius:6px; font-size:12px; width:165px; background:#fff;">
+                <button type="button" onclick="applyBulkLocToIrzNew()" style="padding:6px 9px; border-radius:6px; border:1px solid #90caf9; background:#e3f2fd; color:#0d47a1; font-weight:700; cursor:pointer; font-size:11.5px;">Ustaw</button>
+            </div>
+            <label style="display:flex; align-items:center; gap:5px; cursor:pointer; margin-left:auto; font-weight:700; color:#1b5e20;">
+                <input type="checkbox" id="irzApplyInferredCalvingCb" checked style="width:15px; height:15px; accent-color:#2e7d32;">
+                Wpisz daty wycieleń z cieląt
+            </label>
+            <button type="button" onclick="toggleAllIrzNewVisible(true)" style="padding:5px 8px; border-radius:6px; border:1px solid #ccc; background:#fff; cursor:pointer; font-size:11px; font-weight:700;">Zaznacz</button>
+            <button type="button" onclick="toggleAllIrzNewVisible(false)" style="padding:5px 8px; border-radius:6px; border:1px solid #ccc; background:#fff; cursor:pointer; font-size:11px;">Odznacz</button>
+        `;
+
+        if (irzNewItems.length === 0) {
+            listScroll.innerHTML = `<div style="padding:35px 20px; text-align:center; color:#2e7d32; font-weight:700;">🎉 Wszystkie żywe sztuki z wgranych plików PDF znajdują się już w Twoim stadzie!</div>`;
+            updateIrzActionFooter();
+            return;
+        }
+
+        listScroll.innerHTML = irzNewItems.map((it, idx) => {
+            const calvHint = it.latestInferredCalving
+                ? `<span style="color:#d35400; font-weight:700;"> • 🍼 Wykryte wycielenie: ${isoToPL(it.latestInferredCalving)}</span>`
+                : '';
+
+            return `
+                <div class="irz-new-row" data-idx="${idx}" data-holding="${esc(it.herdNumber)}" data-tag="${esc(it.tag.toLowerCase())}" style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:9px 12px; border-bottom:1px solid #f0f0f0; flex-wrap:wrap;">
+                    <div style="display:flex; align-items:center; gap:10px; flex:1; min-width:210px;">
+                        <input type="checkbox" class="irz-new-cb" data-idx="${idx}" ${it.selected ? 'checked' : ''} onchange="onIrzNewRowCheck(${idx}, this.checked)" style="width:20px; height:20px; accent-color:#2e7d32; cursor:pointer; flex-shrink:0;">
+                        <div>
+                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                <strong style="font-size:14.5px; color:#1b5e20;">${esc(it.tag)}</strong>
+                                ${it.herdNumber ? `<span style="font-size:10.5px; background:#e3f2fd; color:#0d47a1; padding:1px 6px; border-radius:6px; font-weight:700;">🏠 ${esc(it.herdNumber)}</span>` : ''}
+                                ${it.breed ? `<span style="font-size:10.5px; background:#f1f8e9; color:#33691e; padding:1px 6px; border-radius:6px; font-weight:700;" title="${esc(it.rawBreed)}">${esc(it.breed)}</span>` : ''}
+                            </div>
+                            <div style="font-size:11.5px; color:#666; margin-top:2px;">
+                                📅 Ur.: <b>${isoToPL(it.dob)}</b>${it.motherTag ? ` • 🐮 Matka: <b>${esc(it.motherTag)}</b>` : ''}${calvHint}
+                            </div>
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                        <select onchange="onIrzNewTypeChange(${idx}, this.value)" style="padding:5px 6px; border:1px solid #ccc; border-radius:6px; font-size:12px; font-weight:700; background:#fff;">
+                            <option value="krowa" ${it.type === 'krowa' ? 'selected' : ''}>Krowa</option>
+                            <option value="jalowka" ${it.type === 'jalowka' ? 'selected' : ''}>Jałówka</option>
+                            <option value="byk" ${it.type === 'byk' ? 'selected' : ''}>Byk</option>
+                        </select>
+                        <select onchange="onIrzNewSpecChange(${idx}, this.value)" style="padding:5px 6px; border:1px solid #ccc; border-radius:6px; font-size:12px; background:#fff;">
+                            <option value="mleko" ${it.spec === 'mleko' ? 'selected' : ''}>Mleko</option>
+                            <option value="opas" ${it.spec === 'opas' ? 'selected' : ''}>Opas</option>
+                        </select>
+                        <input type="text" value="${esc(it.location)}" oninput="onIrzNewLocChange(${idx}, this.value)" placeholder="📍 Lokalizacja" style="padding:5px 7px; border:1px solid #ccc; border-radius:6px; font-size:12px; width:105px;">
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        updateIrzActionFooter();
+    }
+
+    window.filterIrzNewRowsUI = function () {
+        const hFilter = document.getElementById('irzNewHoldingFilter')?.value || 'ALL';
+        const q = (document.getElementById('irzNewSearchInp')?.value || '').toLowerCase().trim();
+        document.querySelectorAll('#irzItemsListScroll .irz-new-row').forEach(row => {
+            const matchH = (hFilter === 'ALL' || row.dataset.holding === hFilter);
+            const matchQ = (!q || row.dataset.tag.includes(q));
+            row.style.display = (matchH && matchQ) ? 'flex' : 'none';
+        });
+    };
+
+    window.onIrzNewRowCheck = function (idx, checked) {
+        if (irzNewItems[idx]) irzNewItems[idx].selected = checked;
+        updateIrzActionFooter();
+    };
+    window.onIrzNewTypeChange = function (idx, val) {
+        if (irzNewItems[idx]) irzNewItems[idx].type = val;
+    };
+    window.onIrzNewSpecChange = function (idx, val) {
+        if (irzNewItems[idx]) irzNewItems[idx].spec = val;
+    };
+    window.onIrzNewLocChange = function (idx, val) {
+        if (irzNewItems[idx]) irzNewItems[idx].location = val.trim();
+    };
+    window.toggleAllIrzNewVisible = function (state) {
+        document.querySelectorAll('#irzItemsListScroll .irz-new-row').forEach(row => {
+            if (row.style.display === 'none') return;
+            const idx = parseInt(row.dataset.idx, 10);
+            if (irzNewItems[idx]) irzNewItems[idx].selected = state;
+            const cb = row.querySelector('.irz-new-cb');
+            if (cb) cb.checked = state;
+        });
+        updateIrzActionFooter();
+    };
+    window.applyBulkLocToIrzNew = function () {
+        const loc = (document.getElementById('irzNewBulkLocInp')?.value || '').trim();
+        let cnt = 0;
+        document.querySelectorAll('#irzItemsListScroll .irz-new-row').forEach(row => {
+            if (row.style.display === 'none') return;
+            const idx = parseInt(row.dataset.idx, 10);
+            if (irzNewItems[idx] && irzNewItems[idx].selected) {
+                irzNewItems[idx].location = loc;
+                const inp = row.querySelector('input[type="text"]');
+                if (inp) inp.value = loc;
+                cnt++;
+            }
+        });
+        if (typeof showToast === 'function') showToast(`Ustawiono lokalizację dla ${cnt} szt.`, 'success');
+    };
+
+    function renderIrzUpdateTab() {
+        const subToolbar = document.getElementById('irzSubToolbar');
+        const listScroll = document.getElementById('irzItemsListScroll');
+
+        subToolbar.innerHTML = `
+            <span style="color:#0d47a1; font-weight:700;">🛡️ Bezpieczna aktualizacja: nie zmienia inseminacji, cielności, zasuszeń ani lokalizacji.</span>
+            <button type="button" style="margin-left:auto; padding:5px 9px; border-radius:6px; border:1px solid #ccc; background:#fff; cursor:pointer; font-size:11px; font-weight:700;" onclick="toggleAllIrzUpdates(true)">Zaznacz wszystkie</button>
+            <button type="button" style="padding:5px 9px; border-radius:6px; border:1px solid #ccc; background:#fff; cursor:pointer; font-size:11px;" onclick="toggleAllIrzUpdates(false)">Odznacz</button>
+        `;
+
+        if (irzUpdateItems.length === 0) {
+            listScroll.innerHTML = `<div style="padding:35px 20px; text-align:center; color:#666;">Wszystkie obecne w aplikacji sztuki mają już kompletne dane z IRZplus.</div>`;
+            updateIrzActionFooter();
+            return;
+        }
+
+        listScroll.innerHTML = irzUpdateItems.map((it, idx) => `
+            <label style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 12px; border-bottom:1px solid #f0f0f0; cursor:pointer;">
+                <div style="flex:1;">
+                    <strong style="font-size:14.5px; color:#1565c0;">${esc(it.tag)}</strong>
+                    <span style="font-size:10.5px; background:#eee; padding:1px 6px; border-radius:6px; margin-left:6px;">${esc((it.existingType || '').toUpperCase())}</span>
+                    <div style="font-size:12px; color:#333; margin-top:3px;">${it.changesHtml}</div>
+                </div>
+                <input type="checkbox" class="irz-upd-cb" ${it.selected ? 'checked' : ''} onchange="onIrzUpdateCheck(${idx}, this.checked)" style="width:20px; height:20px; accent-color:#1565c0; cursor:pointer;">
+            </label>
+        `).join('');
+
+        updateIrzActionFooter();
+    }
+
+    window.onIrzUpdateCheck = function (idx, checked) {
+        if (irzUpdateItems[idx]) irzUpdateItems[idx].selected = checked;
+        updateIrzActionFooter();
+    };
+    window.toggleAllIrzUpdates = function (state) {
+        irzUpdateItems.forEach(it => { it.selected = state; });
+        document.querySelectorAll('#irzItemsListScroll .irz-upd-cb').forEach(cb => { cb.checked = state; });
+        updateIrzActionFooter();
+    };
+
+    function renderIrzMissingTab(showOtherHoldings = false) {
+        const subToolbar = document.getElementById('irzSubToolbar');
+        const listScroll = document.getElementById('irzItemsListScroll');
+
+        const hiddenOtherCount = irzMissingItems.filter(m => m.isOtherHolding).length;
+        const uploadedListStr = Array.from(irzUploadedHoldings).join(', ') || 'brak';
+
+        subToolbar.innerHTML = `
+            <div style="flex:1; min-width:220px; color:#922b21; font-weight:700;">
+                Sztuki obecne w aplikacji, których nie ma w wgranych wykazach (${esc(uploadedListStr)}).
+                ${hiddenOtherCount > 0 && !showOtherHoldings ? `<br><span style="color:#d35400;">🛡️ Ukryto ${hiddenOtherCount} szt. przypisanych do innych siedzib (nie wgrano ich pliku PDF).</span>` : ''}
+            </div>
+            ${hiddenOtherCount > 0 ? `
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-weight:700; color:#d35400;">
+                    <input type="checkbox" id="irzShowOtherHoldingsCb" ${showOtherHoldings ? 'checked' : ''} onchange="renderIrzMissingScopeToggle(this.checked)">
+                    Pokaż też z innych siedzib (${hiddenOtherCount})
+                </label>
+            ` : ''}
+        `;
+
+        const visibleItems = irzMissingItems
+            .map((item, idx) => ({ item, idx }))
+            .filter(({ item }) => showOtherHoldings || !item.isOtherHolding);
+
+        if (visibleItems.length === 0) {
+            listScroll.innerHTML = `<div style="padding:35px 20px; text-align:center; color:#2e7d32; font-weight:700;">✅ Brak sprzedanych/ubyłych sztuk do usunięcia w zakresie wgranych siedzib!</div>`;
+            updateIrzActionFooter();
+            return;
+        }
+
+        listScroll.innerHTML = visibleItems.map(({ item, idx }) => `
+            <label style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 12px; border-bottom:1px solid #f0f0f0; cursor:pointer; background:${item.isOtherHolding ? '#fff8e1' : '#fff'};">
+                <div style="flex:1;">
+                    <strong style="font-size:14.5px; color:#c0392b;">${esc(item.tag)}</strong>
+                    <span style="font-size:10.5px; background:#eee; padding:1px 6px; border-radius:6px; margin-left:6px;">${esc(item.type.toUpperCase())}</span>
+                    ${item.herdNumber ? `<span style="font-size:10.5px; background:${item.isOtherHolding ? '#ffe082' : '#fdecea'}; color:${item.isOtherHolding ? '#8d5800' : '#922b21'}; padding:1px 6px; border-radius:6px; margin-left:5px; font-weight:700;">🏠 ${esc(item.herdNumber)}</span>` : ''}
+                    ${item.isOtherHolding ? `<div style="font-size:11px; color:#b76e00; font-weight:700; margin-top:2px;">⚠️ Uwaga: ta sztuka należy do innej siedziby, której pliku PDF nie wgrano!</div>` : ''}
+                    ${item.location ? `<div style="font-size:11.5px; color:#666; margin-top:2px;">📍 Lokalizacja: ${esc(item.location)}</div>` : ''}
+                </div>
+                <input type="checkbox" ${item.selected ? 'checked' : ''} onchange="onIrzMissingCheck(${idx}, this.checked)" style="width:20px; height:20px; accent-color:#c0392b; cursor:pointer;">
+            </label>
+        `).join('');
+
+        updateIrzActionFooter();
+    }
+
+    window.renderIrzMissingScopeToggle = function (checked) {
+        renderIrzMissingTab(checked);
+    };
+    window.onIrzMissingCheck = function (idx, checked) {
+        if (irzMissingItems[idx]) irzMissingItems[idx].selected = checked;
+        updateIrzActionFooter();
+    };
+
+    function updateIrzActionFooter() {
+        const btn = document.getElementById('irzPrimaryActionBtn');
+        const summary = document.getElementById('irzFooterSummary');
+        if (!btn || !summary) return;
+
+        if (irzActiveTab === 'new') {
+            const sel = irzNewItems.filter(x => x.selected).length;
+            summary.textContent = `Zaznaczono do dodania: ${sel} z ${irzNewItems.length} nowych szt.`;
+            btn.style.display = irzNewItems.length > 0 ? 'inline-block' : 'none';
+            btn.style.background = '#2e7d32';
+            btn.disabled = sel === 0;
+            btn.textContent = `➕ Dodaj zaznaczone do stada (${sel})`;
+        } else if (irzActiveTab === 'update') {
+            const sel = irzUpdateItems.filter(x => x.selected).length;
+            summary.textContent = `Zaznaczono do uzupełnienia: ${sel} z ${irzUpdateItems.length} szt.`;
+            btn.style.display = irzUpdateItems.length > 0 ? 'inline-block' : 'none';
+            btn.style.background = '#1565c0';
+            btn.disabled = sel === 0;
+            btn.textContent = `💾 Uzupełnij dane u wybranych (${sel})`;
+        } else {
+            const sel = irzMissingItems.filter(x => x.selected).length;
+            summary.textContent = `Zaznaczono do usunięcia ze stada: ${sel} szt.`;
+            btn.style.display = irzMissingItems.length > 0 ? 'inline-block' : 'none';
+            btn.style.background = '#c0392b';
+            btn.disabled = sel === 0;
+            btn.textContent = `🗑️ Usuń zaznaczone ze stada (${sel})`;
+        }
+    }
+
+    async function syncDetectedHoldingsToUserProfileIfChecked() {
+        const syncCb = document.getElementById('irzSyncAccountFarmNumsCb');
+        if (!syncCb || !syncCb.checked || irzUploadedHoldings.size === 0 || !currentUser || !currentUser.id) return;
+
+        const existingParts = String(currentUser.numer_gospodarstwa || '')
+            .split(',')
+            .map(s => normalizeIrzHoldingNumber(s))
+            .filter(Boolean);
+
+        const mergedSet = new Set(existingParts);
+        let changed = false;
+        irzUploadedHoldings.forEach(h => {
+            if (!mergedSet.has(h) && mergedSet.size < 10) {
+                mergedSet.add(h);
+                changed = true;
+            }
+        });
+
+        if (changed) {
+            const newFarmStr = Array.from(mergedSet).join(', ');
+            currentUser.numer_gospodarstwa = newFarmStr;
+            const farmInp = document.getElementById('cfgFarmNumber');
+            if (farmInp) farmInp.value = newFarmStr;
+            try {
+                await db.collection('konfiguracja').doc(currentUser.id).update({
+                    numer_gospodarstwa: newFarmStr
+                });
+            } catch (e) {
+                console.warn('Nie udało się dopisać nr siedziby do konfiguracji:', e);
+            }
+        }
+    }
+
+    window.executeActiveIrzTabAction = async function () {
+        const btn = document.getElementById('irzPrimaryActionBtn');
+        if (!btn || !currentUser) return;
+
+        const todayISO = new Date().toISOString().split('T')[0];
+
+        if (irzActiveTab === 'new') {
+            const toAdd = irzNewItems.filter(x => x.selected);
+            if (toAdd.length === 0) return;
+
+            const applyCalvings = Boolean(document.getElementById('irzApplyInferredCalvingCb')?.checked);
+            btn.disabled = true;
+            btn.textContent = '⏳ Zapisywanie...';
+
+            try {
+                await syncDetectedHoldingsToUserProfileIfChecked();
+
+                let batch = db.batch();
+                let ops = 0;
+
+                for (const it of toAdd) {
+                    const isBull = (it.type === 'byk');
+                    const useCalv = (!isBull && applyCalvings && it.latestInferredCalving) ? it.latestInferredCalving : null;
+                    const histCalv = (!isBull && applyCalvings && it.inferredCalvings.length > 0)
+                        ? it.inferredCalvings.map(d => ({ date: d, note: 'Wykryto z IRZplus (data ur. cielęcia)' }))
+                        : [];
+
+                    const finalType = (it.type === 'jalowka' && useCalv) ? 'krowa' : it.type;
+
+                    const docRef = db.collection('animals').doc();
+                    batch.set(docRef, {
+                        ownerUid: currentUser.uid,
+                        tag: it.tag,
+                        herdNumber: it.herdNumber || '',
+                        breed: it.breed || '',
+                        dob: it.dob || null,
+                        type: finalType,
+                        spec: it.spec,
+                        location: it.location || '',
+                        motherTag: it.motherTag || '',
+                        fatherSemen: '',
+                        lastCalving: useCalv,
+                        lastInsemination: null,
+                        semen: null,
+                        isPregnantConfirmed: false,
+                        usgStatus: 'negative',
+                        isDriedOff: false,
+                        historyInsemination: [],
+                        historyCalving: histCalv,
+                        createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                        lastActivityDate: todayISO
+                    });
+
+                    ops++;
+                    if (ops >= 400) {
+                        await batch.commit();
+                        batch = db.batch();
+                        ops = 0;
+                    }
+                }
+
+                if (ops > 0) await batch.commit();
+
+                if (typeof showToast === 'function') showToast(`✅ Dodano ${toAdd.length} nowych sztuk z IRZplus!`, 'success');
+                setTimeout(() => {
+                    rebuildIrzComparisonState();
+                    renderIrzModalUI();
+                }, 350);
+            } catch (err) {
+                alert('Błąd zapisu nowych sztuk: ' + err.message);
+            } finally {
+                btn.disabled = false;
+            }
+            return;
+        }
+
+        if (irzActiveTab === 'update') {
+            const toUpd = irzUpdateItems.filter(x => x.selected);
+            if (toUpd.length === 0) return;
+
+            btn.disabled = true;
+            btn.textContent = '⏳ Aktualizowanie...';
+
+            try {
+                await syncDetectedHoldingsToUserProfileIfChecked();
+
+                let batch = db.batch();
+                let ops = 0;
+
+                for (const it of toUpd) {
+                    const cleanPatch = { ...it.patch };
+                    if (cleanPatch._inferredLastCalving) {
+                        cleanPatch.lastCalving = cleanPatch._inferredLastCalving;
+                        cleanPatch.type = 'krowa';
+                        cleanPatch.historyCalving = (cleanPatch._inferredCalvingList || []).map(d => ({
+                            date: d,
+                            note: 'Wykryto z IRZplus (data ur. cielęcia)'
+                        }));
+                    }
+                    delete cleanPatch._inferredLastCalving;
+                    delete cleanPatch._inferredCalvingList;
+
+                    batch.update(db.collection('animals').doc(it.animalId), cleanPatch);
+                    ops++;
+                    if (ops >= 400) {
+                        await batch.commit();
+                        batch = db.batch();
+                        ops = 0;
+                    }
+                }
+
+                if (ops > 0) await batch.commit();
+
+                if (typeof showToast === 'function') showToast(`💾 Uzupełniono dane u ${toUpd.length} sztuk!`, 'success');
+                setTimeout(() => {
+                    rebuildIrzComparisonState();
+                    renderIrzModalUI();
+                }, 350);
+            } catch (err) {
+                alert('Błąd aktualizacji sztuk: ' + err.message);
+            } finally {
+                btn.disabled = false;
+            }
+            return;
+        }
+
+        if (irzActiveTab === 'missing') {
+            const toDel = irzMissingItems.filter(x => x.selected);
+            if (toDel.length === 0) return;
+
+            const hasOtherWarning = toDel.some(x => x.isOtherHolding);
+            const warnExtra = hasOtherWarning
+                ? '\n\n⚠️ UWAGA: Wśród zaznaczonych są sztuki z INNEJ siedziby stada, której pliku PDF nie wgrano!'
+                : '';
+
+            if (!confirm(`Czy na pewno chcesz TRWALE usunąć ze stada ${toDel.length} zaznaczonych sztuk (brak ich w wykazie IRZplus)?${warnExtra}`)) {
+                return;
+            }
+
+            btn.disabled = true;
+            btn.textContent = '⏳ Usuwanie...';
+
+            try {
+                let batch = db.batch();
+                let ops = 0;
+
+                for (const it of toDel) {
+                    batch.delete(db.collection('animals').doc(it.animalId));
+                    db.collection('animal_photos').doc(it.animalId).delete().catch(() => {});
+                    ops++;
+                    if (ops >= 400) {
+                        await batch.commit();
+                        batch = db.batch();
+                        ops = 0;
+                    }
+                }
+
+                if (ops > 0) await batch.commit();
+
+                if (typeof showToast === 'function') showToast(`🗑️ Usunięto ${toDel.length} ubyłych sztuk ze stada.`, 'success');
+                setTimeout(() => {
+                    rebuildIrzComparisonState();
+                    renderIrzModalUI();
+                }, 350);
+            } catch (err) {
+                alert('Błąd usuwania sztuk: ' + err.message);
+            } finally {
+                btn.disabled = false;
+            }
+        }
+    };
+
+    window.openIrzPdfSyncModal = function () {
+        ensureIrzModalInjected();
+        rebuildIrzComparisonState();
+        renderIrzModalUI();
+        document.getElementById('irzPdfSyncModal').style.display = 'flex';
+    };
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', ensureIrzModalInjected);
+    } else {
+        ensureIrzModalInjected();
+    }
+})();
