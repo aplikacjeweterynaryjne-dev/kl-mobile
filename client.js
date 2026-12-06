@@ -8022,22 +8022,22 @@ function generateAndPrintBulkPassports() {
     closeModal('bulkPassportModal');
 }
 // =========================================================================
-// ✅ MODUŁ SYNCHRONIZACJI STADA Z PLIKAMI PDF IRZplus (WIELE SIEDZIB STADA)
-// Wersja V2 — precyzyjne rozpoznawanie siedzib XXXXXXXXX-XXX i auto-korekta
+// ✅ MODUŁ SYNCHRONIZACJI STADA Z PLIKAMI PDF IRZplus (WERSJA v4)
+// Twarda blokada kolczyków w nr siedzib + ochrona filtrów + czytelne Ubytki
 // =========================================================================
 
 (function () {
     const PDFJS_CDN_MAIN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
     const PDFJS_CDN_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
-    let irzLoadedFiles = []; // [{ id, fileName, exportDateISO, holdings: Set, animals: Map }]
-    let irzMergedAnimals = new Map(); // normTag -> animalObj
-    let irzUploadedHoldings = new Set(); // znormalizowane PL... (tylko prawdziwe siedziby)
-    let irzActiveTab = 'new'; // 'new' | 'update' | 'missing'
+    let irzLoadedFiles = [];
+    let irzMergedAnimals = new Map();
+    let irzUploadedHoldings = new Set();
+    let irzActiveTab = 'new';
 
-    let irzNewItems = [];     // kandydaci do dodania
-    let irzUpdateItems = [];  // istniejące sztuki z brakami / korektą siedziby
-    let irzMissingItems = []; // sztuki w aplikacji, których nie ma w PDF
+    let irzNewItems = [];
+    let irzUpdateItems = [];
+    let irzMissingItems = [];
 
     const esc = (v) => String(v ?? '')
         .replace(/&/g, '&amp;')
@@ -8049,15 +8049,17 @@ function generateAndPrintBulkPassports() {
         return String(tag || '').replace(/[\s\-]/g, '').toUpperCase();
     }
 
-    // Wyciąga numer działalności z tekstu PDF IRZplus WYŁĄCZNIE z formatu 9 cyfr + myślnik + 3 cyfry (np. 070421595-001 -> PL070421595001)
+    // Wyciąga numer siedziby z PDF WYŁĄCZNIE gdy ma myślnik przed 3-cyfrowym nr siedziby (np. 070421595-001 -> PL070421595001)
     function extractHoldingFromPdfText(text) {
         if (!text) return '';
         const m = String(text).match(/(?:^|[^A-Z0-9])(?:PL\s*)?(\d{9})\s*-\s*(\d{3})(?!\d)/i);
-        if (m) return `PL${m[1]}${m[2]}`;
-        return '';
+        if (!m) return '';
+        const candidate = `PL${m[1]}${m[2]}`;
+        // Dodatkowa blokada: polskie kolczyki bydła zaczynają się od PL003/004/005/006
+        if (/^PL00[3456]\d{9}$/.test(candidate)) return '';
+        return candidate;
     }
 
-    // Normalizacja numeru siedziby już zapisanego w bazie aplikacji
     function normalizeIrzHoldingNumber(raw) {
         const clean = String(raw || '').trim().toUpperCase();
         if (!clean) return '';
@@ -8069,13 +8071,39 @@ function generateAndPrintBulkPassports() {
         return stripped;
     }
 
-    // Rozpoznaje, czy wpisany w bazie "nr siedziby" jest omyłkowo skopiowanym kolczykiem zwierzęcia (np. PL005...)
     function isMistakenEarTag(code, knownEarTagsSet) {
         const norm = normEarTag(code);
         if (!norm) return false;
         if (knownEarTagsSet && knownEarTagsSet.has(norm)) return true;
         if (/^PL00[3456]\d{9}$/.test(norm)) return true;
         return false;
+    }
+
+    function isValidHoldingCode(code, knownEarTagsSet) {
+        const norm = normalizeIrzHoldingNumber(code);
+        if (!/^PL\d{12}$/.test(norm)) return false;
+        if (isMistakenEarTag(norm, knownEarTagsSet)) return false;
+        return true;
+    }
+
+    function isOneEditAway(s1, s2) {
+        if (!s1 || !s2 || s1 === s2) return false;
+        const len1 = s1.length, len2 = s2.length;
+        if (Math.abs(len1 - len2) > 1) return false;
+        let i = 0, j = 0, edits = 0;
+        while (i < len1 && j < len2) {
+            if (s1[i] === s2[j]) {
+                i++; j++;
+            } else {
+                edits++;
+                if (edits > 1) return false;
+                if (len1 > len2) i++;
+                else if (len2 > len1) j++;
+                else { i++; j++; }
+            }
+        }
+        if (i < len1 || j < len2) edits++;
+        return edits === 1;
     }
 
     function dmyToIso(dmyStr) {
@@ -8098,12 +8126,10 @@ function generateAndPrintBulkPassports() {
         if (/^[a-z]{2,3}$/i.test(b)) return b.toUpperCase();
 
         if (b.includes('holszty') || b.includes('fryzyj')) {
-            if (b.includes('czerwon')) return 'RW';
-            return 'HO';
+            return b.includes('czerwon') ? 'RW' : 'HO';
         }
         if (b.includes('krzyżówka') || b.includes('krzyzowka') || b.includes('mieszaniec') || b.includes('mieszance')) {
-            if (b.includes('mięsn') || b.includes('miesn')) return 'MM';
-            return 'MS';
+            return (b.includes('mięsn') || b.includes('miesn')) ? 'MM' : 'MS';
         }
         if (b.includes('simental') || b.includes('simmental')) return 'SM';
         if (b.includes('limousin')) return 'LM';
@@ -8131,7 +8157,7 @@ function generateAndPrintBulkPassports() {
                 const s = document.createElement('script');
                 s.src = PDFJS_CDN_MAIN;
                 s.onload = resolve;
-                s.onerror = () => reject(new Error('Nie udało się pobrać biblioteki czytnika PDF (sprawdź połączenie z internetem).'));
+                s.onerror = () => reject(new Error('Nie udało się pobrać biblioteki czytnika PDF.'));
                 document.head.appendChild(s);
             });
         }
@@ -8200,17 +8226,68 @@ function generateAndPrintBulkPassports() {
                     break;
                 }
             }
-            if (targetLine) {
-                targetLine.items.push(it);
-            } else {
-                lines.push({ y: it.y, items: [it] });
-            }
+            if (targetLine) targetLine.items.push(it);
+            else lines.push({ y: it.y, items: [it] });
         }
         lines.forEach(l => {
             l.items.sort((a, b) => a.x - b.x);
             l.text = l.items.map(x => x.str).join(' ');
         });
         return lines;
+    }
+
+    function detectRestrictiveSearchFiltersOnPage1(pageItems, lines, W) {
+        const filters = [];
+        const row1Hdr = lines.find(l => /Numer dzia[łl]alno[śs]ci/i.test(l.text) && /Podgatunek/i.test(l.text));
+        const row2Hdr = lines.find(l => /P[łl]e[ćc]/i.test(l.text) && /Kierunek u[żz]ytkowania/i.test(l.text));
+        const row3Hdr = lines.find(l => /Stan danych na dzie[ńn]/i.test(l.text));
+
+        if (!row1Hdr || !row2Hdr) return filters;
+
+        const podgatunekHdrItem = row1Hdr.items.find(it => /Podgatunek/i.test(it.str));
+        const gatunekHdrItem = row1Hdr.items.find(it => /^Gatunek$/i.test(it.str));
+        const nrIdHdrItem = row1Hdr.items.find(it => /identyfikacyjny/i.test(it.str));
+
+        const podgatunekMinX = podgatunekHdrItem ? (podgatunekHdrItem.x - 12) : (W * 0.72);
+        const gatunekMinX = gatunekHdrItem ? (gatunekHdrItem.x - 12) : (W * 0.50);
+        const nrIdMinX = nrIdHdrItem ? (nrIdHdrItem.x - 12) : (W * 0.27);
+
+        const row1ValItems = pageItems.filter(it => it.y < (row1Hdr.y - 3) && it.y > (row2Hdr.y + 3));
+
+        const podgatunekVal = row1ValItems
+            .filter(it => it.x >= podgatunekMinX)
+            .map(it => it.str)
+            .join(' ')
+            .trim();
+
+        const row1FullText = row1ValItems.map(it => it.str).join(' ');
+        const doubleBydloMatch = (row1FullText.match(/byd[łl]o/gi) || []).length >= 2;
+
+        if (podgatunekVal) {
+            filters.push({ type: 'podgatunek', label: `Podgatunek: ${podgatunekVal.replace(/^1\.\s*/, '')}` });
+        } else if (doubleBydloMatch) {
+            filters.push({ type: 'podgatunek', label: 'Podgatunek: Bydło' });
+        }
+
+        const singleTagVal = row1ValItems
+            .filter(it => it.x >= nrIdMinX && it.x < gatunekMinX)
+            .map(it => it.str)
+            .join(' ')
+            .trim();
+
+        if (singleTagVal) {
+            filters.push({ type: 'single_tag', label: `Filtr pojedynczego kolczyka (${singleTagVal.replace(/^1\.\s*/, '')})` });
+        }
+
+        if (row3Hdr) {
+            const row2ValItems = pageItems.filter(it => it.y < (row2Hdr.y - 3) && it.y > (row3Hdr.y + 3));
+            const row2Text = row2ValItems.map(it => it.str).join(' ').trim();
+            if (row2Text) {
+                filters.push({ type: 'other_narrowing', label: `Zawężenie Płeć/Rasa/Typ (${row2Text})` });
+            }
+        }
+
+        return filters;
     }
 
     async function parseSingleIrzPdfFile(file, progressCb) {
@@ -8220,6 +8297,7 @@ function generateAndPrintBulkPassports() {
 
         const animalsMap = new Map();
         const detectedHoldings = new Set();
+        let restrictiveFilters = [];
         let exportDateISO = '';
         let reachedDetailsSection = false;
         const detailLinesStream = [];
@@ -8255,6 +8333,10 @@ function generateAndPrintBulkPassports() {
             const rawContent = await page.getTextContent();
             const pageItems = normalizePageItems(rawContent.items || []);
             const lines = groupItemsIntoLines(pageItems, 4.5);
+
+            if (p === 1) {
+                restrictiveFilters = detectRestrictiveSearchFiltersOnPage1(pageItems, lines, W);
+            }
 
             for (const ln of lines) {
                 const expMatch = ln.text.match(/stanu na dzie[ńn]\s*(\d{2}-\d{2}-\d{4})/i);
@@ -8310,14 +8392,13 @@ function generateAndPrintBulkPassports() {
 
                     const rec = getOrCreateRecord(tagAnchors[idx].tag);
 
-                    // Wąskie pasmo kolumny "Numer działalności" (wyklucza "bydło" po lewej i datę po prawej)
                     const holdingColText = rowItems
                         .filter(it => it.x >= W * 0.24 && it.x <= W * 0.37 && !/\b\d{2}-\d{2}-\d{4}\b/.test(it.str) && !/byd[łl]o/i.test(it.str))
                         .sort((a, b) => b.y - a.y || a.x - b.x)
                         .map(it => it.str)
                         .join(' ');
                     const normH = extractHoldingFromPdfText(holdingColText);
-                    if (normH) {
+                    if (normH && normEarTag(normH) !== normEarTag(rec.tag)) {
                         rec.herdNumber = normH;
                         detectedHoldings.add(normH);
                     }
@@ -8343,15 +8424,12 @@ function generateAndPrintBulkPassports() {
                     if (/Żyje|Zyje/i.test(fullRowText)) rec.status = 'ALIVE';
                     else if (/Pad[łl]|Ubit|Ub[óo]j|Wywiez|Zlikwid/i.test(fullRowText)) rec.status = 'INACTIVE';
 
-                    // Pasmo Typu użytkowego i Kierunku użytkowania (obsługuje też "Do opasu" / "Mleczny do opasu")
                     const usageBandText = rowItems
                         .filter(it => it.x >= W * 0.52 && it.x <= W * 0.74 && !/^(Samiec|Samica)$/i.test(it.str) && !/\b\d{2}-\d{2}-\d{4}\b/.test(it.str))
                         .sort((a, b) => b.y - a.y || a.x - b.x)
                         .map(it => it.str)
                         .join(' ');
-                    if (usageBandText) {
-                        rec.usageDir = usageBandText;
-                    }
+                    if (usageBandText) rec.usageDir = usageBandText;
 
                     const breedTokens = rowItems
                         .filter(it => it.x >= W * 0.38 && it.x <= W * 0.54 && !/\d{2}-\d{2}-\d{4}/.test(it.str) && !/^(Mleczny|Mi[ęe]sny|Kombinowany|byd[łl]o)$/i.test(it.str))
@@ -8401,15 +8479,10 @@ function generateAndPrintBulkPassports() {
                         if (dm) dItems.push({ dmy: dm[1], x: it.x });
                     });
                     dItems.sort((a, b) => a.x - b.x);
-                    if (dItems.length >= 1) {
-                        currentDetailRec.dob = currentDetailRec.dob || dmyToIso(dItems[0].dmy);
-                    }
-                    if (dItems.length >= 2) {
-                        currentDetailRec.arrivalDate = currentDetailRec.arrivalDate || dmyToIso(dItems[1].dmy);
-                    }
+                    if (dItems.length >= 1) currentDetailRec.dob = currentDetailRec.dob || dmyToIso(dItems[0].dmy);
+                    if (dItems.length >= 2) currentDetailRec.arrivalDate = currentDetailRec.arrivalDate || dmyToIso(dItems[1].dmy);
 
-                    if (detailHolding) {
-                        // W Danych Szczegółowych numer działalności jest zawsze w 1 linii (np. 032585390-001) — ma najwyższy priorytet
+                    if (detailHolding && normEarTag(detailHolding) !== normEarTag(currentDetailRec.tag)) {
                         currentDetailRec.herdNumber = detailHolding;
                         detectedHoldings.add(detailHolding);
                     }
@@ -8437,7 +8510,6 @@ function generateAndPrintBulkPassports() {
                 }
             }
 
-            // Kolumna 5 (prawa strona >= 0.70 * W): Numer identyfikacyjny matki
             const rightMotherItem = ln.items.find(it => it.x >= W * 0.70 && EAR_TAG_REGEX.test(it.str));
             if (rightMotherItem) {
                 const mm = rightMotherItem.str.match(EAR_TAG_REGEX);
@@ -8447,11 +8519,18 @@ function generateAndPrintBulkPassports() {
             }
         }
 
+        // Ostateczne odfiltrowanie ewentualnych kolczyków ze zbioru siedzib
+        const allParsedTags = new Set(Array.from(animalsMap.keys()));
+        const cleanHoldings = new Set();
+        detectedHoldings.forEach(h => {
+            if (isValidHoldingCode(h, allParsedTags)) cleanHoldings.add(h);
+        });
+
         const livingAnimals = new Map();
         animalsMap.forEach((val, key) => {
             if (val.status === 'INACTIVE') return;
-            if (!val.herdNumber && detectedHoldings.size === 1) {
-                val.herdNumber = Array.from(detectedHoldings)[0];
+            if (!isValidHoldingCode(val.herdNumber, allParsedTags)) {
+                val.herdNumber = cleanHoldings.size === 1 ? Array.from(cleanHoldings)[0] : '';
             }
             livingAnimals.set(key, val);
         });
@@ -8460,18 +8539,27 @@ function generateAndPrintBulkPassports() {
             id: 'irz_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
             fileName: file.name,
             exportDateISO: exportDateISO || new Date().toISOString().split('T')[0],
-            holdings: detectedHoldings,
+            holdings: cleanHoldings,
+            restrictiveFilters,
             animals: livingAnimals
         };
     }
 
     function getAllKnownEarTagsSet() {
         const set = new Set();
-        irzMergedAnimals.forEach((_, normKey) => set.add(normKey));
+        irzMergedAnimals.forEach((rec, normKey) => {
+            set.add(normKey);
+            if (rec.motherTag) set.add(normEarTag(rec.motherTag));
+        });
         (myHerd || []).forEach(a => {
             if (a.tag) set.add(normEarTag(a.tag));
+            if (a.motherTag) set.add(normEarTag(a.motherTag));
         });
         return set;
+    }
+
+    function hasAnyRestrictiveFilterLoaded() {
+        return irzLoadedFiles.some(f => Array.isArray(f.restrictiveFilters) && f.restrictiveFilters.length > 0);
     }
 
     function rebuildIrzComparisonState() {
@@ -8479,11 +8567,11 @@ function generateAndPrintBulkPassports() {
         irzUploadedHoldings.clear();
 
         const sortedFiles = [...irzLoadedFiles].sort((a, b) => String(a.exportDateISO).localeCompare(String(b.exportDateISO)));
+        const filteredHoldingsSet = new Set();
 
+        // Krok 1: Złącz zwierzęta z plików
         sortedFiles.forEach(f => {
-            f.holdings.forEach(h => irzUploadedHoldings.add(h));
             f.animals.forEach((rec, normKey) => {
-                if (rec.herdNumber) irzUploadedHoldings.add(rec.herdNumber);
                 const prev = irzMergedAnimals.get(normKey);
                 if (!prev) {
                     irzMergedAnimals.set(normKey, { ...rec });
@@ -8501,6 +8589,49 @@ function generateAndPrintBulkPassports() {
         });
 
         const knownEarTagsSet = getAllKnownEarTagsSet();
+
+        // Krok 2: Zbuduj czystą listę prawdziwych numerów siedzib (wykluczając jakiekolwiek kolczyki)
+        sortedFiles.forEach(f => {
+            const fileIsFiltered = Array.isArray(f.restrictiveFilters) && f.restrictiveFilters.length > 0;
+            f.holdings.forEach(h => {
+                if (isValidHoldingCode(h, knownEarTagsSet)) {
+                    irzUploadedHoldings.add(h);
+                    if (fileIsFiltered) filteredHoldingsSet.add(h);
+                }
+            });
+            f.animals.forEach((rec) => {
+                if (isValidHoldingCode(rec.herdNumber, knownEarTagsSet)) {
+                    irzUploadedHoldings.add(rec.herdNumber);
+                    if (fileIsFiltered) filteredHoldingsSet.add(rec.herdNumber);
+                }
+            });
+        });
+
+        const hasRestrictiveFilter = hasAnyRestrictiveFilterLoaded();
+
+        const allPdfOfficialTags = new Map();
+        irzMergedAnimals.forEach((rec, normKey) => {
+            allPdfOfficialTags.set(normKey, { displayTag: rec.tag, isMainAnimal: true, holding: rec.herdNumber || '' });
+        });
+
+        const motherOfPdfCalfMap = new Map();
+        irzMergedAnimals.forEach((rec) => {
+            if (rec.motherTag) {
+                const mNorm = normEarTag(rec.motherTag);
+                if (!allPdfOfficialTags.has(mNorm)) {
+                    allPdfOfficialTags.set(mNorm, { displayTag: rec.motherTag, isMainAnimal: false, holding: rec.herdNumber || '' });
+                }
+                const prevM = motherOfPdfCalfMap.get(mNorm);
+                if (!prevM || String(rec.dob) > String(prevM.calfDob)) {
+                    motherOfPdfCalfMap.set(mNorm, {
+                        motherTag: rec.motherTag,
+                        calfTag: rec.tag,
+                        calfDob: rec.dob || '',
+                        calfHolding: rec.herdNumber || ''
+                    });
+                }
+            }
+        });
 
         const motherCalvingDatesMap = new Map();
         const registerOffspringDob = (motherTagRaw, calfDobIso) => {
@@ -8526,6 +8657,8 @@ function generateAndPrintBulkPassports() {
         const today = new Date();
 
         irzMergedAnimals.forEach((rec, normKey) => {
+            const safePdfHerd = isValidHoldingCode(rec.herdNumber, knownEarTagsSet) ? rec.herdNumber : '';
+
             const rawOffspringDates = motherCalvingDatesMap.has(normKey)
                 ? Array.from(motherCalvingDatesMap.get(normKey)).sort()
                 : [];
@@ -8545,13 +8678,11 @@ function generateAndPrintBulkPassports() {
             let inferredType = 'krowa';
             if (rec.sex === 'M') {
                 inferredType = 'byk';
-            } else {
-                if (validCalvingDates.length > 0) {
-                    inferredType = 'krowa';
-                } else if (rec.dob) {
-                    const ageMonths = (today - new Date(rec.dob)) / (1000 * 60 * 60 * 24 * 30.44);
-                    inferredType = ageMonths >= 26 ? 'krowa' : 'jalowka';
-                }
+            } else if (validCalvingDates.length > 0) {
+                inferredType = 'krowa';
+            } else if (rec.dob) {
+                const ageMonths = (today - new Date(rec.dob)) / (1000 * 60 * 60 * 24 * 30.44);
+                inferredType = ageMonths >= 26 ? 'krowa' : 'jalowka';
             }
 
             const defaultBreed = rec.breed || (inferredSpec === 'opas' ? 'MM' : 'HO');
@@ -8561,7 +8692,7 @@ function generateAndPrintBulkPassports() {
                     normKey,
                     selected: true,
                     tag: rec.tag,
-                    herdNumber: rec.herdNumber || '',
+                    herdNumber: safePdfHerd,
                     dob: rec.dob || '',
                     breed: defaultBreed,
                     rawBreed: rec.rawBreed || '',
@@ -8583,12 +8714,12 @@ function generateAndPrintBulkPassports() {
                 }
 
                 const exHerdNorm = normalizeIrzHoldingNumber(ex.herdNumber || '');
-                if (rec.herdNumber && exHerdNorm !== rec.herdNumber) {
-                    patch.herdNumber = rec.herdNumber;
+                if (safePdfHerd && exHerdNorm !== safePdfHerd) {
+                    patch.herdNumber = safePdfHerd;
                     if (!exHerdNorm || isMistakenEarTag(exHerdNorm, knownEarTagsSet)) {
-                        changes.push(`🏠 Korekta nr siedziby: <b>${esc(rec.herdNumber)}</b>`);
+                        changes.push(`🏠 Ustawienie nr siedziby: <b>${esc(safePdfHerd)}</b>`);
                     } else {
-                        changes.push(`<span style="color:#1565c0;">🔄 Zmiana siedziby: ${esc(exHerdNorm)} ➔ <b>${esc(rec.herdNumber)}</b></span>`);
+                        changes.push(`<span style="color:#1565c0;">🔄 Zmiana siedziby: ${esc(exHerdNorm)} ➔ <b>${esc(safePdfHerd)}</b></span>`);
                     }
                 }
 
@@ -8630,13 +8761,34 @@ function generateAndPrintBulkPassports() {
                 if (!nTag || irzMergedAnimals.has(nTag)) return;
 
                 const rawHoldingNorm = normalizeIrzHoldingNumber(a.herdNumber || '');
-                const validHoldingNorm = isMistakenEarTag(rawHoldingNorm, knownEarTagsSet) ? '' : rawHoldingNorm;
+                const validHoldingNorm = isValidHoldingCode(rawHoldingNorm, knownEarTagsSet) ? rawHoldingNorm : '';
 
                 const isFromOtherUnloadedHolding = Boolean(
                     validHoldingNorm &&
                     irzUploadedHoldings.size > 0 &&
                     !irzUploadedHoldings.has(validHoldingNorm)
                 );
+
+                let suggestedTypoFixTag = '';
+                for (const [pdfNorm, pdfInfo] of allPdfOfficialTags.entries()) {
+                    if (existingByNormTag.has(pdfNorm)) continue;
+                    if (isOneEditAway(nTag, pdfNorm)) {
+                        suggestedTypoFixTag = pdfInfo.displayTag;
+                        break;
+                    }
+                }
+                const hasInvalidPlLength = nTag.startsWith('PL') && nTag.length !== 14;
+                const motherProof = motherOfPdfCalfMap.get(nTag) || null;
+
+                const protectedByFilter = Boolean(
+                    hasRestrictiveFilter && (
+                        a.type === 'krowa' ||
+                        (validHoldingNorm && filteredHoldingsSet.has(validHoldingNorm)) ||
+                        Boolean(motherProof)
+                    )
+                );
+
+                const shouldAutoSelectForDelete = !isFromOtherUnloadedHolding && !protectedByFilter && !suggestedTypoFixTag && !hasInvalidPlLength;
 
                 irzMissingItems.push({
                     animalId: a.id,
@@ -8645,17 +8797,26 @@ function generateAndPrintBulkPassports() {
                     location: a.location || '',
                     herdNumber: validHoldingNorm,
                     isOtherHolding: isFromOtherUnloadedHolding,
-                    selected: !isFromOtherUnloadedHolding
+                    protectedByFilter,
+                    motherProof,
+                    suggestedTypoFixTag,
+                    hasInvalidPlLength,
+                    selected: shouldAutoSelectForDelete
                 });
             });
         }
     }
 
     function ensureIrzModalInjected() {
-        if (document.getElementById('irzPdfSyncModal')) return;
+        const existingModal = document.getElementById('irzPdfSyncModal');
+        if (existingModal) {
+            if (existingModal.dataset.irzVersion === 'v4') return;
+            existingModal.remove(); // Usuwa starsze okno modala, jeśli w pliku został starszy kod
+        }
 
         const modal = document.createElement('div');
         modal.id = 'irzPdfSyncModal';
+        modal.dataset.irzVersion = 'v4';
         modal.className = 'modal';
         modal.style.zIndex = '10100';
         modal.onclick = (e) => { if (e.target === modal) closeModal('irzPdfSyncModal'); };
@@ -8664,8 +8825,11 @@ function generateAndPrintBulkPassports() {
             <div class="modal-content" style="max-width: 880px; width: 96%; height: 92vh; padding: 18px; display: flex; flex-direction: column;">
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:10px;">
                     <div>
-                        <h3 style="margin:0; color:#1b5e20; font-size:19px;">📄 Synchronizacja Stada z PDF (IRZplus ARiMR)</h3>
-                        <small style="color:#666;">Wgraj jeden lub kilka plików <i>„Lista zwierząt znakowanych indywidualnie”</i> z różnych siedzib stada.</small>
+                        <h3 style="margin:0; color:#1b5e20; font-size:19px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <span>📄 Synchronizacja Stada z PDF (IRZplus ARiMR)</span>
+                            <span style="font-size:11px; background:#e8f5e9; color:#1b5e20; border:1px solid #a5d6a7; padding:2px 7px; border-radius:10px; font-weight:800;">v4</span>
+                        </h3>
+                        <small style="color:#666;">Wgraj jeden lub kilka plików <i>„Lista zwierząt znakowanych indywidualnie”</i> (w filtrach IRZplus zostaw pole <b>Podgatunek</b> puste).</small>
                     </div>
                     <button type="button" style="background:none; border:none; font-size:26px; cursor:pointer; color:#888; line-height:1;" onclick="closeModal('irzPdfSyncModal')">✕</button>
                 </div>
@@ -8685,11 +8849,12 @@ function generateAndPrintBulkPassports() {
                     </div>
 
                     <div id="irzFilesBadgesArea" style="display:none; margin-top:8px; gap:6px; flex-wrap:wrap;"></div>
+                    <div id="irzFilterWarningBox" style="display:none; margin-top:8px; padding:9px 12px; border-radius:8px; background:#fff3e0; border:1.5px solid #f39c12; color:#8d4000; font-size:12px; line-height:1.45;"></div>
 
                     <div id="irzHoldingsSyncRow" style="display:none; margin-top:8px; padding-top:8px; border-top:1px solid #c8e6c9; font-size:12px; color:#1b5e20;">
                         <label style="display:flex; align-items:center; gap:7px; cursor:pointer; font-weight:700;">
                             <input type="checkbox" id="irzSyncAccountFarmNumsCb" checked style="width:16px; height:16px; accent-color:#2e7d32;">
-                            <span id="irzHoldingsSyncLabel">Dopisz wykryte numery siedzib stada do ustawień mojego konta</span>
+                            <span id="irzHoldingsSyncLabel">Zapisz wykryte numery siedzib stada w ustawieniach mojego konta</span>
                         </label>
                     </div>
                 </div>
@@ -8710,8 +8875,9 @@ function generateAndPrintBulkPassports() {
                     <div id="irzEmptyStateBox" style="flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; padding:24px; color:#777;">
                         <div style="font-size:42px; margin-bottom:8px;">🐄📄</div>
                         <strong style="color:#333; font-size:15px; margin-bottom:6px;">Wskaż wykaz stada PDF pobrany z portalu IRZplus</strong>
-                        <span style="font-size:12.5px; max-width:460px; line-height:1.5;">
-                            Masz kilka numerów siedzib stada? Możesz zaznaczyć wszystkie pliki PDF naraz lub dodawać je po kolei — aplikacja sama połączy wykazy, wybierze brakujące sztuki i nie naruszy historii rozrodu.
+                        <span style="font-size:12.5px; max-width:480px; line-height:1.5;">
+                            Masz kilka numerów siedzib stada? Zaznacz wszystkie pliki PDF naraz lub dodawaj je po kolei.<br>
+                            <small style="color:#b76e00; font-weight:700;">Wskazówka: pobierając wykaz w IRZplus ustaw tylko „Numer działalności” oraz „Status: Żyje” (pole „Podgatunek” zostaw puste).</small>
                         </span>
                     </div>
 
@@ -8767,7 +8933,7 @@ function generateAndPrintBulkPassports() {
                 });
 
                 if (parsed.animals.size === 0 && parsed.holdings.size === 0) {
-                    alert(`⚠️ W pliku „${f.name}” nie wykryto kolczyków bydła z IRZplus. Upewnij się, że to oryginalny plik PDF pobrany z IRZplus (nie zdjęcie/skan).`);
+                    alert(`⚠️ W pliku „${f.name}” nie wykryto kolczyków bydła z IRZplus.`);
                     continue;
                 }
                 irzLoadedFiles.push(parsed);
@@ -8777,11 +8943,11 @@ function generateAndPrintBulkPassports() {
 
             if (irzNewItems.length > 0) irzActiveTab = 'new';
             else if (irzUpdateItems.length > 0) irzActiveTab = 'update';
-            else if (irzMissingItems.length > 0) irzActiveTab = 'missing';
+            else if (irzMissingItems.filter(m => !m.isOtherHolding).length > 0) irzActiveTab = 'missing';
             else irzActiveTab = 'new';
 
             if (statusEl) {
-                statusEl.textContent = `✅ W plikach PDF: ${irzMergedAnimals.size} żywych szt. (${irzUploadedHoldings.size} siedziby)`;
+                statusEl.textContent = `✅ W plikach PDF: ${irzMergedAnimals.size} żywych szt. • Wykryte siedziby: ${irzUploadedHoldings.size}`;
             }
             renderIrzModalUI();
         } catch (err) {
@@ -8804,10 +8970,28 @@ function generateAndPrintBulkPassports() {
         renderIrzModalUI();
     };
 
+    window.fixAnimalTagTypoFromIrz = async function (animalId, newCorrectTag) {
+        if (!animalId || !newCorrectTag) return;
+        const animal = (myHerd || []).find(a => a.id === animalId);
+        const oldTag = animal ? animal.tag : '';
+        if (!confirm(`Poprawić numer kolczyka tej sztuki z „${oldTag}” na „${newCorrectTag}”?`)) return;
+
+        try {
+            if (animal) animal.tag = newCorrectTag;
+            await db.collection('animals').doc(animalId).update({ tag: newCorrectTag });
+            if (typeof showToast === 'function') showToast(`✅ Poprawiono kolczyk na ${newCorrectTag}!`, 'success');
+            rebuildIrzComparisonState();
+            renderIrzModalUI();
+        } catch (err) {
+            alert('Błąd zapisu poprawionego kolczyka: ' + err.message);
+        }
+    };
+
     function renderIrzModalUI() {
         const pickBtn = document.getElementById('irzPickFilesBtn');
         const clearBtn = document.getElementById('irzClearFilesBtn');
         const badgesArea = document.getElementById('irzFilesBadgesArea');
+        const filterWarnBox = document.getElementById('irzFilterWarningBox');
         const holdingsSyncRow = document.getElementById('irzHoldingsSyncRow');
         const holdingsSyncLabel = document.getElementById('irzHoldingsSyncLabel');
         const tabsBar = document.getElementById('irzTabsBar');
@@ -8822,6 +9006,7 @@ function generateAndPrintBulkPassports() {
             if (pickBtn) pickBtn.innerHTML = '📂 Wybierz plik(i) PDF z IRZplus';
             if (clearBtn) clearBtn.style.display = 'none';
             if (badgesArea) { badgesArea.style.display = 'none'; badgesArea.innerHTML = ''; }
+            if (filterWarnBox) { filterWarnBox.style.display = 'none'; filterWarnBox.innerHTML = ''; }
             if (holdingsSyncRow) holdingsSyncRow.style.display = 'none';
             if (tabsBar) tabsBar.style.display = 'none';
             if (emptyBox) emptyBox.style.display = 'flex';
@@ -8844,20 +9029,48 @@ function generateAndPrintBulkPassports() {
             badgesArea.style.display = 'flex';
             badgesArea.innerHTML = irzLoadedFiles.map(f => {
                 const hList = Array.from(f.holdings).join(', ') || 'brak nr siedziby';
+                const hasWarn = Array.isArray(f.restrictiveFilters) && f.restrictiveFilters.length > 0;
+                const borderCol = hasWarn ? '#f39c12' : '#a5d6a7';
+                const bgCol = hasWarn ? '#fff8e1' : '#fff';
                 return `
-                    <div style="display:inline-flex; align-items:center; gap:6px; background:#fff; border:1px solid #a5d6a7; border-radius:20px; padding:4px 10px; font-size:11.5px; color:#1b5e20; font-weight:700;">
-                        <span>📄 ${esc(f.fileName)} (<b>${f.animals.size} szt.</b> • 🏠 ${esc(hList)})</span>
+                    <div style="display:inline-flex; align-items:center; gap:6px; background:${bgCol}; border:1.5px solid ${borderCol}; border-radius:20px; padding:4px 10px; font-size:11.5px; color:#1b5e20; font-weight:700;">
+                        <span>${hasWarn ? '⚠️' : '📄'} ${esc(f.fileName)} (<b>${f.animals.size} szt.</b> • 🏠 ${esc(hList)})</span>
                         <button type="button" onclick="removeLoadedIrzFile('${f.id}')" style="background:none; border:none; color:#c0392b; font-weight:900; cursor:pointer; padding:0 2px; font-size:13px;" title="Usuń ten plik z zestawienia">✕</button>
                     </div>
                 `;
             }).join('');
         }
 
+        const filesWithFilters = irzLoadedFiles.filter(f => Array.isArray(f.restrictiveFilters) && f.restrictiveFilters.length > 0);
+        if (filterWarnBox) {
+            if (filesWithFilters.length > 0) {
+                const detailsHtml = filesWithFilters.map(f => {
+                    const hStr = Array.from(f.holdings).join(', ') || f.fileName;
+                    const fLabels = f.restrictiveFilters.map(rf => esc(rf.label)).join(', ');
+                    return `<li>Siedziba <b>${esc(hStr)}</b> — włączony filtr: <b>${fLabels}</b></li>`;
+                }).join('');
+
+                filterWarnBox.style.display = 'block';
+                filterWarnBox.innerHTML = `
+                    <div style="font-weight:800; color:#b7410e; margin-bottom:3px;">
+                        ⚠️ Wykryto niepełny wykaz z IRZplus (włączony filtr zawężający na 1. stronie PDF):
+                    </div>
+                    <ul style="margin:3px 0 6px 18px; padding:0;">${detailsHtml}</ul>
+                    <div>
+                        Zaznaczenie w IRZplus filtra <b>„Podgatunek: Bydło”</b> ukrywa starsze krowy! Dla bezpieczeństwa odznaczono usuwanie krów w zakładce „Ubyłe”.
+                    </div>
+                `;
+            } else {
+                filterWarnBox.style.display = 'none';
+                filterWarnBox.innerHTML = '';
+            }
+        }
+
         if (holdingsSyncRow && holdingsSyncLabel) {
             if (irzUploadedHoldings.size > 0) {
                 const allH = Array.from(irzUploadedHoldings).join(', ');
                 holdingsSyncRow.style.display = 'block';
-                holdingsSyncLabel.innerHTML = `Zapisz wykryte siedziby (<b>${esc(allH)}</b>) w ustawieniach mojego konta (Karty Leczenia)`;
+                holdingsSyncLabel.innerHTML = `Zapisz wykryte numery siedzib (<b>${esc(allH)}</b>) w ustawieniach mojego konta (Karty Leczenia)`;
             } else {
                 holdingsSyncRow.style.display = 'none';
             }
@@ -8916,7 +9129,7 @@ function generateAndPrintBulkPassports() {
         `;
 
         if (irzNewItems.length === 0) {
-            listScroll.innerHTML = `<div style="padding:35px 20px; text-align:center; color:#2e7d32; font-weight:700;">🎉 Wszystkie żywe sztuki (${irzMergedAnimals.size} szt.) z wgranych plików PDF znajdują się już w Twoim stadzie!${irzUpdateItems.length > 0 ? `<br><br><span style="color:#1565c0;">👉 Przejdź do zakładki <b>„🔧 Uzupełnij obecne (${irzUpdateItems.length})”</b>, aby zaktualizować numery siedzib stada.</span>` : ''}</div>`;
+            listScroll.innerHTML = `<div style="padding:35px 20px; text-align:center; color:#2e7d32; font-weight:700;">🎉 Wszystkie żywe sztuki (${irzMergedAnimals.size} szt.) z wgranych plików PDF znajdują się już w Twoim stadzie!</div>`;
             updateIrzActionFooter();
             return;
         }
@@ -9020,7 +9233,7 @@ function generateAndPrintBulkPassports() {
         `;
 
         if (irzUpdateItems.length === 0) {
-            listScroll.innerHTML = `<div style="padding:35px 20px; text-align:center; color:#666;">Wszystkie obecne w aplikacji sztuki mają już kompletne i poprawne dane z IRZplus.</div>`;
+            listScroll.innerHTML = `<div style="padding:35px 20px; text-align:center; color:#2e7d32; font-weight:700;">✅ Wszystkie obecne w aplikacji sztuki mają już kompletne i poprawne dane z IRZplus!</div>`;
             updateIrzActionFooter();
             return;
         }
@@ -9054,43 +9267,82 @@ function generateAndPrintBulkPassports() {
         const listScroll = document.getElementById('irzItemsListScroll');
 
         const hiddenOtherCount = irzMissingItems.filter(m => m.isOtherHolding).length;
-        const uploadedListStr = Array.from(irzUploadedHoldings).join(', ') || 'brak';
-
-        subToolbar.innerHTML = `
-            <div style="flex:1; min-width:220px; color:#922b21; font-weight:700;">
-                Sztuki obecne w aplikacji, których nie ma w wgranych wykazach (${esc(uploadedListStr)}).
-                ${hiddenOtherCount > 0 && !showOtherHoldings ? `<br><span style="color:#d35400;">🛡️ Ukryto ${hiddenOtherCount} szt. przypisanych do innych siedzib (nie wgrano ich pliku PDF).</span>` : ''}
-            </div>
-            ${hiddenOtherCount > 0 ? `
-                <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-weight:700; color:#d35400;">
-                    <input type="checkbox" id="irzShowOtherHoldingsCb" ${showOtherHoldings ? 'checked' : ''} onchange="renderIrzMissingScopeToggle(this.checked)">
-                    Pokaż też z innych siedzib (${hiddenOtherCount})
-                </label>
-            ` : ''}
-        `;
+        const uploadedHoldingsBadges = Array.from(irzUploadedHoldings)
+            .map(h => `<span style="display:inline-block; background:#e3f2fd; color:#0d47a1; padding:1px 7px; border-radius:6px; margin:0 2px;">🏠 ${esc(h)}</span>`)
+            .join(' ') || 'brak';
+        const filterActive = hasAnyRestrictiveFilterLoaded();
 
         const visibleItems = irzMissingItems
             .map((item, idx) => ({ item, idx }))
             .filter(({ item }) => showOtherHoldings || !item.isOtherHolding);
 
+        subToolbar.innerHTML = `
+            <div style="flex:1; min-width:220px; color:#333; font-weight:700; line-height:1.5;">
+                Sprawdzane siedziby z PDF: ${uploadedHoldingsBadges}
+                ${filterActive ? `<br><span style="color:#b7410e;">🛡️ Ochrona aktywna: odznaczono krowy z powodu filtra zawężającego w pliku PDF!</span>` : ''}
+                ${hiddenOtherCount > 0 && !showOtherHoldings ? `<br><span style="color:#d35400;">🛡️ Ukryto ${hiddenOtherCount} szt. przypisanych do innych siedzib (nie wgrano ich pliku PDF).</span>` : ''}
+            </div>
+            ${hiddenOtherCount > 0 ? `
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-weight:700; color:#d35400;">
+                    <input type="checkbox" id="irzShowOtherHoldingsCb" ${showOtherHoldings ? 'checked' : ''} onchange="renderIrzMissingScopeToggle(this.checked)">
+                    Pokaż z innych siedzib (${hiddenOtherCount})
+                </label>
+            ` : ''}
+        `;
+
         if (visibleItems.length === 0) {
-            listScroll.innerHTML = `<div style="padding:35px 20px; text-align:center; color:#2e7d32; font-weight:700;">✅ Brak sprzedanych/ubyłych sztuk do usunięcia w zakresie wgranych siedzib!</div>`;
+            listScroll.innerHTML = `
+                <div style="padding:35px 20px; text-align:center; color:#2e7d32; font-weight:700; line-height:1.5;">
+                    ✅ Pełna zgodność stada (0 ubytków)!<br>
+                    <span style="font-weight:normal; color:#555; font-size:12.5px;">Wszystkie sztuki przypisane do wgranych siedzib znajdują się w wykazie żywego bydła IRZplus.</span>
+                </div>
+            `;
             updateIrzActionFooter();
             return;
         }
 
-        listScroll.innerHTML = visibleItems.map(({ item, idx }) => `
-            <label style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 12px; border-bottom:1px solid #f0f0f0; cursor:pointer; background:${item.isOtherHolding ? '#fff8e1' : '#fff'};">
-                <div style="flex:1;">
-                    <strong style="font-size:14.5px; color:#c0392b;">${esc(item.tag)}</strong>
-                    <span style="font-size:10.5px; background:#eee; padding:1px 6px; border-radius:6px; margin-left:6px;">${esc(item.type.toUpperCase())}</span>
-                    ${item.herdNumber ? `<span style="font-size:10.5px; background:${item.isOtherHolding ? '#ffe082' : '#fdecea'}; color:${item.isOtherHolding ? '#8d5800' : '#922b21'}; padding:1px 6px; border-radius:6px; margin-left:5px; font-weight:700;">🏠 ${esc(item.herdNumber)}</span>` : ''}
-                    ${item.isOtherHolding ? `<div style="font-size:11px; color:#b76e00; font-weight:700; margin-top:2px;">⚠️ Uwaga: ta sztuka należy do innej siedziby, której pliku PDF nie wgrano!</div>` : ''}
-                    ${item.location ? `<div style="font-size:11.5px; color:#666; margin-top:2px;">📍 Lokalizacja: ${esc(item.location)}</div>` : ''}
-                </div>
-                <input type="checkbox" ${item.selected ? 'checked' : ''} onchange="onIrzMissingCheck(${idx}, this.checked)" style="width:20px; height:20px; accent-color:#c0392b; cursor:pointer;">
-            </label>
-        `).join('');
+        listScroll.innerHTML = visibleItems.map(({ item, idx }) => {
+            const isProtectedRow = item.isOtherHolding || item.protectedByFilter || Boolean(item.suggestedTypoFixTag) || item.hasInvalidPlLength;
+            let badgesExtra = '';
+
+            if (item.suggestedTypoFixTag) {
+                badgesExtra += `
+                    <div style="margin-top:4px; padding:5px 8px; background:#e3f2fd; border:1px solid #90caf9; border-radius:6px; font-size:11.5px; color:#0d47a1; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <span>🔎 Prawdopodobna literówka! W pliku IRZplus występuje zbliżony numer: <b>${esc(item.suggestedTypoFixTag)}</b></span>
+                        <button type="button" onclick="event.preventDefault(); event.stopPropagation(); fixAnimalTagTypoFromIrz('${item.animalId}', '${esc(item.suggestedTypoFixTag)}')" style="padding:4px 9px; border-radius:5px; border:none; background:#1565c0; color:#fff; font-weight:800; font-size:11px; cursor:pointer;">
+                            🔧 Popraw kolczyk na ${esc(item.suggestedTypoFixTag)}
+                        </button>
+                    </div>
+                `;
+            } else if (item.hasInvalidPlLength) {
+                badgesExtra += `<div style="font-size:11px; color:#0d47a1; font-weight:700; margin-top:3px;">🔎 Nietypowa długość kolczyka PL (sprawdź, czy nie brakuje cyfry).</div>`;
+            }
+
+            if (item.motherProof) {
+                badgesExtra += `<div style="font-size:11px; color:#1b5e20; font-weight:700; margin-top:3px;">🐮 Widnieje w PDF jako matka cielęcia ${esc(item.motherProof.calfTag)}${item.motherProof.calfHolding ? ` (siedziba ${esc(item.motherProof.calfHolding)})` : ''}.</div>`;
+            }
+
+            if (item.protectedByFilter && !item.motherProof && !item.suggestedTypoFixTag) {
+                badgesExtra += `<div style="font-size:11px; color:#b7410e; font-weight:700; margin-top:3px;">🛡️ Odznaczono ochronnie (plik PDF był eksportowany z filtrem zawężającym).</div>`;
+            }
+
+            if (item.isOtherHolding) {
+                badgesExtra += `<div style="font-size:11px; color:#b76e00; font-weight:700; margin-top:3px;">⚠️ Sztuka należy do innej siedziby, której pliku PDF nie wgrano!</div>`;
+            }
+
+            return `
+                <label style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 12px; border-bottom:1px solid #f0f0f0; cursor:pointer; background:${isProtectedRow ? '#fffdf5' : '#fff'};">
+                    <div style="flex:1;">
+                        <strong style="font-size:14.5px; color:${isProtectedRow ? '#b7410e' : '#c0392b'};">${esc(item.tag)}</strong>
+                        <span style="font-size:10.5px; background:#eee; padding:1px 6px; border-radius:6px; margin-left:6px;">${esc(item.type.toUpperCase())}</span>
+                        ${item.herdNumber ? `<span style="font-size:10.5px; background:${item.isOtherHolding ? '#ffe082' : '#fdecea'}; color:${item.isOtherHolding ? '#8d5800' : '#922b21'}; padding:1px 6px; border-radius:6px; margin-left:5px; font-weight:700;">🏠 ${esc(item.herdNumber)}</span>` : ''}
+                        ${item.location ? `<span style="font-size:11.5px; color:#555; margin-left:6px;">📍 Lok.: <b>${esc(item.location)}</b></span>` : ''}
+                        ${badgesExtra}
+                    </div>
+                    <input type="checkbox" ${item.selected ? 'checked' : ''} onchange="onIrzMissingCheck(${idx}, this.checked)" style="width:20px; height:20px; accent-color:#c0392b; cursor:pointer; flex-shrink:0;">
+                </label>
+            `;
+        }).join('');
 
         updateIrzActionFooter();
     }
@@ -9124,15 +9376,14 @@ function generateAndPrintBulkPassports() {
             btn.textContent = `💾 Uzupełnij dane u wybranych (${sel})`;
         } else {
             const sel = irzMissingItems.filter(x => x.selected).length;
-            summary.textContent = `Zaznaczono do usunięcia ze stada: ${sel} szt.`;
-            btn.style.display = irzMissingItems.length > 0 ? 'inline-block' : 'none';
+            summary.textContent = sel > 0 ? `Zaznaczono do usunięcia ze stada: ${sel} szt.` : 'Brak zaznaczonych sztuk do usunięcia.';
+            btn.style.display = sel > 0 ? 'inline-block' : 'none';
             btn.style.background = '#c0392b';
             btn.disabled = sel === 0;
             btn.textContent = `🗑️ Usuń zaznaczone ze stada (${sel})`;
         }
     }
 
-    // Zapisuje prawdziwe numery siedzib w profilu i automatycznie usuwa ewentualne omyłkowe kolczyki
     async function syncDetectedHoldingsToUserProfileIfChecked() {
         const syncCb = document.getElementById('irzSyncAccountFarmNumsCb');
         if (!syncCb || !syncCb.checked || irzUploadedHoldings.size === 0 || !currentUser || !currentUser.id) return;
@@ -9141,11 +9392,11 @@ function generateAndPrintBulkPassports() {
         const existingCleanParts = String(currentUser.numer_gospodarstwa || '')
             .split(',')
             .map(s => normalizeIrzHoldingNumber(s))
-            .filter(code => code && !isMistakenEarTag(code, knownEarTagsSet));
+            .filter(code => isValidHoldingCode(code, knownEarTagsSet));
 
         const mergedSet = new Set(existingCleanParts);
         irzUploadedHoldings.forEach(h => {
-            if (!isMistakenEarTag(h, knownEarTagsSet) && mergedSet.size < 10) {
+            if (isValidHoldingCode(h, knownEarTagsSet) && mergedSet.size < 10) {
                 mergedSet.add(h);
             }
         });
@@ -9268,7 +9519,6 @@ function generateAndPrintBulkPassports() {
                     delete cleanPatch._inferredLastCalving;
                     delete cleanPatch._inferredCalvingList;
 
-                    // Natychmiastowa aktualizacja lokalnego obiektu w myHerd
                     const localAnimal = (myHerd || []).find(a => a.id === it.animalId);
                     if (localAnimal) Object.assign(localAnimal, cleanPatch);
 
@@ -9301,10 +9551,14 @@ function generateAndPrintBulkPassports() {
             const toDel = irzMissingItems.filter(x => x.selected);
             if (toDel.length === 0) return;
 
-            const hasOtherWarning = toDel.some(x => x.isOtherHolding);
-            const warnExtra = hasOtherWarning
-                ? '\n\n⚠️ UWAGA: Wśród zaznaczonych są sztuki z INNEJ siedziby stada, której pliku PDF nie wgrano!'
-                : '';
+            const warnings = [];
+            if (toDel.some(x => x.isOtherHolding)) {
+                warnings.push('⚠️ Wśród zaznaczonych są sztuki z INNEJ siedziby stada, której pliku PDF nie wgrano!');
+            }
+            if (toDel.some(x => x.protectedByFilter)) {
+                warnings.push('⚠️ Jeden z plików PDF był wyeksportowany z filtrem zawężającym (np. Podgatunek: Bydło)!');
+            }
+            const warnExtra = warnings.length > 0 ? `\n\n${warnings.join('\n')}` : '';
 
             if (!confirm(`Czy na pewno chcesz TRWALE usunąć ze stada ${toDel.length} zaznaczonych sztuk (brak ich w wykazie IRZplus)?${warnExtra}`)) {
                 return;
