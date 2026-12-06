@@ -7469,3 +7469,555 @@ function printCattlePassportSheet() {
         initQuickEditSelectionSystem();
     }
 })();
+// =========================================================================
+// ✅ MODUŁ ZBIORCZEGO GENEROWANIA I DRUKOWANIA PASZPORTÓW BYDŁA
+// =========================================================================
+
+let bulkPassportSelectedIds = new Set();
+
+function ensureBulkPassportModalInjected() {
+    if (document.getElementById('bulkPassportModal')) return;
+
+    const modal = document.createElement('div');
+    modal.id = 'bulkPassportModal';
+    modal.className = 'modal';
+    modal.style.zIndex = '10090';
+    modal.onclick = (e) => { if (e.target === modal) closeModal('bulkPassportModal'); };
+
+    modal.innerHTML = `
+        <div class="modal-content" style="max-width: 680px; width: 95%; max-height: 92vh; padding: 18px; display: flex; flex-direction: column;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px;">
+                <div>
+                    <h3 style="margin:0; color:#1a5276; font-size:19px;">🪪 Zbiorcze generowanie paszportów</h3>
+                    <small style="color:#666;">Wybierz sztuki ze stada i wydrukuj gotowe paszporty z kodami kreskowymi.</small>
+                </div>
+                <button type="button" style="background:none; border:none; font-size:26px; cursor:pointer; color:#888;" onclick="closeModal('bulkPassportModal')">✕</button>
+            </div>
+
+            <!-- Ustawienia wspólne dla wydruku -->
+            <div style="background:#f4f7f9; border:1px solid #d5dfe6; border-radius:10px; padding:10px 12px; margin-bottom:10px; font-size:12.5px;">
+                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap:8px; margin-bottom:8px;">
+                    <div>
+                        <label style="font-weight:700; display:block; margin-bottom:3px; color:#1a5276;">Domyślny nr siedziby stada (gdy brak w karcie):</label>
+                        <input type="text" id="bulkPassHerdInput" list="herdNumberList" placeholder="np. PL035087683001" style="width:100%; padding:7px 9px; border:1px solid #bbb; border-radius:6px; box-sizing:border-box; background:#fff;">
+                    </div>
+                    <div>
+                        <label style="font-weight:700; display:block; margin-bottom:3px; color:#1a5276;">Układ na kartce A4:</label>
+                        <select id="bulkPassLayoutSelect" style="width:100%; padding:7px 9px; border:1px solid #bbb; border-radius:6px; box-sizing:border-box; background:#fff; font-weight:700;">
+                            <option value="1_per_page">📄 1 paszport na stronę A4 (pełny format)</option>
+                            <option value="2_per_page">✂️ 2 paszporty na stronę A4 (kompaktowo)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div style="margin-bottom:8px;">
+                    <label style="font-weight:700; display:block; margin-bottom:3px; color:#333;">Imię i nazwisko (nazwa) oraz adres posiadacza:</label>
+                    <input type="text" id="bulkPassKeeperInput" placeholder="np. Jan Kowalski, ul. Wiejska 12, 19-100 Mońki" style="width:100%; padding:7px 9px; border:1px solid #bbb; border-radius:6px; box-sizing:border-box; background:#fff;">
+                </div>
+
+                <div style="display:flex; gap:14px; flex-wrap:wrap; padding-top:4px;">
+                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:12px; color:#333;">
+                        <input type="checkbox" id="bulkPassSaveMissingHerdCb" checked style="width:16px; height:16px; accent-color:#2e7d32;">
+                        Zapisz ten nr siedziby w kartach wybranych sztuk, którym go brakuje
+                    </label>
+                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:12px; color:#555;">
+                        <input type="checkbox" id="bulkPassOverrideAllHerdCb" style="width:16px; height:16px; accent-color:#1a5276;">
+                        Użyj powyższego nr siedziby na wydruku dla wszystkich wybranych
+                    </label>
+                </div>
+            </div>
+
+            <!-- Pasek wyboru i wyszukiwania sztuk -->
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+                <input type="search" id="bulkPassSearchInput" oninput="filterBulkPassportList()" placeholder="🔍 Szukaj kolczyka, typu, lokalizacji..." style="flex:1; min-width:170px; padding:8px 10px; border:1px solid #ccc; border-radius:8px; font-size:13px;">
+                <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                    <button type="button" class="btn small" style="width:auto; margin:0; padding:7px 10px; background:#e8f5e9; color:#1b5e20; border:1px solid #a5d6a7; font-size:11.5px;" onclick="selectBulkPassportGroup('all')">🐄 Całe stado</button>
+                    <button type="button" class="btn small" style="width:auto; margin:0; padding:7px 10px; background:#e3f2fd; color:#0d47a1; border:1px solid #90caf9; font-size:11.5px;" onclick="selectBulkPassportGroup('visible_herd')">👁️ Z aktywnego filtra</button>
+                    <button type="button" class="btn small" style="width:auto; margin:0; padding:7px 10px; background:#eee; color:#444; font-size:11.5px;" onclick="selectBulkPassportGroup('none')">✖ Odznacz</button>
+                </div>
+            </div>
+
+            <!-- Lista zwierząt z checkboxami -->
+            <div id="bulkPassAnimalList" style="flex:1; min-height:180px; overflow-y:auto; border:1px solid #ccc; border-radius:8px; background:#fff;"></div>
+
+            <!-- Stopka akcji -->
+            <div style="margin-top:12px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                <span id="bulkPassCountInfo" style="font-size:13px; font-weight:800; color:#1a5276;">Wybrano: 0 szt.</span>
+                <div style="display:flex; gap:8px;">
+                    <button type="button" class="btn small" style="width:auto; margin:0; padding:10px 15px; background:#eee; color:#333;" onclick="closeModal('bulkPassportModal')">Anuluj</button>
+                    <button type="button" id="bulkPassPrintBtn" class="btn btn-primary small" style="width:auto; margin:0; padding:10px 18px; background:#1a5276 !important; border-color:#154360 !important; font-size:13.5px;" onclick="generateAndPrintBulkPassports()">
+                        🖨️ Generuj i drukuj (0)
+                    </button>
+                </div>
+            </div>
+        </div>
+    `;
+
+    document.body.appendChild(modal);
+}
+
+// Dopięcie skrótu "🪪 Paszporty" również do pływającego paska zaznaczenia na liście stada
+if (typeof toggleMassAnimalSelection === 'function') {
+    const _prevToggleMassSelection = toggleMassAnimalSelection;
+    toggleMassAnimalSelection = function () {
+        _prevToggleMassSelection.apply(this, arguments);
+        const bar = document.getElementById('massAnimalActionBar');
+        if (bar && !document.getElementById('massAnimalPassportBtn')) {
+            const passBtn = document.createElement('button');
+            passBtn.id = 'massAnimalPassportBtn';
+            passBtn.type = 'button';
+            passBtn.style.cssText = 'background:#1a5276; color:white; border:1px solid #fff; padding:8px 14px; border-radius:20px; font-weight:bold; cursor:pointer;';
+            passBtn.innerHTML = '🪪 Paszporty';
+            passBtn.onclick = () => openBulkPassportModal();
+            const countSpan = document.getElementById('massAnimalCount');
+            if (countSpan && countSpan.nextSibling) {
+                bar.insertBefore(passBtn, countSpan.nextSibling);
+            } else {
+                bar.prepend(passBtn);
+            }
+        }
+    };
+}
+
+async function openBulkPassportModal() {
+    if (!myHerd || myHerd.length === 0) {
+        return alert("Twoje stado jest puste — dodaj najpierw zwierzęta.");
+    }
+
+    ensureBulkPassportModalInjected();
+    if (typeof refreshHerdNumberDatalist === 'function') refreshHerdNumberDatalist();
+
+    const herdInp = document.getElementById('bulkPassHerdInput');
+    const keeperInp = document.getElementById('bulkPassKeeperInput');
+    const searchInp = document.getElementById('bulkPassSearchInput');
+
+    if (herdInp && !herdInp.value) herdInp.value = getDefaultUserHerdNumber();
+    if (searchInp) searchInp.value = '';
+
+    // Domyślne zaznaczenie: jeśli rolnik zaznaczył sztuki checkboxami na liście stada -> użyj ich; inaczej zaznacz aktualnie widoczne
+    bulkPassportSelectedIds.clear();
+    const checkedOnList = Array.from(document.querySelectorAll('.mass-animal-cb:checked')).map(cb => cb.value);
+
+    if (checkedOnList.length > 0) {
+        checkedOnList.forEach(id => bulkPassportSelectedIds.add(id));
+    } else if (Array.isArray(window.currentVisibleHerd) && window.currentVisibleHerd.length > 0) {
+        window.currentVisibleHerd.forEach(a => bulkPassportSelectedIds.add(a.id));
+    } else {
+        myHerd.forEach(a => bulkPassportSelectedIds.add(a.id));
+    }
+
+    renderBulkPassportAnimalList();
+    document.getElementById('bulkPassportModal').style.display = 'flex';
+
+    if (keeperInp && !keeperInp.value && typeof resolveKeeperFullDetails === 'function') {
+        keeperInp.value = await resolveKeeperFullDetails();
+    }
+}
+
+function renderBulkPassportAnimalList() {
+    const listEl = document.getElementById('bulkPassAnimalList');
+    if (!listEl) return;
+    listEl.innerHTML = '';
+
+    const sorted = [...(myHerd || [])].sort((a, b) => {
+        const order = { krowa: 1, jalowka: 2, byk: 3 };
+        const diff = (order[a.type] || 9) - (order[b.type] || 9);
+        if (diff !== 0) return diff;
+        return String(a.tag || '').localeCompare(String(b.tag || ''), 'pl');
+    });
+
+    sorted.forEach(a => {
+        const isChecked = bulkPassportSelectedIds.has(a.id);
+        const typeLabel = (a.type || '').toUpperCase();
+        const herdStr = a.herdNumber ? `🏠 ${a.herdNumber}` : '🏠 (użyje domyślnego)';
+        const dobStr = a.dob ? isoToPLDate(a.dob) : 'brak daty ur.';
+        const locStr = a.location ? ` • 📍 ${a.location}` : '';
+
+        const row = document.createElement('label');
+        row.className = 'bulk-pass-item';
+        row.dataset.search = `${a.tag || ''} ${a.type || ''} ${a.location || ''} ${a.herdNumber || ''} ${a.breed || ''}`.toLowerCase();
+        row.style.cssText = 'display:flex; justify-content:space-between; align-items:center; padding:9px 12px; border-bottom:1px solid #f0f0f0; cursor:pointer; gap:10px;';
+
+        row.innerHTML = `
+            <div style="flex:1; min-width:0;">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <strong style="font-size:14.5px; color:${getTagColor(a)};">${escHtmlSafe(a.tag)}${getTagIcon(a)}</strong>
+                    <span style="font-size:10.5px; background:#eee; color:#333; padding:1px 7px; border-radius:8px; font-weight:700;">${escHtmlSafe(typeLabel)}</span>
+                    ${a.breed ? `<span style="font-size:10.5px; background:#e8f5e9; color:#1b5e20; padding:1px 6px; border-radius:6px; font-weight:700;">${escHtmlSafe(a.breed)}</span>` : ''}
+                </div>
+                <div style="font-size:11.5px; color:#666; margin-top:2px;">
+                    📅 Ur.: ${escHtmlSafe(dobStr)} • ${escHtmlSafe(herdStr)}${escHtmlSafe(locStr)}
+                </div>
+            </div>
+            <input type="checkbox" class="bulk-pass-cb" value="${a.id}" ${isChecked ? 'checked' : ''} style="width:22px; height:22px; accent-color:#1a5276; cursor:pointer; flex-shrink:0;">
+        `;
+
+        const cb = row.querySelector('.bulk-pass-cb');
+        cb.addEventListener('change', () => {
+            if (cb.checked) bulkPassportSelectedIds.add(a.id);
+            else bulkPassportSelectedIds.delete(a.id);
+            updateBulkPassportCounterUI();
+        });
+
+        listEl.appendChild(row);
+    });
+
+    filterBulkPassportList();
+    updateBulkPassportCounterUI();
+}
+
+function filterBulkPassportList() {
+    const q = (document.getElementById('bulkPassSearchInput')?.value || '').toLowerCase().trim();
+    document.querySelectorAll('#bulkPassAnimalList .bulk-pass-item').forEach(row => {
+        row.style.display = (!q || row.dataset.search.includes(q)) ? 'flex' : 'none';
+    });
+}
+
+function selectBulkPassportGroup(mode) {
+    if (mode === 'none') {
+        bulkPassportSelectedIds.clear();
+    } else if (mode === 'all') {
+        (myHerd || []).forEach(a => bulkPassportSelectedIds.add(a.id));
+    } else if (mode === 'visible_herd') {
+        bulkPassportSelectedIds.clear();
+        const source = (Array.isArray(window.currentVisibleHerd) && window.currentVisibleHerd.length > 0)
+            ? window.currentVisibleHerd
+            : (myHerd || []);
+        source.forEach(a => bulkPassportSelectedIds.add(a.id));
+    }
+
+    document.querySelectorAll('#bulkPassAnimalList .bulk-pass-cb').forEach(cb => {
+        cb.checked = bulkPassportSelectedIds.has(cb.value);
+    });
+    updateBulkPassportCounterUI();
+}
+
+function updateBulkPassportCounterUI() {
+    const cnt = bulkPassportSelectedIds.size;
+    const total = (myHerd || []).length;
+    const infoEl = document.getElementById('bulkPassCountInfo');
+    const btnEl = document.getElementById('bulkPassPrintBtn');
+    if (infoEl) infoEl.textContent = `Wybrano: ${cnt} z ${total} szt.`;
+    if (btnEl) {
+        btnEl.textContent = `🖨️ Generuj i drukuj (${cnt})`;
+        btnEl.disabled = cnt === 0;
+        btnEl.style.opacity = cnt === 0 ? '0.5' : '1';
+    }
+}
+
+function createBarcodeSvgMarkup(codeValue, heightPx) {
+    if (!codeValue) return '';
+    const tempSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    renderBarcodeIntoSvg(tempSvg, codeValue, heightPx);
+    return tempSvg.outerHTML || '';
+}
+
+function buildSinglePassportPrintMarkup(animal, options) {
+    const isCompact = options.compact === true;
+    const herdNum = options.overrideAllHerd
+        ? options.defaultHerdNum
+        : ((animal.herdNumber && String(animal.herdNumber).trim()) ? String(animal.herdNumber).trim().toUpperCase() : options.defaultHerdNum);
+
+    const breedCode = (animal.breed || ((animal.spec === 'opas' || animal.type === 'byk') ? 'MM' : 'HO')).trim().toUpperCase();
+    const breedFull = ARIMR_BREED_NAMES[breedCode] || breedCode || '---';
+    const sexPL = animal.type === 'byk' ? 'SAMIEC (♂)' : 'SAMICA (♀)';
+    const sexEN = animal.type === 'byk' ? 'MALE' : 'FEMALE';
+    const dobPL = isoToPLDate(animal.dob) || '---';
+    const arrivalDateStr = dobPL !== '---' ? dobPL : '';
+    const countryStr = detectCountryFromEarTag(animal.tag);
+    const motherTag = animal.motherTag || '---';
+    const fatherInfo = animal.fatherSemen || '---';
+    const tagParts = formatEarTagDisplay(animal.tag);
+    const keeperInfo = options.keeperInfo || '';
+
+    const animalBarcodeSvg = createBarcodeSvgMarkup(animal.tag, isCompact ? 28 : 38);
+    const herdBarcodeSvg = herdNum ? createBarcodeSvgMarkup(herdNum, isCompact ? 24 : 32) : '';
+
+    const padBox = isCompact ? '6px 10px' : '9px 12px';
+    const emptyRowsCount = isCompact ? 1 : 3;
+    const rowHeightPx = isCompact ? 24 : 34;
+
+    let emptyTransferRows = '';
+    for (let i = 0; i < emptyRowsCount; i++) {
+        emptyTransferRows += `<tr style="height:${rowHeightPx}px;"><td style="border:1px solid #000;"></td><td style="border:1px solid #000;"></td><td style="border:1px solid #000;"></td><td style="border:1px solid #000;"></td></tr>`;
+    }
+
+    return `
+        <div class="arimr-passport-doc" style="font-family: Arial, Helvetica, sans-serif; color: #000; font-size: ${isCompact ? '9.5px' : '11px'}; line-height: 1.25;">
+            <div style="border: 2px solid #000; padding: ${padBox}; background: #f4f8f4; display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <div style="width:${isCompact ? '34px' : '42px'}; height:${isCompact ? '34px' : '42px'}; border:1.5px solid #000; border-radius:5px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-weight:900; background:#fff; font-size:${isCompact ? '11px' : '13px'};">
+                        <span>PL</span>
+                        <span style="font-size:7px; font-weight:700;">UE / EU</span>
+                    </div>
+                    <div>
+                        <div style="font-size:${isCompact ? '9.5px' : '11px'}; font-weight:900;">RZECZPOSPOLITA POLSKA <span style="font-weight:normal; font-size:8px;">/ REPUBLIC OF POLAND</span></div>
+                        <div style="font-size:${isCompact ? '8.5px' : '10px'}; font-weight:800; color:#1b5e20;">AGENCJA RESTRUKTURYZACJI I MODERNIZACJI ROLNICTWA</div>
+                        <div style="font-size:7.5px; color:#444;">SYSTEM IDENTYFIKACJI I REJESTRACJI ZWIERZĄT (KARTA PASZPORTOWA SZTUKI)</div>
+                    </div>
+                </div>
+                <div style="text-align:right;">
+                    <div style="font-size:${isCompact ? '14px' : '17px'}; font-weight:900; letter-spacing:0.8px;">PASZPORT BYDŁA</div>
+                    <div style="font-size:8px; font-weight:700; color:#333;">CATTLE PASSPORT • ${escHtmlSafe(options.issueDatePL)}</div>
+                </div>
+            </div>
+
+            <div style="border: 2px solid #000; border-top: none; padding: ${padBox};">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; border-bottom:1.5px solid #000; padding-bottom:6px; margin-bottom:6px;">
+                    <div>
+                        <div style="font-size:8px; color:#333; font-weight:700;">1. Numer identyfikacyjny zwierzęcia / Animal identification number:</div>
+                        <div style="margin-top:2px; font-family:'Courier New', monospace; font-weight:900; letter-spacing:1px;">
+                            <span style="font-size:${isCompact ? '15px' : '18px'};">${escHtmlSafe(tagParts.prefix)}</span>
+                            ${tagParts.highlight ? `<span style="font-size:${isCompact ? '20px' : '24px'}; background:#f0f0f0; padding:1px 5px; border:1px solid #888; margin-left:3px;">${escHtmlSafe(tagParts.highlight)}</span><span style="font-size:${isCompact ? '15px' : '18px'}; margin-left:3px;">${escHtmlSafe(tagParts.checkDigit)}</span>` : ''}
+                        </div>
+                    </div>
+                    <div style="text-align:right;">${animalBarcodeSvg}</div>
+                </div>
+
+                <table style="width:100%; border-collapse:collapse; font-size:${isCompact ? '9.5px' : '10.5px'};">
+                    <tr>
+                        <td style="border:1px solid #000; padding:4px 6px; width:24%;">
+                            <div style="font-size:7.5px; color:#444;">2. Data urodzenia / Date of birth</div>
+                            <div style="font-size:${isCompact ? '11px' : '12.5px'}; font-weight:800; margin-top:1px;">${escHtmlSafe(dobPL)}</div>
+                        </td>
+                        <td style="border:1px solid #000; padding:4px 6px; width:26%;">
+                            <div style="font-size:7.5px; color:#444;">3. Płeć / Sex</div>
+                            <div style="font-size:${isCompact ? '11px' : '12px'}; font-weight:800; margin-top:1px;">${escHtmlSafe(sexPL)} <span style="font-size:8px; font-weight:normal;">/ ${sexEN}</span></div>
+                        </td>
+                        <td style="border:1px solid #000; padding:4px 6px; width:50%;" colspan="2">
+                            <div style="font-size:7.5px; color:#444;">4. Rasa lub typ użytkowy / Breed code</div>
+                            <div style="font-size:${isCompact ? '10.5px' : '11.5px'}; font-weight:800; margin-top:1px;">${escHtmlSafe(breedFull)}</div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td style="border:1px solid #000; padding:4px 6px;" colspan="2">
+                            <div style="font-size:7.5px; color:#444;">5. Numer identyfikacyjny matki / Dam's ID</div>
+                            <div style="font-size:${isCompact ? '11px' : '12px'}; font-weight:800; font-family:'Courier New', monospace; margin-top:1px;">${escHtmlSafe(motherTag)}</div>
+                        </td>
+                        <td style="border:1px solid #000; padding:4px 6px; width:25%;">
+                            <div style="font-size:7.5px; color:#444;">6. Kraj urodzenia / Country</div>
+                            <div style="font-size:${isCompact ? '10px' : '11px'}; font-weight:800; margin-top:1px;">${escHtmlSafe(countryStr)}</div>
+                        </td>
+                        <td style="border:1px solid #000; padding:4px 6px; width:25%;">
+                            <div style="font-size:7.5px; color:#444;">7. Ojciec (Buhaj / Nasienie)</div>
+                            <div style="font-size:${isCompact ? '10px' : '11px'}; font-weight:700; margin-top:1px;">${escHtmlSafe(fatherInfo)}</div>
+                        </td>
+                    </tr>
+                </table>
+            </div>
+
+            <div style="border: 2px solid #000; border-top: none; padding: ${padBox}; background: #fcfdfc;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:4px;">
+                    <div>
+                        <div style="font-size:8px; color:#333; font-weight:700;">8. Numer siedziby stada / Holding identification number:</div>
+                        <div style="font-size:${isCompact ? '14px' : '16.5px'}; font-weight:900; font-family:'Courier New', monospace; letter-spacing:1px; margin-top:1px;">
+                            ${herdNum ? escHtmlSafe(herdNum) : '---'}
+                        </div>
+                    </div>
+                    <div style="text-align:right;">${herdBarcodeSvg}</div>
+                </div>
+                <div style="border-top:1px solid #aaa; padding-top:4px;">
+                    <div style="font-size:7.5px; color:#444;">9. Imię i nazwisko (nazwa) oraz adres posiadacza zwierzęcia / Keeper's name and address:</div>
+                    <div style="font-size:${isCompact ? '10.5px' : '11.5px'}; font-weight:800; margin-top:1px;">
+                        ${keeperInfo ? escHtmlSafe(keeperInfo) : '........................................................................................................................'}
+                    </div>
+                </div>
+            </div>
+
+            <div style="border: 2px solid #000; border-top: none; padding: ${padBox};">
+                <div style="font-size:8.5px; font-weight:900; text-transform:uppercase; margin-bottom:4px;">
+                    10. Kolejni posiadacze zwierzęcia / Subsequent keepers
+                </div>
+                <table style="width:100%; border-collapse:collapse; font-size:${isCompact ? '8.5px' : '9.5px'};">
+                    <thead>
+                        <tr style="background:#eaeaea;">
+                            <th style="border:1px solid #000; padding:3px; width:16%; text-align:center;">Data przybycia</th>
+                            <th style="border:1px solid #000; padding:3px; width:24%; text-align:center;">Numer siedziby stada</th>
+                            <th style="border:1px solid #000; padding:3px; width:38%; text-align:left;">Imię, nazwisko (nazwa) i adres posiadacza</th>
+                            <th style="border:1px solid #000; padding:3px; width:22%; text-align:center;">Podpis posiadacza</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr style="height:${rowHeightPx}px;">
+                            <td style="border:1px solid #000; padding:3px; text-align:center; font-weight:700;">${escHtmlSafe(arrivalDateStr)}</td>
+                            <td style="border:1px solid #000; padding:3px; text-align:center; font-family:'Courier New', monospace; font-weight:800;">${escHtmlSafe(herdNum)}</td>
+                            <td style="border:1px solid #000; padding:3px;">${escHtmlSafe(keeperInfo)}</td>
+                            <td style="border:1px solid #000; padding:3px;"></td>
+                        </tr>
+                        ${emptyTransferRows}
+                    </tbody>
+                </table>
+            </div>
+
+            <div style="border: 2px solid #000; border-top: none; display: grid; grid-template-columns: 1fr 1fr;">
+                <div style="padding:6px 10px; border-right:1px solid #000; display:flex; flex-direction:column; justify-content:space-between; min-height:${isCompact ? '48px' : '72px'};">
+                    <div style="font-size:8px; font-weight:800;">11. Potwierdzenie zgodności danych przez posiadacza:</div>
+                    <div style="display:flex; justify-content:space-between; font-size:7.5px; color:#444; border-top:1px dotted #666; padding-top:2px; margin-top:${isCompact ? '18px' : '32px'};">
+                        <span>Miejscowość, data</span>
+                        <span>Czytelny podpis posiadacza</span>
+                    </div>
+                </div>
+                <div style="padding:6px 10px; display:flex; flex-direction:column; justify-content:space-between; min-height:${isCompact ? '48px' : '72px'};">
+                    <div style="font-size:8px; font-weight:800;">12. Informacja o śmierci lub uboju zwierzęcia:</div>
+                    <div style="font-size:7.5px; color:#333; margin-top:2px;">Nr rzeźni / zakładu: ................................. Data: ....................</div>
+                    <div style="text-align:center; font-size:7.5px; color:#444; border-top:1px dotted #666; padding-top:2px; margin-top:${isCompact ? '10px' : '18px'};">
+                        Pieczęć i podpis urzędowego lekarza weterynarii
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+function generateAndPrintBulkPassports() {
+    if (bulkPassportSelectedIds.size === 0) {
+        return alert("Zaznacz przynajmniej jedną sztukę do wydruku.");
+    }
+
+    const defaultHerdNum = (document.getElementById('bulkPassHerdInput')?.value || '').trim().toUpperCase();
+    const keeperInfo = (document.getElementById('bulkPassKeeperInput')?.value || '').trim();
+    const layoutMode = document.getElementById('bulkPassLayoutSelect')?.value || '1_per_page';
+    const saveMissingHerd = Boolean(document.getElementById('bulkPassSaveMissingHerdCb')?.checked);
+    const overrideAllHerd = Boolean(document.getElementById('bulkPassOverrideAllHerdCb')?.checked);
+
+    if (currentUser && keeperInfo) {
+        localStorage.setItem(`kl_passport_keeper_${currentUser.uid}`, keeperInfo);
+    }
+
+    // Zachowujemy kolejność sztuk widoczną na liście w modalu
+    const orderedIds = Array.from(document.querySelectorAll('#bulkPassAnimalList .bulk-pass-cb:checked')).map(cb => cb.value);
+    const selectedAnimals = orderedIds
+        .map(id => (myHerd || []).find(a => a.id === id))
+        .filter(Boolean);
+
+    if (selectedAnimals.length === 0) return;
+
+    // Otwieramy okno synchronicznie (odporne na blokady pop-upów na telefonach)
+    const printWin = window.open('', '_blank', 'width=940,height=840,scrollbars=yes');
+    if (!printWin) {
+        return alert('Zablokowano okienko wydruku. Zezwól na wyskakujące okienka w przeglądarce.');
+    }
+
+    // Opcjonalny zapis brakującego nr siedziby stada w tle do Firebase
+    if (saveMissingHerd && defaultHerdNum) {
+        const missingAnimals = selectedAnimals.filter(a => !a.herdNumber || !String(a.herdNumber).trim());
+        if (missingAnimals.length > 0) {
+            let batch = db.batch();
+            let ops = 0;
+            missingAnimals.forEach(a => {
+                a.herdNumber = defaultHerdNum;
+                if (ops < 450) {
+                    batch.update(db.collection('animals').doc(a.id), { herdNumber: defaultHerdNum });
+                    ops++;
+                }
+            });
+            if (ops > 0) batch.commit().catch(err => console.warn("Zapis nr siedziby w tle:", err));
+        }
+    }
+
+    const issueDatePL = new Date().toLocaleDateString('pl-PL');
+    const isTwoPerPage = (layoutMode === '2_per_page');
+    let sheetsHtml = '';
+
+    if (!isTwoPerPage) {
+        sheetsHtml = selectedAnimals.map(animal => `
+            <div class="passport-page-sheet">
+                ${buildSinglePassportPrintMarkup(animal, {
+                    compact: false,
+                    defaultHerdNum,
+                    overrideAllHerd,
+                    keeperInfo,
+                    issueDatePL
+                })}
+                <div style="margin-top:5px; font-size:7.5px; color:#555; display:flex; justify-content:space-between;">
+                    <span>Karta paszportowa wygenerowana z systemu ewidencji stada KL-Mobile</span>
+                    <span>*Dokument pomocniczy (w obrocie urzędowym paszport wydaje ARiMR / IRZplus)</span>
+                </div>
+            </div>
+        `).join('');
+    } else {
+        for (let i = 0; i < selectedAnimals.length; i += 2) {
+            const first = selectedAnimals[i];
+            const second = selectedAnimals[i + 1];
+            sheetsHtml += `
+                <div class="passport-page-sheet">
+                    ${buildSinglePassportPrintMarkup(first, {
+                        compact: true,
+                        defaultHerdNum,
+                        overrideAllHerd,
+                        keeperInfo,
+                        issueDatePL
+                    })}
+                    ${second ? `
+                        <div style="border-top: 1.5px dashed #888; margin: 9mm 0; text-align: center; font-size: 9px; color: #666; line-height: 0;">
+                            <span style="background:#fff; padding:0 8px;">✂️ linia cięcia</span>
+                        </div>
+                        ${buildSinglePassportPrintMarkup(second, {
+                            compact: true,
+                            defaultHerdNum,
+                            overrideAllHerd,
+                            keeperInfo,
+                            issueDatePL
+                        })}
+                    ` : ''}
+                </div>
+            `;
+        }
+    }
+
+    printWin.document.write(`
+        <!DOCTYPE html>
+        <html lang="pl">
+        <head>
+            <meta charset="utf-8">
+            <title>Paszporty Bydła (${selectedAnimals.length} szt.)</title>
+            <style>
+                body { background: #525659; margin: 0; padding: 0; font-family: Arial, Helvetica, sans-serif; }
+                .top-print-bar { position: sticky; top: 0; background: #1a5276; color: #fff; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; z-index: 100; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
+                .top-print-bar button { padding: 9px 18px; border: none; border-radius: 6px; font-size: 14px; font-weight: bold; cursor: pointer; color: #fff; }
+                .passport-page-sheet {
+                    background: #fff;
+                    width: 210mm;
+                    max-width: 100%;
+                    margin: 16px auto;
+                    padding: 10mm 12mm;
+                    box-sizing: border-box;
+                    box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+                }
+                @media print {
+                    body { background: #fff; margin: 0; padding: 0; }
+                    .top-print-bar { display: none !important; }
+                    .passport-page-sheet {
+                        width: 100%;
+                        margin: 0;
+                        padding: 0;
+                        box-shadow: none;
+                        page-break-inside: avoid;
+                        break-inside: avoid;
+                        page-break-after: always;
+                        break-after: page;
+                    }
+                    .passport-page-sheet:last-child {
+                        page-break-after: auto;
+                        break-after: auto;
+                    }
+                    @page { size: A4 portrait; margin: 9mm 10mm; }
+                }
+            </style>
+        </head>
+        <body>
+            <div class="top-print-bar">
+                <span style="font-weight:bold; font-size:14px;">🪪 Wygenerowano paszporty: ${selectedAnimals.length} szt.</span>
+                <div style="display:flex; gap:8px;">
+                    <button style="background:#27ae60;" onclick="window.print()">🖨️ Drukuj / Zapisz jako PDF</button>
+                    <button style="background:#c0392b;" onclick="window.close()">❌ Zamknij</button>
+                </div>
+            </div>
+            ${sheetsHtml}
+        </body>
+        </html>
+    `);
+    printWin.document.close();
+    printWin.focus();
+    closeModal('bulkPassportModal');
+}
