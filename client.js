@@ -8022,11 +8022,81 @@ function generateAndPrintBulkPassports() {
     closeModal('bulkPassportModal');
 }
 // =========================================================================
-// ✅ MODUŁ SYNCHRONIZACJI STADA Z PLIKAMI PDF IRZplus (WERSJA v4)
-// Twarda blokada kolczyków w nr siedzib + ochrona filtrów + czytelne Ubytki
+// ✅ MODUŁ SYNCHRONIZACJI STADA Z PDF IRZplus + POPRAWKA PASZPORTU (v5)
 // =========================================================================
 
 (function () {
+    // --- 1. NAPRAWA POSIADACZA W PASZPORCIE BYDŁA (CZYSZCZENIE BŁĘDNEGO CACHE) ---
+    try {
+        Object.keys(localStorage).forEach(k => {
+            if (k.startsWith('kl_passport_keeper_') && !k.startsWith('kl_passport_keeper_v5_')) {
+                localStorage.removeItem(k);
+            }
+        });
+    } catch (_) {}
+
+    if (typeof cachedKeeperAddressString !== 'undefined') {
+        cachedKeeperAddressString = null;
+    }
+
+    // Pobiera dane wyłącznie z konta zalogowanego hodowcy (nigdy z obcych klientów lecznicy)
+    window.resolveKeeperFullDetails = async function () {
+        if (!currentUser) return '';
+        const lsKey = `kl_passport_keeper_v5_${currentUser.uid}`;
+        try {
+            const savedManual = localStorage.getItem(lsKey);
+            if (savedManual && savedManual.trim()) return savedManual.trim();
+        } catch (_) {}
+
+        if (currentUser.posiadaczDanePaszport && String(currentUser.posiadaczDanePaszport).trim()) {
+            return String(currentUser.posiadaczDanePaszport).trim();
+        }
+
+        const fullName = `${currentUser.Imie || ''} ${currentUser.Nazwisko || ''}`.trim();
+        const ownAddr = String(currentUser.Adres || currentUser.adres || '').trim();
+        return [fullName, ownAddr].filter(Boolean).join(', ');
+    };
+
+    // Zapisuje ręcznie wpisany adres posiadacza dopiero wtedy, gdy użytkownik sam go zmieni w polu
+    document.addEventListener('input', (e) => {
+        if (!currentUser || !e.target) return;
+        if (e.target.id === 'passInpKeeperInfo' || e.target.id === 'bulkPassKeeperInput') {
+            const val = e.target.value.trim();
+            try {
+                if (val) localStorage.setItem(`kl_passport_keeper_v5_${currentUser.uid}`, val);
+                else localStorage.removeItem(`kl_passport_keeper_v5_${currentUser.uid}`);
+            } catch (_) {}
+        }
+    });
+
+    if (typeof savePassportExtrasToAnimal === 'function') {
+        const _origSavePassExtras = savePassportExtrasToAnimal;
+        window.savePassportExtrasToAnimal = function () {
+            const keeperVal = (document.getElementById('passInpKeeperInfo')?.value || '').trim();
+            if (currentUser && currentUser.id) {
+                try {
+                    if (keeperVal) localStorage.setItem(`kl_passport_keeper_v5_${currentUser.uid}`, keeperVal);
+                    else localStorage.removeItem(`kl_passport_keeper_v5_${currentUser.uid}`);
+                } catch (_) {}
+                currentUser.posiadaczDanePaszport = keeperVal;
+                db.collection('konfiguracja').doc(currentUser.id).update({
+                    posiadaczDanePaszport: keeperVal
+                }).catch(() => {});
+            }
+            return _origSavePassExtras.apply(this, arguments);
+        };
+    }
+
+    if (typeof openBulkPassportModal === 'function') {
+        const _origOpenBulkPass = openBulkPassportModal;
+        window.openBulkPassportModal = async function () {
+            const keeperInp = document.getElementById('bulkPassKeeperInput');
+            if (keeperInp) keeperInp.value = '';
+            return _origOpenBulkPass.apply(this, arguments);
+        };
+    }
+
+    // --- 2. SYNCHRONIZACJA STADA Z PLIKAMI PDF IRZplus (WERSJA v5) ---
     const PDFJS_CDN_MAIN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
     const PDFJS_CDN_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
@@ -8049,15 +8119,11 @@ function generateAndPrintBulkPassports() {
         return String(tag || '').replace(/[\s\-]/g, '').toUpperCase();
     }
 
-    // Wyciąga numer siedziby z PDF WYŁĄCZNIE gdy ma myślnik przed 3-cyfrowym nr siedziby (np. 070421595-001 -> PL070421595001)
+    // Wyciąga numer działalności z PDF WYŁĄCZNIE z formatu z myślnikiem: 9 cyfr - 3 cyfry (np. 070421595-001 -> PL070421595001)
     function extractHoldingFromPdfText(text) {
         if (!text) return '';
         const m = String(text).match(/(?:^|[^A-Z0-9])(?:PL\s*)?(\d{9})\s*-\s*(\d{3})(?!\d)/i);
-        if (!m) return '';
-        const candidate = `PL${m[1]}${m[2]}`;
-        // Dodatkowa blokada: polskie kolczyki bydła zaczynają się od PL003/004/005/006
-        if (/^PL00[3456]\d{9}$/.test(candidate)) return '';
-        return candidate;
+        return m ? `PL${m[1]}${m[2]}` : '';
     }
 
     function normalizeIrzHoldingNumber(raw) {
@@ -8071,18 +8137,11 @@ function generateAndPrintBulkPassports() {
         return stripped;
     }
 
-    function isMistakenEarTag(code, knownEarTagsSet) {
-        const norm = normEarTag(code);
-        if (!norm) return false;
-        if (knownEarTagsSet && knownEarTagsSet.has(norm)) return true;
-        if (/^PL00[3456]\d{9}$/.test(norm)) return true;
-        return false;
-    }
-
+    // Sprawdza, czy kod jest prawdziwym numerem siedziby, a nie kolczykiem zwierzęcia
     function isValidHoldingCode(code, knownEarTagsSet) {
         const norm = normalizeIrzHoldingNumber(code);
         if (!/^PL\d{12}$/.test(norm)) return false;
-        if (isMistakenEarTag(norm, knownEarTagsSet)) return false;
+        if (knownEarTagsSet && knownEarTagsSet.has(norm)) return false;
         return true;
     }
 
@@ -8124,10 +8183,7 @@ function generateAndPrintBulkPassports() {
         const b = String(rawBreed || '').toLowerCase().replace(/\s+/g, ' ').trim();
         if (!b) return '';
         if (/^[a-z]{2,3}$/i.test(b)) return b.toUpperCase();
-
-        if (b.includes('holszty') || b.includes('fryzyj')) {
-            return b.includes('czerwon') ? 'RW' : 'HO';
-        }
+        if (b.includes('holszty') || b.includes('fryzyj')) return b.includes('czerwon') ? 'RW' : 'HO';
         if (b.includes('krzyżówka') || b.includes('krzyzowka') || b.includes('mieszaniec') || b.includes('mieszance')) {
             return (b.includes('mięsn') || b.includes('miesn')) ? 'MM' : 'MS';
         }
@@ -8364,7 +8420,6 @@ function generateAndPrintBulkPassports() {
                 }
             }
 
-            // 1. TABELA ZBIORCZA
             const summaryItems = pageItems.filter(it => {
                 if (reachedDetailsSection && detailsStartY === Infinity) return false;
                 if (detailsStartY > -Infinity && it.y <= detailsStartY) return false;
@@ -8442,7 +8497,6 @@ function generateAndPrintBulkPassports() {
                 }
             }
 
-            // 2. DANE SZCZEGÓŁOWE ZWIERZĄT
             if (reachedDetailsSection) {
                 const detItems = (detailsStartY === Infinity)
                     ? pageItems
@@ -8519,8 +8573,12 @@ function generateAndPrintBulkPassports() {
             }
         }
 
-        // Ostateczne odfiltrowanie ewentualnych kolczyków ze zbioru siedzib
-        const allParsedTags = new Set(Array.from(animalsMap.keys()));
+        const allParsedTags = new Set();
+        animalsMap.forEach((v, k) => {
+            allParsedTags.add(k);
+            if (v.motherTag) allParsedTags.add(normEarTag(v.motherTag));
+        });
+
         const cleanHoldings = new Set();
         detectedHoldings.forEach(h => {
             if (isValidHoldingCode(h, allParsedTags)) cleanHoldings.add(h);
@@ -8569,7 +8627,6 @@ function generateAndPrintBulkPassports() {
         const sortedFiles = [...irzLoadedFiles].sort((a, b) => String(a.exportDateISO).localeCompare(String(b.exportDateISO)));
         const filteredHoldingsSet = new Set();
 
-        // Krok 1: Złącz zwierzęta z plików
         sortedFiles.forEach(f => {
             f.animals.forEach((rec, normKey) => {
                 const prev = irzMergedAnimals.get(normKey);
@@ -8590,7 +8647,6 @@ function generateAndPrintBulkPassports() {
 
         const knownEarTagsSet = getAllKnownEarTagsSet();
 
-        // Krok 2: Zbuduj czystą listę prawdziwych numerów siedzib (wykluczając jakiekolwiek kolczyki)
         sortedFiles.forEach(f => {
             const fileIsFiltered = Array.isArray(f.restrictiveFilters) && f.restrictiveFilters.length > 0;
             f.holdings.forEach(h => {
@@ -8714,10 +8770,12 @@ function generateAndPrintBulkPassports() {
                 }
 
                 const exHerdNorm = normalizeIrzHoldingNumber(ex.herdNumber || '');
+                const exHerdIsValid = isValidHoldingCode(exHerdNorm, knownEarTagsSet);
+
                 if (safePdfHerd && exHerdNorm !== safePdfHerd) {
                     patch.herdNumber = safePdfHerd;
-                    if (!exHerdNorm || isMistakenEarTag(exHerdNorm, knownEarTagsSet)) {
-                        changes.push(`🏠 Ustawienie nr siedziby: <b>${esc(safePdfHerd)}</b>`);
+                    if (!exHerdIsValid) {
+                        changes.push(`🏠 Ustawienie właściwej siedziby: <b>${esc(safePdfHerd)}</b>`);
                     } else {
                         changes.push(`<span style="color:#1565c0;">🔄 Zmiana siedziby: ${esc(exHerdNorm)} ➔ <b>${esc(safePdfHerd)}</b></span>`);
                     }
@@ -8807,72 +8865,69 @@ function generateAndPrintBulkPassports() {
         }
     }
 
-    function ensureIrzModalInjected() {
-        const existingModal = document.getElementById('irzPdfSyncModal');
-        if (existingModal) {
-            if (existingModal.dataset.irzVersion === 'v4') return;
-            existingModal.remove(); // Usuwa starsze okno modala, jeśli w pliku został starszy kod
-        }
+    function ensureIrzModalV5() {
+        // Usuwamy ewentualny stary modal z wcześniejszych wersji
+        document.getElementById('irzPdfSyncModal')?.remove();
+        if (document.getElementById('irzPdfSyncModalV5')) return;
 
         const modal = document.createElement('div');
-        modal.id = 'irzPdfSyncModal';
-        modal.dataset.irzVersion = 'v4';
+        modal.id = 'irzPdfSyncModalV5';
         modal.className = 'modal';
         modal.style.zIndex = '10100';
-        modal.onclick = (e) => { if (e.target === modal) closeModal('irzPdfSyncModal'); };
+        modal.onclick = (e) => { if (e.target === modal) closeModal('irzPdfSyncModalV5'); };
 
         modal.innerHTML = `
             <div class="modal-content" style="max-width: 880px; width: 96%; height: 92vh; padding: 18px; display: flex; flex-direction: column;">
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:10px;">
                     <div>
                         <h3 style="margin:0; color:#1b5e20; font-size:19px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                            <span>📄 Synchronizacja Stada z PDF (IRZplus ARiMR)</span>
-                            <span style="font-size:11px; background:#e8f5e9; color:#1b5e20; border:1px solid #a5d6a7; padding:2px 7px; border-radius:10px; font-weight:800;">v4</span>
+                            <span>📄 Synchronizacja Stada z PDF (IRZplus)</span>
+                            <span style="font-size:11px; background:#2e7d32; color:#fff; padding:2px 8px; border-radius:10px; font-weight:800;">v5</span>
                         </h3>
-                        <small style="color:#666;">Wgraj jeden lub kilka plików <i>„Lista zwierząt znakowanych indywidualnie”</i> (w filtrach IRZplus zostaw pole <b>Podgatunek</b> puste).</small>
+                        <small style="color:#666;">Wgraj jeden lub kilka plików PDF <i>„Lista zwierząt znakowanych indywidualnie”</i> z różnych siedzib stada.</small>
                     </div>
-                    <button type="button" style="background:none; border:none; font-size:26px; cursor:pointer; color:#888; line-height:1;" onclick="closeModal('irzPdfSyncModal')">✕</button>
+                    <button type="button" style="background:none; border:none; font-size:26px; cursor:pointer; color:#888; line-height:1;" onclick="closeModal('irzPdfSyncModalV5')">✕</button>
                 </div>
 
                 <div style="background:#f1f8f2; border:1.5px dashed #81c784; border-radius:12px; padding:12px; margin-bottom:10px;">
-                    <input type="file" id="irzPdfInputEl" accept=".pdf,application/pdf" multiple style="display:none;">
+                    <input type="file" id="irzPdfInputElV5" accept=".pdf,application/pdf" multiple style="display:none;">
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
                         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                            <button type="button" id="irzPickFilesBtn" class="btn small" style="width:auto; margin:0; padding:9px 15px; background:#2e7d32; color:#fff; font-size:13px;">
+                            <button type="button" id="irzPickFilesBtnV5" class="btn small" style="width:auto; margin:0; padding:9px 15px; background:#2e7d32; color:#fff; font-size:13px;">
                                 📂 Wybierz plik(i) PDF z IRZplus
                             </button>
-                            <button type="button" id="irzClearFilesBtn" class="btn small" style="display:none; width:auto; margin:0; padding:8px 12px; background:#fff; color:#c0392b; border:1px solid #ef9a9a; font-size:12px;">
+                            <button type="button" id="irzClearFilesBtnV5" class="btn small" style="display:none; width:auto; margin:0; padding:8px 12px; background:#fff; color:#c0392b; border:1px solid #ef9a9a; font-size:12px;">
                                 🗑️ Wyczyść pliki
                             </button>
                         </div>
-                        <span id="irzParseStatusText" style="font-size:12.5px; font-weight:700; color:#1b5e20;"></span>
+                        <span id="irzParseStatusTextV5" style="font-size:12.5px; font-weight:700; color:#1b5e20;"></span>
                     </div>
 
-                    <div id="irzFilesBadgesArea" style="display:none; margin-top:8px; gap:6px; flex-wrap:wrap;"></div>
-                    <div id="irzFilterWarningBox" style="display:none; margin-top:8px; padding:9px 12px; border-radius:8px; background:#fff3e0; border:1.5px solid #f39c12; color:#8d4000; font-size:12px; line-height:1.45;"></div>
+                    <div id="irzFilesBadgesAreaV5" style="display:none; margin-top:8px; gap:6px; flex-wrap:wrap;"></div>
+                    <div id="irzFilterWarningBoxV5" style="display:none; margin-top:8px; padding:9px 12px; border-radius:8px; background:#fff3e0; border:1.5px solid #f39c12; color:#8d4000; font-size:12px; line-height:1.45;"></div>
 
-                    <div id="irzHoldingsSyncRow" style="display:none; margin-top:8px; padding-top:8px; border-top:1px solid #c8e6c9; font-size:12px; color:#1b5e20;">
+                    <div id="irzHoldingsSyncRowV5" style="display:none; margin-top:8px; padding-top:8px; border-top:1px solid #c8e6c9; font-size:12px; color:#1b5e20;">
                         <label style="display:flex; align-items:center; gap:7px; cursor:pointer; font-weight:700;">
-                            <input type="checkbox" id="irzSyncAccountFarmNumsCb" checked style="width:16px; height:16px; accent-color:#2e7d32;">
-                            <span id="irzHoldingsSyncLabel">Zapisz wykryte numery siedzib stada w ustawieniach mojego konta</span>
+                            <input type="checkbox" id="irzSyncAccountFarmNumsCbV5" checked style="width:16px; height:16px; accent-color:#2e7d32;">
+                            <span id="irzHoldingsSyncLabelV5">Zapisz wykryte numery siedzib stada w ustawieniach mojego konta</span>
                         </label>
                     </div>
                 </div>
 
-                <div id="irzTabsBar" style="display:none; gap:6px; margin-bottom:10px; background:#e8ecef; padding:4px; border-radius:10px;">
-                    <button type="button" id="irzTabBtnNew" onclick="switchIrzSyncTab('new')" style="flex:1; padding:8px 6px; border:none; border-radius:8px; font-weight:800; font-size:12.5px; cursor:pointer; background:#2e7d32; color:#fff;">
-                        ➕ Nowe sztuki (<span id="irzCountNew">0</span>)
+                <div id="irzTabsBarV5" style="display:none; gap:6px; margin-bottom:10px; background:#e8ecef; padding:4px; border-radius:10px;">
+                    <button type="button" id="irzTabBtnNewV5" onclick="switchIrzSyncTab('new')" style="flex:1; padding:8px 6px; border:none; border-radius:8px; font-weight:800; font-size:12.5px; cursor:pointer; background:#2e7d32; color:#fff;">
+                        ➕ Nowe sztuki (<span id="irzCountNewV5">0</span>)
                     </button>
-                    <button type="button" id="irzTabBtnUpdate" onclick="switchIrzSyncTab('update')" style="flex:1; padding:8px 6px; border:none; border-radius:8px; font-weight:800; font-size:12.5px; cursor:pointer; background:transparent; color:#444;">
-                        🔧 Uzupełnij obecne (<span id="irzCountUpdate">0</span>)
+                    <button type="button" id="irzTabBtnUpdateV5" onclick="switchIrzSyncTab('update')" style="flex:1; padding:8px 6px; border:none; border-radius:8px; font-weight:800; font-size:12.5px; cursor:pointer; background:transparent; color:#444;">
+                        🔧 Uzupełnij obecne (<span id="irzCountUpdateV5">0</span>)
                     </button>
-                    <button type="button" id="irzTabBtnMissing" onclick="switchIrzSyncTab('missing')" style="flex:1; padding:8px 6px; border:none; border-radius:8px; font-weight:800; font-size:12.5px; cursor:pointer; background:transparent; color:#444;">
-                        🗑️ Ubyłe / Brak w IRZ (<span id="irzCountMissing">0</span>)
+                    <button type="button" id="irzTabBtnMissingV5" onclick="switchIrzSyncTab('missing')" style="flex:1; padding:8px 6px; border:none; border-radius:8px; font-weight:800; font-size:12.5px; cursor:pointer; background:transparent; color:#444;">
+                        🗑️ Ubyłe / Brak w IRZ (<span id="irzCountMissingV5">0</span>)
                     </button>
                 </div>
 
-                <div id="irzWorkspaceContainer" style="flex:1; min-height:180px; display:flex; flex-direction:column; overflow:hidden; border:1px solid #ddd; border-radius:10px; background:#fff;">
-                    <div id="irzEmptyStateBox" style="flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; padding:24px; color:#777;">
+                <div style="flex:1; min-height:180px; display:flex; flex-direction:column; overflow:hidden; border:1px solid #ddd; border-radius:10px; background:#fff;">
+                    <div id="irzEmptyStateBoxV5" style="flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; padding:24px; color:#777;">
                         <div style="font-size:42px; margin-bottom:8px;">🐄📄</div>
                         <strong style="color:#333; font-size:15px; margin-bottom:6px;">Wskaż wykaz stada PDF pobrany z portalu IRZplus</strong>
                         <span style="font-size:12.5px; max-width:480px; line-height:1.5;">
@@ -8881,15 +8936,15 @@ function generateAndPrintBulkPassports() {
                         </span>
                     </div>
 
-                    <div id="irzSubToolbar" style="display:none; padding:8px 10px; background:#f8f9fa; border-bottom:1px solid #e0e0e0; gap:8px; flex-wrap:wrap; align-items:center; font-size:12px;"></div>
-                    <div id="irzItemsListScroll" style="display:none; flex:1; overflow-y:auto; padding:0;"></div>
+                    <div id="irzSubToolbarV5" style="display:none; padding:8px 10px; background:#f8f9fa; border-bottom:1px solid #e0e0e0; gap:8px; flex-wrap:wrap; align-items:center; font-size:12px;"></div>
+                    <div id="irzItemsListScrollV5" style="display:none; flex:1; overflow-y:auto; padding:0;"></div>
                 </div>
 
                 <div style="margin-top:12px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-                    <span id="irzFooterSummary" style="font-size:12.5px; font-weight:700; color:#555;"></span>
+                    <span id="irzFooterSummaryV5" style="font-size:12.5px; font-weight:700; color:#555;"></span>
                     <div style="display:flex; gap:8px;">
-                        <button type="button" class="btn small" style="width:auto; margin:0; padding:10px 16px; background:#eee; color:#333;" onclick="closeModal('irzPdfSyncModal')">Zamknij</button>
-                        <button type="button" id="irzPrimaryActionBtn" class="btn btn-primary small" style="display:none; width:auto; margin:0; padding:10px 20px; font-size:13.5px;" onclick="executeActiveIrzTabAction()">
+                        <button type="button" class="btn small" style="width:auto; margin:0; padding:10px 16px; background:#eee; color:#333;" onclick="closeModal('irzPdfSyncModalV5')">Zamknij</button>
+                        <button type="button" id="irzPrimaryActionBtnV5" class="btn btn-primary small" style="display:none; width:auto; margin:0; padding:10px 20px; font-size:13.5px;" onclick="executeActiveIrzTabAction()">
                             ✅ Wykonaj
                         </button>
                     </div>
@@ -8899,12 +8954,12 @@ function generateAndPrintBulkPassports() {
 
         document.body.appendChild(modal);
 
-        const fileInp = document.getElementById('irzPdfInputEl');
-        document.getElementById('irzPickFilesBtn')?.addEventListener('click', () => {
+        const fileInp = document.getElementById('irzPdfInputElV5');
+        document.getElementById('irzPickFilesBtnV5')?.addEventListener('click', () => {
             fileInp.value = '';
             fileInp.click();
         });
-        document.getElementById('irzClearFilesBtn')?.addEventListener('click', () => {
+        document.getElementById('irzClearFilesBtnV5')?.addEventListener('click', () => {
             irzLoadedFiles = [];
             rebuildIrzComparisonState();
             renderIrzModalUI();
@@ -8917,8 +8972,8 @@ function generateAndPrintBulkPassports() {
     }
 
     async function handleIrzFilesUpload(files) {
-        const statusEl = document.getElementById('irzParseStatusText');
-        const pickBtn = document.getElementById('irzPickFilesBtn');
+        const statusEl = document.getElementById('irzParseStatusTextV5');
+        const pickBtn = document.getElementById('irzPickFilesBtnV5');
         if (pickBtn) pickBtn.disabled = true;
 
         try {
@@ -8988,19 +9043,19 @@ function generateAndPrintBulkPassports() {
     };
 
     function renderIrzModalUI() {
-        const pickBtn = document.getElementById('irzPickFilesBtn');
-        const clearBtn = document.getElementById('irzClearFilesBtn');
-        const badgesArea = document.getElementById('irzFilesBadgesArea');
-        const filterWarnBox = document.getElementById('irzFilterWarningBox');
-        const holdingsSyncRow = document.getElementById('irzHoldingsSyncRow');
-        const holdingsSyncLabel = document.getElementById('irzHoldingsSyncLabel');
-        const tabsBar = document.getElementById('irzTabsBar');
-        const emptyBox = document.getElementById('irzEmptyStateBox');
-        const subToolbar = document.getElementById('irzSubToolbar');
-        const listScroll = document.getElementById('irzItemsListScroll');
-        const actionBtn = document.getElementById('irzPrimaryActionBtn');
-        const footerSummary = document.getElementById('irzFooterSummary');
-        const statusEl = document.getElementById('irzParseStatusText');
+        const pickBtn = document.getElementById('irzPickFilesBtnV5');
+        const clearBtn = document.getElementById('irzClearFilesBtnV5');
+        const badgesArea = document.getElementById('irzFilesBadgesAreaV5');
+        const filterWarnBox = document.getElementById('irzFilterWarningBoxV5');
+        const holdingsSyncRow = document.getElementById('irzHoldingsSyncRowV5');
+        const holdingsSyncLabel = document.getElementById('irzHoldingsSyncLabelV5');
+        const tabsBar = document.getElementById('irzTabsBarV5');
+        const emptyBox = document.getElementById('irzEmptyStateBoxV5');
+        const subToolbar = document.getElementById('irzSubToolbarV5');
+        const listScroll = document.getElementById('irzItemsListScrollV5');
+        const actionBtn = document.getElementById('irzPrimaryActionBtnV5');
+        const footerSummary = document.getElementById('irzFooterSummaryV5');
+        const statusEl = document.getElementById('irzParseStatusTextV5');
 
         if (irzLoadedFiles.length === 0) {
             if (pickBtn) pickBtn.innerHTML = '📂 Wybierz plik(i) PDF z IRZplus';
@@ -9076,15 +9131,15 @@ function generateAndPrintBulkPassports() {
             }
         }
 
-        document.getElementById('irzCountNew').textContent = irzNewItems.length;
-        document.getElementById('irzCountUpdate').textContent = irzUpdateItems.length;
+        document.getElementById('irzCountNewV5').textContent = irzNewItems.length;
+        document.getElementById('irzCountUpdateV5').textContent = irzUpdateItems.length;
         const defaultScopedMissingCount = irzMissingItems.filter(m => !m.isOtherHolding).length;
-        document.getElementById('irzCountMissing').textContent = defaultScopedMissingCount;
+        document.getElementById('irzCountMissingV5').textContent = defaultScopedMissingCount;
 
         const tabConfigs = [
-            { id: 'irzTabBtnNew', key: 'new', bg: '#2e7d32' },
-            { id: 'irzTabBtnUpdate', key: 'update', bg: '#1565c0' },
-            { id: 'irzTabBtnMissing', key: 'missing', bg: '#c0392b' }
+            { id: 'irzTabBtnNewV5', key: 'new', bg: '#2e7d32' },
+            { id: 'irzTabBtnUpdateV5', key: 'update', bg: '#1565c0' },
+            { id: 'irzTabBtnMissingV5', key: 'missing', bg: '#c0392b' }
         ];
         tabConfigs.forEach(tc => {
             const btn = document.getElementById(tc.id);
@@ -9104,24 +9159,24 @@ function generateAndPrintBulkPassports() {
     }
 
     function renderIrzNewTab() {
-        const subToolbar = document.getElementById('irzSubToolbar');
-        const listScroll = document.getElementById('irzItemsListScroll');
+        const subToolbar = document.getElementById('irzSubToolbarV5');
+        const listScroll = document.getElementById('irzItemsListScrollV5');
         const holdingsArr = Array.from(irzUploadedHoldings);
 
         const holdingOptions = `<option value="ALL">Wszystkie siedziby (${irzNewItems.length})</option>` +
             holdingsArr.map(h => `<option value="${esc(h)}">${esc(h)}</option>`).join('');
 
         subToolbar.innerHTML = `
-            <select id="irzNewHoldingFilter" onchange="filterIrzNewRowsUI()" style="padding:6px 8px; border:1px solid #ccc; border-radius:6px; font-size:12px; background:#fff; font-weight:700;">
+            <select id="irzNewHoldingFilterV5" onchange="filterIrzNewRowsUI()" style="padding:6px 8px; border:1px solid #ccc; border-radius:6px; font-size:12px; background:#fff; font-weight:700;">
                 ${holdingOptions}
             </select>
-            <input type="search" id="irzNewSearchInp" oninput="filterIrzNewRowsUI()" placeholder="🔍 Kolczyk..." style="padding:6px 8px; border:1px solid #ccc; border-radius:6px; font-size:12px; width:130px; background:#fff;">
+            <input type="search" id="irzNewSearchInpV5" oninput="filterIrzNewRowsUI()" placeholder="🔍 Kolczyk..." style="padding:6px 8px; border:1px solid #ccc; border-radius:6px; font-size:12px; width:130px; background:#fff;">
             <div style="display:flex; gap:4px; align-items:center;">
-                <input type="text" id="irzNewBulkLocInp" placeholder="📍 Lokalizacja dla widocznych..." style="padding:6px 8px; border:1px solid #90caf9; border-radius:6px; font-size:12px; width:165px; background:#fff;">
+                <input type="text" id="irzNewBulkLocInpV5" placeholder="📍 Lokalizacja dla widocznych..." style="padding:6px 8px; border:1px solid #90caf9; border-radius:6px; font-size:12px; width:165px; background:#fff;">
                 <button type="button" onclick="applyBulkLocToIrzNew()" style="padding:6px 9px; border-radius:6px; border:1px solid #90caf9; background:#e3f2fd; color:#0d47a1; font-weight:700; cursor:pointer; font-size:11.5px;">Ustaw</button>
             </div>
             <label style="display:flex; align-items:center; gap:5px; cursor:pointer; margin-left:auto; font-weight:700; color:#1b5e20;">
-                <input type="checkbox" id="irzApplyInferredCalvingCb" checked style="width:15px; height:15px; accent-color:#2e7d32;">
+                <input type="checkbox" id="irzApplyInferredCalvingCbV5" checked style="width:15px; height:15px; accent-color:#2e7d32;">
                 Wpisz daty wycieleń z cieląt
             </label>
             <button type="button" onclick="toggleAllIrzNewVisible(true)" style="padding:5px 8px; border-radius:6px; border:1px solid #ccc; background:#fff; cursor:pointer; font-size:11px; font-weight:700;">Zaznacz</button>
@@ -9174,9 +9229,9 @@ function generateAndPrintBulkPassports() {
     }
 
     window.filterIrzNewRowsUI = function () {
-        const hFilter = document.getElementById('irzNewHoldingFilter')?.value || 'ALL';
-        const q = (document.getElementById('irzNewSearchInp')?.value || '').toLowerCase().trim();
-        document.querySelectorAll('#irzItemsListScroll .irz-new-row').forEach(row => {
+        const hFilter = document.getElementById('irzNewHoldingFilterV5')?.value || 'ALL';
+        const q = (document.getElementById('irzNewSearchInpV5')?.value || '').toLowerCase().trim();
+        document.querySelectorAll('#irzItemsListScrollV5 .irz-new-row').forEach(row => {
             const matchH = (hFilter === 'ALL' || row.dataset.holding === hFilter);
             const matchQ = (!q || row.dataset.tag.includes(q));
             row.style.display = (matchH && matchQ) ? 'flex' : 'none';
@@ -9197,7 +9252,7 @@ function generateAndPrintBulkPassports() {
         if (irzNewItems[idx]) irzNewItems[idx].location = val.trim();
     };
     window.toggleAllIrzNewVisible = function (state) {
-        document.querySelectorAll('#irzItemsListScroll .irz-new-row').forEach(row => {
+        document.querySelectorAll('#irzItemsListScrollV5 .irz-new-row').forEach(row => {
             if (row.style.display === 'none') return;
             const idx = parseInt(row.dataset.idx, 10);
             if (irzNewItems[idx]) irzNewItems[idx].selected = state;
@@ -9207,9 +9262,9 @@ function generateAndPrintBulkPassports() {
         updateIrzActionFooter();
     };
     window.applyBulkLocToIrzNew = function () {
-        const loc = (document.getElementById('irzNewBulkLocInp')?.value || '').trim();
+        const loc = (document.getElementById('irzNewBulkLocInpV5')?.value || '').trim();
         let cnt = 0;
-        document.querySelectorAll('#irzItemsListScroll .irz-new-row').forEach(row => {
+        document.querySelectorAll('#irzItemsListScrollV5 .irz-new-row').forEach(row => {
             if (row.style.display === 'none') return;
             const idx = parseInt(row.dataset.idx, 10);
             if (irzNewItems[idx] && irzNewItems[idx].selected) {
@@ -9223,8 +9278,8 @@ function generateAndPrintBulkPassports() {
     };
 
     function renderIrzUpdateTab() {
-        const subToolbar = document.getElementById('irzSubToolbar');
-        const listScroll = document.getElementById('irzItemsListScroll');
+        const subToolbar = document.getElementById('irzSubToolbarV5');
+        const listScroll = document.getElementById('irzItemsListScrollV5');
 
         subToolbar.innerHTML = `
             <span style="color:#0d47a1; font-weight:700;">🛡️ Bezpieczna aktualizacja: nie zmienia inseminacji, cielności, zasuszeń ani lokalizacji.</span>
@@ -9258,13 +9313,13 @@ function generateAndPrintBulkPassports() {
     };
     window.toggleAllIrzUpdates = function (state) {
         irzUpdateItems.forEach(it => { it.selected = state; });
-        document.querySelectorAll('#irzItemsListScroll .irz-upd-cb').forEach(cb => { cb.checked = state; });
+        document.querySelectorAll('#irzItemsListScrollV5 .irz-upd-cb').forEach(cb => { cb.checked = state; });
         updateIrzActionFooter();
     };
 
     function renderIrzMissingTab(showOtherHoldings = false) {
-        const subToolbar = document.getElementById('irzSubToolbar');
-        const listScroll = document.getElementById('irzItemsListScroll');
+        const subToolbar = document.getElementById('irzSubToolbarV5');
+        const listScroll = document.getElementById('irzItemsListScrollV5');
 
         const hiddenOtherCount = irzMissingItems.filter(m => m.isOtherHolding).length;
         const uploadedHoldingsBadges = Array.from(irzUploadedHoldings)
@@ -9278,13 +9333,13 @@ function generateAndPrintBulkPassports() {
 
         subToolbar.innerHTML = `
             <div style="flex:1; min-width:220px; color:#333; font-weight:700; line-height:1.5;">
-                Sprawdzane siedziby z PDF: ${uploadedHoldingsBadges}
+                Wgrane siedziby stada: ${uploadedHoldingsBadges}
                 ${filterActive ? `<br><span style="color:#b7410e;">🛡️ Ochrona aktywna: odznaczono krowy z powodu filtra zawężającego w pliku PDF!</span>` : ''}
                 ${hiddenOtherCount > 0 && !showOtherHoldings ? `<br><span style="color:#d35400;">🛡️ Ukryto ${hiddenOtherCount} szt. przypisanych do innych siedzib (nie wgrano ich pliku PDF).</span>` : ''}
             </div>
             ${hiddenOtherCount > 0 ? `
                 <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-weight:700; color:#d35400;">
-                    <input type="checkbox" id="irzShowOtherHoldingsCb" ${showOtherHoldings ? 'checked' : ''} onchange="renderIrzMissingScopeToggle(this.checked)">
+                    <input type="checkbox" id="irzShowOtherHoldingsCbV5" ${showOtherHoldings ? 'checked' : ''} onchange="renderIrzMissingScopeToggle(this.checked)">
                     Pokaż z innych siedzib (${hiddenOtherCount})
                 </label>
             ` : ''}
@@ -9294,7 +9349,7 @@ function generateAndPrintBulkPassports() {
             listScroll.innerHTML = `
                 <div style="padding:35px 20px; text-align:center; color:#2e7d32; font-weight:700; line-height:1.5;">
                     ✅ Pełna zgodność stada (0 ubytków)!<br>
-                    <span style="font-weight:normal; color:#555; font-size:12.5px;">Wszystkie sztuki przypisane do wgranych siedzib znajdują się w wykazie żywego bydła IRZplus.</span>
+                    <span style="font-weight:normal; color:#555; font-size:12.5px;">Wszystkie zwierzęta z wgranych siedzib znajdują się w wykazie żywego bydła IRZplus.</span>
                 </div>
             `;
             updateIrzActionFooter();
@@ -9356,8 +9411,8 @@ function generateAndPrintBulkPassports() {
     };
 
     function updateIrzActionFooter() {
-        const btn = document.getElementById('irzPrimaryActionBtn');
-        const summary = document.getElementById('irzFooterSummary');
+        const btn = document.getElementById('irzPrimaryActionBtnV5');
+        const summary = document.getElementById('irzFooterSummaryV5');
         if (!btn || !summary) return;
 
         if (irzActiveTab === 'new') {
@@ -9385,7 +9440,7 @@ function generateAndPrintBulkPassports() {
     }
 
     async function syncDetectedHoldingsToUserProfileIfChecked() {
-        const syncCb = document.getElementById('irzSyncAccountFarmNumsCb');
+        const syncCb = document.getElementById('irzSyncAccountFarmNumsCbV5');
         if (!syncCb || !syncCb.checked || irzUploadedHoldings.size === 0 || !currentUser || !currentUser.id) return;
 
         const knownEarTagsSet = getAllKnownEarTagsSet();
@@ -9417,7 +9472,7 @@ function generateAndPrintBulkPassports() {
     }
 
     window.executeActiveIrzTabAction = async function () {
-        const btn = document.getElementById('irzPrimaryActionBtn');
+        const btn = document.getElementById('irzPrimaryActionBtnV5');
         if (!btn || !currentUser) return;
 
         const todayISO = new Date().toISOString().split('T')[0];
@@ -9426,7 +9481,7 @@ function generateAndPrintBulkPassports() {
             const toAdd = irzNewItems.filter(x => x.selected);
             if (toAdd.length === 0) return;
 
-            const applyCalvings = Boolean(document.getElementById('irzApplyInferredCalvingCb')?.checked);
+            const applyCalvings = Boolean(document.getElementById('irzApplyInferredCalvingCbV5')?.checked);
             btn.disabled = true;
             btn.textContent = '⏳ Zapisywanie...';
 
@@ -9598,15 +9653,15 @@ function generateAndPrintBulkPassports() {
     };
 
     window.openIrzPdfSyncModal = function () {
-        ensureIrzModalInjected();
+        ensureIrzModalV5();
         rebuildIrzComparisonState();
         renderIrzModalUI();
-        document.getElementById('irzPdfSyncModal').style.display = 'flex';
+        document.getElementById('irzPdfSyncModalV5').style.display = 'flex';
     };
 
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', ensureIrzModalInjected);
+        document.addEventListener('DOMContentLoaded', ensureIrzModalV5);
     } else {
-        ensureIrzModalInjected();
+        ensureIrzModalV5();
     }
 })();
