@@ -6753,3 +6753,719 @@ function printCattlePassportSheet() {
     printWin.document.close();
     printWin.focus();
 }
+// =========================================================================
+// ✅ MODUŁ ARKUSZOWEGO ZAZNACZANIA I KOPIOWANIA W SZYBKIEJ EDYCJI STADA
+// Obsługuje: całą kolumnę, cały wiersz, przeciąganie obszaru, Shift+klik i Ctrl+C
+// =========================================================================
+
+(function () {
+    const DATA_COL_MIN = 1;  // 1 = Nr Kolczyka
+    const DATA_COL_MAX = 12; // 12 = Status (0 to Lp., 13 to Usuń)
+
+    let qeSelection = null; // { r1, r2, c1, c2, mode: 'column'|'row'|'range'|'all' }
+    let qeAnchor = { row: null, col: null };
+    let isMouseDragging = false;
+    let dragMode = null; // 'cells' | 'cols' | 'rows'
+    let dragStart = { row: 0, col: 1 };
+    let dragMovedAcrossCells = false;
+    let touchRangeMode = false;
+    let touchFirstCorner = null;
+
+    function injectQeSelectionStyles() {
+        if (document.getElementById('qeSelectionStyles')) return;
+        const style = document.createElement('style');
+        style.id = 'qeSelectionStyles';
+        style.textContent = `
+            #quickEditTable thead th {
+                user-select: none;
+                -webkit-user-select: none;
+                transition: background-color 0.15s, color 0.15s;
+            }
+            #quickEditTable thead th.qe-selectable-col {
+                cursor: pointer;
+            }
+            #quickEditTable thead th.qe-selectable-col:hover {
+                background-color: #c8e6c9 !important;
+            }
+            #quickEditTable thead th.qe-col-active {
+                background-color: #2e7d32 !important;
+                color: #ffffff !important;
+            }
+            #quickEditTable tbody td:first-child {
+                cursor: pointer;
+                user-select: none;
+                -webkit-user-select: none;
+                transition: background-color 0.15s, color 0.15s;
+            }
+            #quickEditTable tbody td:first-child:hover {
+                background-color: #dceefb !important;
+                color: #0d47a1 !important;
+            }
+            #quickEditTable tbody td.qe-row-active {
+                background-color: #1565c0 !important;
+                color: #ffffff !important;
+            }
+            #quickEditTable tbody td.qe-cell-selected {
+                background-color: #dbeafe !important;
+                box-shadow: inset 0 0 0 1.5px #1976d2 !important;
+            }
+            #quickEditTable tbody td.qe-cell-selected input,
+            #quickEditTable tbody td.qe-cell-selected select {
+                background-color: transparent !important;
+            }
+            #quickEditTable tbody td.qe-corner-anchor {
+                outline: 2px dashed #d35400 !important;
+                outline-offset: -2px;
+            }
+        `;
+        document.head.appendChild(style);
+    }
+
+    function ensureQeSelectionToolbar() {
+        const modal = document.getElementById('quickEditHerdModal');
+        const table = document.getElementById('quickEditTable');
+        if (!modal || !table || document.getElementById('qeSelectionToolbar')) return;
+
+        const scrollWrap = table.parentElement;
+        const bar = document.createElement('div');
+        bar.id = 'qeSelectionToolbar';
+        bar.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; background:#eef6ff; border:1px solid #bbdefb; border-radius:8px; padding:6px 10px; margin-bottom:8px; font-size:12px;';
+        bar.innerHTML = `
+            <div id="qeSelectionInfo" style="color:#0d47a1; font-weight:700; flex:1; min-width:200px;">
+                💡 Kliknij nagłówek kolumny, nr <b>Lp.</b> wiersza lub przeciągnij myszką po komórkach, aby zaznaczyć i skopiować (Ctrl+C).
+            </div>
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                <label style="display:flex; align-items:center; gap:4px; font-size:11.5px; color:#333; cursor:pointer; margin-right:4px;" title="Dołącz nazwy kolumn w pierwszym wierszu podczas kopiowania">
+                    <input type="checkbox" id="qeCopyWithHeadersCb" style="width:15px; height:15px; cursor:pointer;">
+                    Z nagłówkami
+                </label>
+                <button type="button" id="qeTouchRangeBtn" style="padding:5px 10px; border-radius:6px; border:1px solid #90caf9; background:#fff; color:#1565c0; font-weight:700; font-size:12px; cursor:pointer;" title="Wygodne zaznaczanie prostokąta na telefonie (wskaż 2 rogi)">
+                    🎯 Zaznacz zakres
+                </button>
+                <button type="button" id="qeCopySelectionBtn" style="padding:5px 12px; border-radius:6px; border:none; background:#1976d2; color:#fff; font-weight:800; font-size:12px; cursor:pointer;">
+                    📋 Kopiuj
+                </button>
+                <button type="button" id="qeClearSelectionBtn" style="display:none; padding:5px 9px; border-radius:6px; border:1px solid #ccc; background:#fff; color:#555; font-weight:700; font-size:12px; cursor:pointer;">
+                    ✖ Odznacz
+                </button>
+            </div>
+        `;
+
+        scrollWrap.parentNode.insertBefore(bar, scrollWrap);
+
+        document.getElementById('qeCopySelectionBtn')?.addEventListener('click', () => {
+            copyActiveQeSelection(true);
+        });
+        document.getElementById('qeClearSelectionBtn')?.addEventListener('click', () => {
+            touchRangeMode = false;
+            touchFirstCorner = null;
+            updateTouchRangeBtnUI();
+            clearQeSelection(true);
+        });
+        document.getElementById('qeTouchRangeBtn')?.addEventListener('click', () => {
+            touchRangeMode = !touchRangeMode;
+            touchFirstCorner = null;
+            document.querySelectorAll('#quickEditTable .qe-corner-anchor').forEach(el => el.classList.remove('qe-corner-anchor'));
+            updateTouchRangeBtnUI();
+            updateQeToolbarText();
+        });
+    }
+
+    function updateTouchRangeBtnUI() {
+        const btn = document.getElementById('qeTouchRangeBtn');
+        if (!btn) return;
+        if (touchRangeMode) {
+            btn.style.background = '#d35400';
+            btn.style.color = '#fff';
+            btn.style.borderColor = '#a04000';
+            btn.textContent = '🎯 Tryb zakresu: WŁ.';
+        } else {
+            btn.style.background = '#fff';
+            btn.style.color = '#1565c0';
+            btn.style.borderColor = '#90caf9';
+            btn.textContent = '🎯 Zaznacz zakres';
+        }
+    }
+
+    function isQuickEditModalOpen() {
+        const m = document.getElementById('quickEditHerdModal');
+        return Boolean(m && m.style.display === 'flex');
+    }
+
+    function getVisibleQeRows() {
+        const tbody = document.getElementById('quickEditTableBody');
+        if (!tbody) return [];
+        return Array.from(tbody.querySelectorAll('tr')).filter(tr => tr.style.display !== 'none');
+    }
+
+    function getColumnHeaderTitle(colIdx) {
+        const ths = document.querySelectorAll('#quickEditTable thead th');
+        return ths[colIdx] ? ths[colIdx].textContent.trim() : `Kolumna ${colIdx}`;
+    }
+
+    function clearQeSelection(resetAnchor = false) {
+        qeSelection = null;
+        if (resetAnchor) qeAnchor = { row: null, col: null };
+
+        document.querySelectorAll('#quickEditTable .qe-cell-selected').forEach(el => el.classList.remove('qe-cell-selected'));
+        document.querySelectorAll('#quickEditTable .qe-col-active').forEach(el => el.classList.remove('qe-col-active'));
+        document.querySelectorAll('#quickEditTable .qe-row-active').forEach(el => el.classList.remove('qe-row-active'));
+        document.querySelectorAll('#quickEditTable .qe-corner-anchor').forEach(el => el.classList.remove('qe-corner-anchor'));
+
+        updateQeToolbarText();
+    }
+
+    function setQeSelection(r1, r2, c1, c2, mode = 'range') {
+        const visRows = getVisibleQeRows();
+        if (visRows.length === 0) {
+            clearQeSelection(false);
+            return;
+        }
+
+        const minR = Math.max(0, Math.min(r1, r2));
+        const maxR = Math.min(visRows.length - 1, Math.max(r1, r2));
+        const minC = Math.max(DATA_COL_MIN, Math.min(c1, c2));
+        const maxC = Math.min(DATA_COL_MAX, Math.max(c1, c2));
+
+        qeSelection = { r1: minR, r2: maxR, c1: minC, c2: maxC, mode };
+
+        document.querySelectorAll('#quickEditTable .qe-cell-selected').forEach(el => el.classList.remove('qe-cell-selected'));
+        document.querySelectorAll('#quickEditTable .qe-col-active').forEach(el => el.classList.remove('qe-col-active'));
+        document.querySelectorAll('#quickEditTable .qe-row-active').forEach(el => el.classList.remove('qe-row-active'));
+
+        const ths = document.querySelectorAll('#quickEditTable thead th');
+        if (mode === 'column' || mode === 'all') {
+            for (let c = minC; c <= maxC; c++) {
+                if (ths[c]) ths[c].classList.add('qe-col-active');
+            }
+        }
+        if (mode === 'all' && ths[0]) {
+            ths[0].classList.add('qe-col-active');
+        }
+
+        for (let r = minR; r <= maxR; r++) {
+            const tr = visRows[r];
+            if (!tr) continue;
+            if ((mode === 'row' || mode === 'all') && tr.children[0]) {
+                tr.children[0].classList.add('qe-row-active');
+            }
+            for (let c = minC; c <= maxC; c++) {
+                const td = tr.children[c];
+                if (td) td.classList.add('qe-cell-selected');
+            }
+        }
+
+        updateQeToolbarText();
+    }
+
+    function updateQeToolbarText() {
+        const infoEl = document.getElementById('qeSelectionInfo');
+        const clearBtn = document.getElementById('qeClearSelectionBtn');
+        if (!infoEl) return;
+
+        if (touchRangeMode && !touchFirstCorner && !qeSelection) {
+            infoEl.innerHTML = '🎯 <b>Tryb zakresu:</b> dotknij pierwszą komórkę (początek), a następnie drugą (koniec obszaru).';
+            if (clearBtn) clearBtn.style.display = 'inline-block';
+            return;
+        }
+        if (touchRangeMode && touchFirstCorner) {
+            infoEl.innerHTML = '🎯 <b>Wybrano początek!</b> Teraz dotknij komórkę końcową, aby zamknąć zaznaczenie.';
+            if (clearBtn) clearBtn.style.display = 'inline-block';
+            return;
+        }
+
+        if (!qeSelection) {
+            infoEl.innerHTML = '💡 Kliknij nagłówek kolumny, nr <b>Lp.</b> wiersza lub przeciągnij myszką po komórkach, aby zaznaczyć i skopiować (Ctrl+C).';
+            if (clearBtn) clearBtn.style.display = 'none';
+            return;
+        }
+
+        if (clearBtn) clearBtn.style.display = 'inline-block';
+        const rowsCnt = qeSelection.r2 - qeSelection.r1 + 1;
+        const colsCnt = qeSelection.c2 - qeSelection.c1 + 1;
+
+        if (qeSelection.mode === 'column' && colsCnt === 1) {
+            infoEl.innerHTML = `✅ Zaznaczono kolumnę: <b>${escHtmlSafe(getColumnHeaderTitle(qeSelection.c1))}</b> (${rowsCnt} wierszy)`;
+        } else if (qeSelection.mode === 'column') {
+            infoEl.innerHTML = `✅ Zaznaczono <b>${colsCnt} kolumny</b> (${rowsCnt} wierszy)`;
+        } else if (qeSelection.mode === 'row' && rowsCnt === 1) {
+            infoEl.innerHTML = `✅ Zaznaczono <b>1 cały wiersz</b> (${colsCnt} kolumn)`;
+        } else if (qeSelection.mode === 'row') {
+            infoEl.innerHTML = `✅ Zaznaczono <b>${rowsCnt} całe wiersze</b> (${colsCnt} kolumn)`;
+        } else if (qeSelection.mode === 'all') {
+            infoEl.innerHTML = `✅ Zaznaczono <b>całą tabelę</b> (${rowsCnt} wierszy × ${colsCnt} kolumn)`;
+        } else {
+            infoEl.innerHTML = `✅ Zaznaczony obszar: <b>${rowsCnt} wierszy × ${colsCnt} kol.</b> (${rowsCnt * colsCnt} komórek)`;
+        }
+    }
+
+    function extractCellTextForCopy(td) {
+        if (!td) return '';
+        const inp = td.querySelector('input');
+        if (inp) return inp.disabled ? '' : String(inp.value || '').trim();
+
+        const sel = td.querySelector('select');
+        if (sel) {
+            if (sel.disabled && !sel.classList.contains('qe-status')) return '';
+            if (sel.classList.contains('qe-status')) {
+                const map = { empty: 'Pusta', usg: 'Do USG', pregnant: 'Cielna', dried: 'Zasuszona', byk: 'Byk' };
+                return map[sel.value] || '';
+            }
+            if (sel.classList.contains('qe-type')) {
+                const map = { krowa: 'Krowa', jalowka: 'Jałówka', byk: 'Byk' };
+                return map[sel.value] || sel.value;
+            }
+            if (sel.classList.contains('qe-spec')) {
+                const map = { mleko: 'Mleko', opas: 'Opas' };
+                return map[sel.value] || sel.value;
+            }
+            return sel.value || '';
+        }
+        return String(td.textContent || '').trim();
+    }
+
+    function buildClipboardStringFromSelection() {
+        const visRows = getVisibleQeRows();
+        const includeHeaders = Boolean(document.getElementById('qeCopyWithHeadersCb')?.checked);
+
+        // Jeśli nie ma wielokomórkowego zaznaczenia, spróbuj pobrać aktywnie klikniętą komórkę
+        if (!qeSelection) {
+            const activeTd = document.activeElement?.closest?.('#quickEditTableBody td');
+            if (!activeTd) return null;
+            const tr = activeTd.parentElement;
+            const colIdx = Array.from(tr.children).indexOf(activeTd);
+            if (colIdx < DATA_COL_MIN || colIdx > DATA_COL_MAX) return null;
+            return {
+                text: extractCellTextForCopy(activeTd),
+                rowsCount: 1,
+                colsCount: 1
+            };
+        }
+
+        const lines = [];
+        if (includeHeaders) {
+            const hdrCols = [];
+            for (let c = qeSelection.c1; c <= qeSelection.c2; c++) {
+                hdrCols.push(getColumnHeaderTitle(c));
+            }
+            lines.push(hdrCols.join('\t'));
+        }
+
+        let exportedRows = 0;
+        for (let r = qeSelection.r1; r <= qeSelection.r2; r++) {
+            const tr = visRows[r];
+            if (!tr || tr.dataset.markedDelete === '1') continue;
+            const rowVals = [];
+            for (let c = qeSelection.c1; c <= qeSelection.c2; c++) {
+                rowVals.push(extractCellTextForCopy(tr.children[c]));
+            }
+            lines.push(rowVals.join('\t'));
+            exportedRows++;
+        }
+
+        return {
+            text: lines.join('\r\n'),
+            rowsCount: exportedRows,
+            colsCount: qeSelection.c2 - qeSelection.c1 + 1
+        };
+    }
+
+    async function writeTextToSystemClipboard(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            try {
+                await navigator.clipboard.writeText(text);
+                return true;
+            } catch (_) {}
+        }
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.cssText = 'position:fixed; top:-9999px; left:-9999px; opacity:0;';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (_) {}
+        document.body.removeChild(ta);
+        return ok;
+    }
+
+    async function copyActiveQeSelection(fromButton = false) {
+        const payload = buildClipboardStringFromSelection();
+        if (!payload || (!payload.text && payload.rowsCount === 0)) {
+            if (fromButton) alert('Najpierw zaznacz kolumnę (klikając jej nagłówek), wiersz (klikając Lp.) lub przeciągnij po komórkach.');
+            return;
+        }
+        await writeTextToSystemClipboard(payload.text);
+        if (typeof showToast === 'function') {
+            showToast(`📋 Skopiowano (${payload.rowsCount} wierszy × ${payload.colsCount} kol.)!`, 'success');
+        }
+    }
+
+    function applySmartValueToQeCell(td, rawVal) {
+        if (!td) return;
+        const ctrl = td.querySelector('input, select');
+        if (!ctrl || ctrl.disabled) return;
+        const v = String(rawVal ?? '').trim();
+
+        if (ctrl.tagName === 'INPUT') {
+            ctrl.value = v;
+            if (ctrl.classList.contains('qe-insem') && typeof handleQuickEditInsemInput === 'function') {
+                handleQuickEditInsemInput(ctrl);
+            }
+            return;
+        }
+
+        const low = v.toLowerCase();
+        if (ctrl.classList.contains('qe-type')) {
+            if (low.includes('jał') || low.includes('jal')) ctrl.value = 'jalowka';
+            else if (low.includes('byk')) ctrl.value = 'byk';
+            else if (low.includes('krow')) ctrl.value = 'krowa';
+            if (typeof handleQuickEditRowTypeChange === 'function') handleQuickEditRowTypeChange(ctrl);
+        } else if (ctrl.classList.contains('qe-spec')) {
+            if (low.includes('opas')) ctrl.value = 'opas';
+            else if (low.includes('mlek')) ctrl.value = 'mleko';
+        } else if (ctrl.classList.contains('qe-status')) {
+            if (low.includes('zasusz') || low === 'dried') ctrl.value = 'dried';
+            else if (low.includes('cieln') || low === 'pregnant') ctrl.value = 'pregnant';
+            else if (low.includes('usg') || low.includes('zaciel')) ctrl.value = 'usg';
+            else if (low.includes('byk')) ctrl.value = 'byk';
+            else if (low.includes('pust') || low === 'empty') ctrl.value = 'empty';
+        }
+    }
+
+    function decorateQuickEditHeaders() {
+        const ths = document.querySelectorAll('#quickEditTable thead th');
+        ths.forEach((th, idx) => {
+            if (idx === 0) {
+                th.classList.add('qe-selectable-col');
+                th.title = 'Kliknij, aby zaznaczyć całą tabelę';
+            } else if (idx >= DATA_COL_MIN && idx <= DATA_COL_MAX) {
+                th.classList.add('qe-selectable-col');
+                th.title = 'Kliknij, aby zaznaczyć całą kolumnę (Shift+klik lub przeciągnij = kilka kolumn)';
+            }
+        });
+    }
+
+    function initQuickEditSelectionSystem() {
+        injectQeSelectionStyles();
+        const table = document.getElementById('quickEditTable');
+        if (!table || table.dataset.qeSelectionBound === '1') return;
+        table.dataset.qeSelectionBound = '1';
+
+        const thead = table.querySelector('thead');
+        const tbody = document.getElementById('quickEditTableBody');
+
+        // 1. Kliknięcie i przeciąganie po nagłówkach kolumn (cała kolumna / cała tabela)
+        thead?.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return;
+            const th = e.target.closest('th');
+            if (!th) return;
+            const colIdx = Array.from(th.parentElement.children).indexOf(th);
+            const visRows = getVisibleQeRows();
+            if (visRows.length === 0) return;
+
+            if (colIdx === 0) {
+                e.preventDefault();
+                document.activeElement?.blur?.();
+                qeAnchor = { row: 0, col: DATA_COL_MIN };
+                setQeSelection(0, visRows.length - 1, DATA_COL_MIN, DATA_COL_MAX, 'all');
+                return;
+            }
+
+            if (colIdx >= DATA_COL_MIN && colIdx <= DATA_COL_MAX) {
+                e.preventDefault();
+                document.activeElement?.blur?.();
+                window.getSelection()?.removeAllRanges?.();
+
+                if (e.shiftKey && qeAnchor.col !== null) {
+                    setQeSelection(0, visRows.length - 1, qeAnchor.col, colIdx, 'column');
+                } else {
+                    qeAnchor = { row: 0, col: colIdx };
+                    setQeSelection(0, visRows.length - 1, colIdx, colIdx, 'column');
+                    isMouseDragging = true;
+                    dragMode = 'cols';
+                    dragStart = { row: 0, col: colIdx };
+                }
+            }
+        });
+
+        // 2. Kliknięcie w kolumnę Lp. (cały wiersz) oraz przeciąganie po komórkach danych
+        tbody?.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return;
+            const td = e.target.closest('td');
+            const tr = e.target.closest('tr');
+            if (!td || !tr) return;
+
+            const visRows = getVisibleQeRows();
+            const rowIdx = visRows.indexOf(tr);
+            const colIdx = Array.from(tr.children).indexOf(td);
+            if (rowIdx === -1) return;
+
+            // Kolumna 0 (Lp.) -> zaznaczenie całego wiersza
+            if (colIdx === 0) {
+                e.preventDefault();
+                document.activeElement?.blur?.();
+                window.getSelection()?.removeAllRanges?.();
+
+                if (e.shiftKey && qeAnchor.row !== null) {
+                    setQeSelection(qeAnchor.row, rowIdx, DATA_COL_MIN, DATA_COL_MAX, 'row');
+                } else {
+                    qeAnchor = { row: rowIdx, col: DATA_COL_MIN };
+                    setQeSelection(rowIdx, rowIdx, DATA_COL_MIN, DATA_COL_MAX, 'row');
+                    isMouseDragging = true;
+                    dragMode = 'rows';
+                    dragStart = { row: rowIdx, col: DATA_COL_MIN };
+                }
+                return;
+            }
+
+            if (colIdx < DATA_COL_MIN || colIdx > DATA_COL_MAX) return;
+
+            // Tryb dotykowy 2-kliknięć ("🎯 Zaznacz zakres")
+            if (touchRangeMode) {
+                e.preventDefault();
+                document.activeElement?.blur?.();
+                if (!touchFirstCorner) {
+                    clearQeSelection(false);
+                    touchFirstCorner = { row: rowIdx, col: colIdx };
+                    td.classList.add('qe-corner-anchor');
+                    updateQeToolbarText();
+                } else {
+                    document.querySelectorAll('#quickEditTable .qe-corner-anchor').forEach(el => el.classList.remove('qe-corner-anchor'));
+                    setQeSelection(touchFirstCorner.row, rowIdx, touchFirstCorner.col, colIdx, 'range');
+                    touchFirstCorner = null;
+                    touchRangeMode = false;
+                    updateTouchRangeBtnUI();
+                    updateQeToolbarText();
+                }
+                return;
+            }
+
+            // Shift + klik na komórce danych -> prostokąt od kotwicy do klikniętej komórki
+            if (e.shiftKey && qeAnchor.row !== null && qeAnchor.col !== null) {
+                e.preventDefault();
+                document.activeElement?.blur?.();
+                window.getSelection()?.removeAllRanges?.();
+                setQeSelection(qeAnchor.row, rowIdx, qeAnchor.col, colIdx, 'range');
+                return;
+            }
+
+            // Zwykłe kliknięcie: zapamiętaj kotwicę; jeśli ruszy myszką na sąsiednią komórkę -> zaznacz obszar
+            clearQeSelection(false);
+            qeAnchor = { row: rowIdx, col: colIdx };
+            isMouseDragging = true;
+            dragMode = 'cells';
+            dragStart = { row: rowIdx, col: colIdx };
+            dragMovedAcrossCells = false;
+        });
+
+        // 3. Aktualizacja zaznaczenia podczas przeciągania myszką
+        document.addEventListener('mousemove', (e) => {
+            if (!isMouseDragging || !isQuickEditModalOpen()) return;
+            if ((e.buttons & 1) === 0) {
+                isMouseDragging = false;
+                dragMode = null;
+                return;
+            }
+
+            const visRows = getVisibleQeRows();
+            if (visRows.length === 0) return;
+
+            if (dragMode === 'cols') {
+                const th = e.target.closest('#quickEditTable thead th');
+                if (!th) return;
+                const cIdx = Array.from(th.parentElement.children).indexOf(th);
+                if (cIdx >= DATA_COL_MIN && cIdx <= DATA_COL_MAX) {
+                    setQeSelection(0, visRows.length - 1, dragStart.col, cIdx, 'column');
+                }
+                return;
+            }
+
+            const tr = e.target.closest('#quickEditTableBody tr');
+            if (!tr) return;
+            const rIdx = visRows.indexOf(tr);
+            if (rIdx === -1) return;
+
+            if (dragMode === 'rows') {
+                setQeSelection(dragStart.row, rIdx, DATA_COL_MIN, DATA_COL_MAX, 'row');
+                return;
+            }
+
+            if (dragMode === 'cells') {
+                const td = e.target.closest('#quickEditTableBody td');
+                if (!td) return;
+                const rawCol = Array.from(tr.children).indexOf(td);
+                const cIdx = Math.max(DATA_COL_MIN, Math.min(DATA_COL_MAX, rawCol));
+
+                if (!dragMovedAcrossCells && (rIdx !== dragStart.row || cIdx !== dragStart.col)) {
+                    dragMovedAcrossCells = true;
+                    document.activeElement?.blur?.();
+                    window.getSelection()?.removeAllRanges?.();
+                }
+
+                if (dragMovedAcrossCells) {
+                    e.preventDefault();
+                    setQeSelection(dragStart.row, rIdx, dragStart.col, cIdx, 'range');
+                }
+            }
+        });
+
+        document.addEventListener('mouseup', () => {
+            isMouseDragging = false;
+            dragMode = null;
+        });
+
+        // 4. Obsługa skrótów klawiszowych: Ctrl+C, Ctrl+A oraz Escape
+        document.addEventListener('copy', (e) => {
+            if (!isQuickEditModalOpen()) return;
+
+            // Jeśli nie ma zaznaczonego obszaru, a użytkownik zaznaczył fragment tekstu wewnątrz jednego pola <input>, zostaw natywne kopiowanie
+            if (!qeSelection) {
+                const act = document.activeElement;
+                if (act && act.tagName === 'INPUT' && act.selectionStart !== act.selectionEnd) {
+                    return;
+                }
+                if (!act || !act.closest('#quickEditTableBody')) return;
+            }
+
+            const payload = buildClipboardStringFromSelection();
+            if (!payload) return;
+
+            e.clipboardData.setData('text/plain', payload.text);
+            e.preventDefault();
+            if (typeof showToast === 'function') {
+                showToast(`📋 Skopiowano (${payload.rowsCount} wierszy × ${payload.colsCount} kol.)!`, 'success');
+            }
+        });
+
+        document.addEventListener('keydown', (e) => {
+            if (!isQuickEditModalOpen()) return;
+
+            if (e.key === 'Escape' && (qeSelection || touchRangeMode)) {
+                touchRangeMode = false;
+                touchFirstCorner = null;
+                updateTouchRangeBtnUI();
+                clearQeSelection(true);
+                return;
+            }
+
+            // Ctrl+A zaznacza całą tabelę (gdy nie edytujemy tekstu wewnątrz konkretnego pola lub gdy już mamy zaznaczony obszar)
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+                const act = document.activeElement;
+                const isTypingInSearch = act && (act.id === 'qeSearchInput' || act.id === 'qeBulkHerdInput');
+                if (isTypingInSearch) return;
+
+                if (qeSelection || !act || act.tagName !== 'INPUT') {
+                    const visRows = getVisibleQeRows();
+                    if (visRows.length > 0) {
+                        e.preventDefault();
+                        act?.blur?.();
+                        setQeSelection(0, visRows.length - 1, DATA_COL_MIN, DATA_COL_MAX, 'all');
+                    }
+                }
+            }
+        });
+
+        // 5. Ulepszone wklejanie (Ctrl+V) na zaznaczoną kolumnę, wiersz lub zakres
+        document.addEventListener('paste', (e) => {
+            if (!isQuickEditModalOpen()) return;
+            const act = document.activeElement;
+            if (act && (act.id === 'qeSearchInput' || act.id === 'qeBulkHerdInput')) return;
+
+            const inTableCtrl = act && act.closest('#quickEditTableBody') && (act.tagName === 'INPUT' || act.tagName === 'SELECT');
+            if (!qeSelection && !inTableCtrl) return;
+
+            const pasted = (e.clipboardData || window.clipboardData)?.getData('Text') || '';
+            if (!pasted) return;
+
+            // Pojedyncze wklejenie tekstu do aktywnego inputa (bez tabulatorów/nowych linii i bez zaznaczonego bloku) zostawiamy przeglądarce
+            if (!qeSelection && inTableCtrl && act.tagName === 'INPUT' && !pasted.includes('\t') && !pasted.includes('\n')) {
+                return;
+            }
+
+            e.preventDefault();
+            e.stopImmediatePropagation();
+
+            let lines = pasted.split(/\r?\n/);
+            if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+            if (lines.length === 0) return;
+
+            let visRows = getVisibleQeRows();
+            let startR = 0, startC = DATA_COL_MIN;
+
+            if (qeSelection) {
+                startR = qeSelection.r1;
+                startC = qeSelection.c1;
+
+                // Jeśli skopiowano 1 wartość i wklejamy ją na zaznaczony wielokomórkowy obszar -> wypełnij cały zaznaczony obszar!
+                const firstCols = lines[0].split('\t');
+                if (lines.length === 1 && firstCols.length === 1 && (qeSelection.r2 > qeSelection.r1 || qeSelection.c2 > qeSelection.c1)) {
+                    for (let r = qeSelection.r1; r <= qeSelection.r2; r++) {
+                        const rowEl = visRows[r];
+                        if (!rowEl || rowEl.dataset.markedDelete === '1') continue;
+                        for (let c = qeSelection.c1; c <= qeSelection.c2; c++) {
+                            applySmartValueToQeCell(rowEl.children[c], firstCols[0]);
+                        }
+                    }
+                    if (typeof showToast === 'function') showToast('📋 Wklejono wartość w zaznaczony obszar!', 'success');
+                    return;
+                }
+            } else if (inTableCtrl) {
+                const td = act.closest('td');
+                const tr = act.closest('tr');
+                startR = visRows.indexOf(tr);
+                startC = Array.from(tr.children).indexOf(td);
+            }
+
+            if (startR < 0 || startC < DATA_COL_MIN) return;
+
+            lines.forEach((line, rOffset) => {
+                while (startR + rOffset >= visRows.length) {
+                    if (typeof addNewRowInQuickEdit === 'function') addNewRowInQuickEdit();
+                    visRows = getVisibleQeRows();
+                }
+                const targetRow = visRows[startR + rOffset];
+                if (!targetRow || targetRow.dataset.markedDelete === '1') return;
+                const cols = line.split('\t');
+                cols.forEach((val, cOffset) => {
+                    const cIdx = startC + cOffset;
+                    if (cIdx > DATA_COL_MAX) return;
+                    applySmartValueToQeCell(targetRow.children[cIdx], val);
+                });
+            });
+
+            if (typeof showToast === 'function') showToast('📋 Wklejono dane do tabeli!', 'success');
+        }, true);
+    }
+
+    // Podpięcie pod otwieranie i filtrowanie modala Szybkiej Edycji
+    if (typeof openQuickEditHerdModal === 'function') {
+        const _prevOpenQe = openQuickEditHerdModal;
+        openQuickEditHerdModal = function () {
+            const res = _prevOpenQe.apply(this, arguments);
+            ensureQeSelectionToolbar();
+            initQuickEditSelectionSystem();
+            decorateQuickEditHeaders();
+            touchRangeMode = false;
+            touchFirstCorner = null;
+            updateTouchRangeBtnUI();
+            clearQeSelection(true);
+            return res;
+        };
+    }
+
+    if (typeof filterQuickEditTable === 'function') {
+        const _prevFilterQe = filterQuickEditTable;
+        filterQuickEditTable = function () {
+            const res = _prevFilterQe.apply(this, arguments);
+            clearQeSelection(true);
+            return res;
+        };
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initQuickEditSelectionSystem);
+    } else {
+        initQuickEditSelectionSystem();
+    }
+})();
