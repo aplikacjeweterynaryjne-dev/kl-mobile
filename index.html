@@ -6165,9 +6165,13 @@ function generateRows() {
                     nrCell.textContent = nr;
                     iloscCell.innerHTML = `<input class="small-input" type="number" placeholder="ilość"> ${dawka||''}`;
                     
-                    const smartInput = karCell.querySelector('input.karencja-input');
-                    if (smartInput) smartInput.value = kar;
-                    else karCell.textContent = kar;
+                    if (row.dataset.group === 'left' && typeof applyProductKarencjaToLeftRow === 'function') {
+                        applyProductKarencjaToLeftRow(row, kar);
+                    } else {
+                        const smartInput = karCell.querySelector('.karencja-input');
+                        if (smartInput) smartInput.value = kar;
+                        else karCell.textContent = kar;
+                    }
 
                     if (typeof validateCardStock === 'function') validateCardStock();
                     checkAndAddRow(row); 
@@ -39232,8 +39236,10 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 </script>
     <script>
+<script>
 // =========================================================================
-// ✅ EDYCJA ZAKRESU DAT I DAWKI W ZALECENIACH (TABELA + FORMULARZ)
+// ✅ EDYCJA ZAKRESU DAT I DAWKI W ZALECENIACH (TABELA + FORMULARZ) — v2
+// Zachowuje wpisaną treść, daty i guzik 📅 przy wyborze lub zmianie produktu
 // =========================================================================
 (function () {
     function plDateToIso(str) {
@@ -39250,7 +39256,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return m ? `${m[3]}.${m[2]}.${m[1]}` : String(iso).trim();
     }
 
-    // Rozdziela bazową karencję leku od dopisanego zalecenia "Stosować od ... do ... po ..."
+    // Rozdziela część opisową od wygenerowanego zdania "Stosować od ... do ... po ..."
     window.parseRecommendationFromText = function (rawText) {
         const text = String(rawText || '').trim();
         const regex = /(?:^|\s+)Stosować\s+od\s+(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}|\.{3})\s+do\s+(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}|\.{3})(?:\s+po\s+([\s\S]+))?$/i;
@@ -39299,6 +39305,26 @@ document.addEventListener('DOMContentLoaded', () => {
         return [cleanBase, sentence].filter(Boolean).join(' ');
     };
 
+    // Łączy nową karencję wybranego leku z wcześniejszymi uwagami i zakresem dat użytkownika
+    function mergeKarencjaWithUserNotes(existingText, oldBaseKar, newBaseKar, savedState) {
+        const parsed = parseRecommendationFromText(existingText);
+        let customNotes = parsed.baseText;
+
+        const prevBase = String(oldBaseKar || '').trim();
+        if (prevBase && customNotes.startsWith(prevBase)) {
+            customNotes = customNotes.slice(prevBase.length).trim();
+        }
+
+        const nextBase = String(newBaseKar || '').trim();
+        const combinedBase = [nextBase, customNotes].filter(Boolean).join(' ');
+
+        const sIso = (savedState && savedState.startIso) || parsed.startIso || '';
+        const eIso = (savedState && savedState.endIso) || parsed.endIso || '';
+        const dStr = (savedState && savedState.dose) || parsed.dose || '';
+
+        return buildRecommendationText(combinedBase, sIso, eIso, dStr);
+    }
+
     window.getRowDosageState = function (row) {
         if (!row) return { startIso: '', endIso: '', dose: '', baseText: '' };
         const cell = row.cells[7];
@@ -39306,21 +39332,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const currentText = inp ? inp.value : (cell ? cell.textContent.replace('📅', '').trim() : '');
         const parsed = parseRecommendationFromText(currentText);
 
-        // Jeśli w komórce jest wygenerowane zalecenie, zwróć zapisane lub sparsowane wartości
-        if (parsed.hasRecommendation) {
-            return {
-                startIso: parsed.startIso || row.dataset.dosageStart || '',
-                endIso: parsed.endIso || row.dataset.dosageEnd || '',
-                dose: parsed.dose || row.dataset.dosageDose || '',
-                baseText: parsed.baseText
-            };
-        }
-
-        // Gdy zmieniono lek na nowy (brak zdania "Stosować od..."), wyczyść poprzedni stan
-        delete row.dataset.dosageStart;
-        delete row.dataset.dosageEnd;
-        delete row.dataset.dosageDose;
-        return { startIso: '', endIso: '', dose: '', baseText: parsed.baseText };
+        return {
+            startIso: parsed.startIso || row.dataset.dosageStart || '',
+            endIso: parsed.endIso || row.dataset.dosageEnd || '',
+            dose: parsed.dose || row.dataset.dosageDose || '',
+            baseText: parsed.baseText
+        };
     };
 
     window.setRowDosageState = function (row, startIso, endIso, dose) {
@@ -39330,9 +39347,34 @@ document.addEventListener('DOMContentLoaded', () => {
         row.dataset.dosageDose = dose || '';
     };
 
-    // Wspólny popup dla komórki w tabeli ("Produkty pozostawione")
+    // Bezpieczna aktualizacja karencji w wierszu "Produkty pozostawione" po wyborze produktu
+    window.applyProductKarencjaToLeftRow = function (row, newKar) {
+        if (!row || !row.cells[7]) return;
+        const cell = row.cells[7];
+
+        if (!cell.querySelector('.karencja-input') || !cell.querySelector('.cal-icon')) {
+            window.createSmartDosageCell(cell, row);
+        }
+
+        const textarea = cell.querySelector('.karencja-input');
+        const currentVal = textarea ? textarea.value : '';
+        const state = getRowDosageState(row);
+        const oldBase = row.dataset.baseKarencja || '';
+
+        const finalVal = mergeKarencjaWithUserNotes(currentVal, oldBase, newKar, state);
+        row.dataset.baseKarencja = String(newKar || '').trim();
+
+        if (textarea) {
+            textarea.value = finalVal;
+            textarea.style.height = 'auto';
+            textarea.style.height = Math.max(24, textarea.scrollHeight) + 'px';
+        }
+        cell.dataset.printValue = finalVal;
+    };
+
+    // Wspólny popup edycji dat i dawki dla komórki w tabeli
     let sharedTablePopupOverlay = null;
-    let activePopupContext = null; // { cell, row, textarea }
+    let activePopupContext = null;
 
     function ensureSharedTableDatePopup() {
         if (sharedTablePopupOverlay) return sharedTablePopupOverlay;
@@ -39355,7 +39397,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <input type="text" id="tblPopupDose" placeholder="np. 25 ml co 24h">
                 </div>
                 <div style="display:flex; gap:8px; justify-content:space-between; margin-top:6px; flex-wrap:wrap;">
-                    <button type="button" id="tblPopupClearBtn" class="btn warn small" style="font-size:13px;">Wyczyść</button>
+                    <button type="button" id="tblPopupClearBtn" class="btn warn small" style="font-size:13px;">Wyczyść daty</button>
                     <div style="display:flex; gap:8px; margin-left:auto;">
                         <button type="button" id="tblPopupCancelBtn" class="btn ghost small" style="font-size:14px;">Anuluj</button>
                         <button type="button" id="tblPopupApplyBtn" class="btn primary small" style="font-size:14px;">Zastosuj</button>
@@ -39377,14 +39419,13 @@ document.addEventListener('DOMContentLoaded', () => {
         overlay.querySelector('#tblPopupClearBtn').addEventListener('click', () => {
             if (!activePopupContext) return;
             const { cell, row, textarea } = activePopupContext;
-            const currentVal = textarea.value;
-            const cleaned = parseRecommendationFromText(currentVal).baseText;
+            const cleaned = parseRecommendationFromText(textarea.value).baseText;
 
             setRowDosageState(row, '', '', '');
             textarea.value = cleaned;
             cell.dataset.printValue = cleaned;
             textarea.style.height = 'auto';
-            textarea.style.height = textarea.scrollHeight + 'px';
+            textarea.style.height = Math.max(24, textarea.scrollHeight) + 'px';
             overlay.style.display = 'none';
         });
 
@@ -39402,7 +39443,7 @@ document.addEventListener('DOMContentLoaded', () => {
             cell.dataset.printValue = updatedText;
             row.classList.remove('empty-row');
             textarea.style.height = 'auto';
-            textarea.style.height = textarea.scrollHeight + 'px';
+            textarea.style.height = Math.max(24, textarea.scrollHeight) + 'px';
 
             overlay.style.display = 'none';
         });
@@ -39411,7 +39452,6 @@ document.addEventListener('DOMContentLoaded', () => {
         return overlay;
     }
 
-    // Nadpisanie funkcji tworzącej inteligentną komórkę w tabeli (z zapamiętywaniem danych przy ponownym kliknięciu 📅)
     window.createSmartDosageCell = function (cell, row) {
         const existingVal = cell.querySelector('.karencja-input')?.value || cell.textContent.replace('📅', '').trim();
         cell.innerHTML = '';
@@ -39423,7 +39463,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const textarea = document.createElement('textarea');
         textarea.className = 'karencja-input';
         textarea.rows = 1;
-        textarea.placeholder = 'Karencja / kliknij 📅';
+        textarea.placeholder = 'Wpisz zalecenia lub kliknij 📅';
         textarea.style.resize = 'none';
         textarea.style.overflow = 'hidden';
         textarea.value = existingVal;
@@ -39431,7 +39471,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const autoResize = () => {
             textarea.style.height = 'auto';
-            textarea.style.height = Math.max(22, textarea.scrollHeight) + 'px';
+            textarea.style.height = Math.max(24, textarea.scrollHeight) + 'px';
         };
 
         textarea.addEventListener('input', () => {
@@ -39444,8 +39484,8 @@ document.addEventListener('DOMContentLoaded', () => {
         calBtn.type = 'button';
         calBtn.className = 'cal-icon';
         calBtn.textContent = '📅';
-        calBtn.title = 'Generuj / edytuj zakres dat i dawkę';
-        calBtn.style.cssText = 'border:1px solid #ccc; background:#f4f8f4; border-radius:4px; padding:2px 5px; cursor:pointer; flex-shrink:0; font-size:13px;';
+        calBtn.title = 'Wybierz zakres dat i dawkę';
+        calBtn.style.cssText = 'border:1px solid #ccc; background:#f4f8f4; border-radius:4px; padding:3px 6px; cursor:pointer; flex-shrink:0; font-size:14px;';
 
         calBtn.addEventListener('click', (e) => {
             e.preventDefault();
@@ -39468,7 +39508,7 @@ document.addEventListener('DOMContentLoaded', () => {
         setTimeout(autoResize, 0);
     };
 
-    // Obsługa edycji generatora dat i dawki wewnątrz formularza (#formDosageDates) bez duplikowania tekstu
+    // Obsługa pól Od / Do / Dawka wewnątrz formularza (#formDosageDates)
     function handleFormDosageLiveUpdate(e) {
         e.stopImmediatePropagation();
 
@@ -39495,6 +39535,80 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    // Ochrona przed nadpisaniem zaleceń w formularzu przy wyborze produktu w #formLek
+    function bindFormProductPreservation() {
+        const formLekEl = document.getElementById('formLek');
+        if (!formLekEl || formLekEl.dataset.preserveKarBound === '1') return;
+        formLekEl.dataset.preserveKarBound = '1';
+
+        let snapshotBeforeProductChange = null;
+
+        formLekEl.addEventListener('input', () => {
+            const karEl = document.getElementById('formKarencja');
+            const selEl = document.getElementById('formRowSelect');
+            const idx = selEl ? parseInt(selEl.value, 10) : -1;
+            const logical = typeof rowsEditable === 'function' ? rowsEditable() : [];
+            const row = logical[idx];
+
+            snapshotBeforeProductChange = {
+                karText: karEl ? karEl.value : '',
+                oldBase: row ? (row.dataset.baseKarencja || '') : '',
+                startIso: document.getElementById('formDosageDateStart')?.value || (row?.dataset.dosageStart || ''),
+                endIso: document.getElementById('formDosageDateEnd')?.value || (row?.dataset.dosageEnd || ''),
+                dose: document.getElementById('formDosageDose')?.value || (row?.dataset.dosageDose || '')
+            };
+        }, true);
+
+        formLekEl.addEventListener('input', function () {
+            const n = this.value;
+            const karEl = document.getElementById('formKarencja');
+            const selEl = document.getElementById('formRowSelect');
+            const idx = selEl ? parseInt(selEl.value, 10) : -1;
+            const logical = typeof rowsEditable === 'function' ? rowsEditable() : [];
+            const row = logical[idx];
+
+            if (!karEl || !snapshotBeforeProductChange) return;
+
+            const newBaseKar = (typeof mapaKarencji !== 'undefined' && mapaKarencji[n]) ? mapaKarencji[n] : '';
+            const merged = mergeKarencjaWithUserNotes(
+                snapshotBeforeProductChange.karText,
+                snapshotBeforeProductChange.oldBase,
+                newBaseKar,
+                snapshotBeforeProductChange
+            );
+
+            karEl.value = merged;
+            if (row) {
+                row.dataset.baseKarencja = String(newBaseKar || '').trim();
+                setRowDosageState(row, snapshotBeforeProductChange.startIso, snapshotBeforeProductChange.endIso, snapshotBeforeProductChange.dose);
+            }
+            snapshotBeforeProductChange = null;
+        }, false);
+    }
+
+    // Strażnik tabeli: pilnuje, aby w żadnym wierszu "Produkty pozostawione" nie zniknął guzik 📅 ani pole tekstowe
+    function installLeftRowsGuardObserver() {
+        const tbody = document.querySelector('#karta tbody');
+        if (!tbody || tbody.dataset.smartGuardBound === '1') return;
+        tbody.dataset.smartGuardBound = '1';
+
+        const ensureAllLeftRowsHaveSmartCell = () => {
+            tbody.querySelectorAll('tr[data-group="left"]').forEach(tr => {
+                const cell = tr.cells[7];
+                if (cell && !cell.querySelector('.cal-icon')) {
+                    window.createSmartDosageCell(cell, tr);
+                }
+            });
+        };
+
+        ensureAllLeftRowsHaveSmartCell();
+
+        const obs = new MutationObserver(() => {
+            ensureAllLeftRowsHaveSmartCell();
+        });
+        obs.observe(tbody, { childList: true, subtree: true });
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
         ['formDosageDateStart', 'formDosageDateEnd', 'formDosageDose'].forEach(id => {
             const el = document.getElementById(id);
@@ -39503,10 +39617,29 @@ document.addEventListener('DOMContentLoaded', () => {
             el.addEventListener('change', handleFormDosageLiveUpdate, true);
         });
 
-        // Podmiana istniejących wierszy "left", jeśli generateRows() wykonało się wcześniej
-        document.querySelectorAll('#karta tbody tr[data-group="left"]').forEach(tr => {
-            if (tr.cells[7]) window.createSmartDosageCell(tr.cells[7], tr);
-        });
+        // Dodanie przycisku "Wyczyść daty" również w formularzu (#formDosageDates)
+        const formDatesBox = document.getElementById('formDosageDates');
+        if (formDatesBox && !document.getElementById('formDosageClearBtn')) {
+            const clearBtn = document.createElement('button');
+            clearBtn.type = 'button';
+            clearBtn.id = 'formDosageClearBtn';
+            clearBtn.className = 'btn ghost small';
+            clearBtn.textContent = '🗑️ Wyczyść daty i dawkę';
+            clearBtn.style.cssText = 'margin-top:6px; font-size:12px; padding:4px 8px; color:#c0392b; border-color:#ef9a9a;';
+            clearBtn.addEventListener('click', () => {
+                const sEl = document.getElementById('formDosageDateStart');
+                const eEl = document.getElementById('formDosageDateEnd');
+                const dEl = document.getElementById('formDosageDose');
+                if (sEl) sEl.value = '';
+                if (eEl) eEl.value = '';
+                if (dEl) dEl.value = '';
+                if (sEl) sEl.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+            formDatesBox.appendChild(clearBtn);
+        }
+
+        bindFormProductPreservation();
+        installLeftRowsGuardObserver();
     });
 })();
 </script>
