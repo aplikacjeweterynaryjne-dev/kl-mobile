@@ -39235,11 +39235,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 });
 </script>
-    <script>
 <script>
 // =========================================================================
-// ✅ EDYCJA ZAKRESU DAT I DAWKI W ZALECENIACH (TABELA + FORMULARZ) — v2
-// Zachowuje wpisaną treść, daty i guzik 📅 przy wyborze lub zmianie produktu
+// ✅ EDYCJA ZAKRESU DAT, DAWKI I WŁASNYCH ZALECEŃ (TABELA + FORMULARZ) — v3
+// Nadpisuje stary przycisk 📅 i wczytuje wszystkie wpisane dane do edycji
 // =========================================================================
 (function () {
     function plDateToIso(str) {
@@ -39256,34 +39255,58 @@ document.addEventListener('DOMContentLoaded', () => {
         return m ? `${m[3]}.${m[2]}.${m[1]}` : String(iso).trim();
     }
 
-    // Rozdziela część opisową od wygenerowanego zdania "Stosować od ... do ... po ..."
+    // Rozdziela treść opisową (karencja + własne zalecenia) od zakresu dat i dawki
     window.parseRecommendationFromText = function (rawText) {
         const text = String(rawText || '').trim();
-        const regex = /(?:^|\s+)Stosować\s+od\s+(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}|\.{3})\s+do\s+(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}|\.{3})(?:\s+po\s+([\s\S]+))?$/i;
-        const match = text.match(regex);
 
-        if (!match) {
+        // Wariant 1: "Stosować od DD.MM.RRRR do DD.MM.RRRR [po DAWKA]"
+        const rangeRegex = /(?:^|\s+)Stosować\s+od\s+(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}|\.{3})\s+do\s+(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}|\.{3})(?:\s+po\s+([\s\S]+))?$/i;
+        let match = text.match(rangeRegex);
+        if (match) {
+            const idx = match.index || 0;
             return {
-                hasRecommendation: false,
-                baseText: text,
-                startIso: '',
-                endIso: '',
-                dose: ''
+                hasRecommendation: true,
+                baseText: text.slice(0, idx).trim(),
+                startIso: match[1] === '...' ? '' : plDateToIso(match[1]),
+                endIso: match[2] === '...' ? '' : plDateToIso(match[2]),
+                dose: (match[3] || '').trim()
             };
         }
 
-        const idx = match.index || 0;
-        const baseText = text.slice(0, idx).trim();
-        const startIso = match[1] === '...' ? '' : plDateToIso(match[1]);
-        const endIso = match[2] === '...' ? '' : plDateToIso(match[2]);
-        const dose = (match[3] || '').trim();
+        // Wariant 2: tylko data początkowa "Stosować od DD.MM.RRRR [po DAWKA]"
+        const singleFromRegex = /(?:^|\s+)Stosować\s+od\s+(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})(?:\s+po\s+([\s\S]+))?$/i;
+        match = text.match(singleFromRegex);
+        if (match) {
+            const idx = match.index || 0;
+            return {
+                hasRecommendation: true,
+                baseText: text.slice(0, idx).trim(),
+                startIso: plDateToIso(match[1]),
+                endIso: '',
+                dose: (match[2] || '').trim()
+            };
+        }
+
+        // Wariant 3: tylko data końcowa "Stosować do DD.MM.RRRR [po DAWKA]"
+        const singleToRegex = /(?:^|\s+)Stosować\s+do\s+(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})(?:\s+po\s+([\s\S]+))?$/i;
+        match = text.match(singleToRegex);
+        if (match) {
+            const idx = match.index || 0;
+            return {
+                hasRecommendation: true,
+                baseText: text.slice(0, idx).trim(),
+                startIso: '',
+                endIso: plDateToIso(match[1]),
+                dose: (match[2] || '').trim()
+            };
+        }
 
         return {
-            hasRecommendation: true,
-            baseText,
-            startIso,
-            endIso,
-            dose
+            hasRecommendation: false,
+            baseText: text,
+            startIso: '',
+            endIso: '',
+            dose: ''
         };
     };
 
@@ -39297,15 +39320,22 @@ document.addEventListener('DOMContentLoaded', () => {
             return cleanBase;
         }
 
-        const odPl = sIso ? isoToPlDate(sIso) : '...';
-        const doPl = eIso ? isoToPlDate(eIso) : '...';
         const poPart = dStr ? ` po ${dStr}` : '';
-        const sentence = `Stosować od ${odPl} do ${doPl}${poPart}`;
+        let sentence = '';
+
+        if (sIso && eIso) {
+            sentence = `Stosować od ${isoToPlDate(sIso)} do ${isoToPlDate(eIso)}${poPart}`;
+        } else if (sIso) {
+            sentence = `Stosować od ${isoToPlDate(sIso)}${poPart}`;
+        } else if (eIso) {
+            sentence = `Stosować do ${isoToPlDate(eIso)}${poPart}`;
+        } else {
+            sentence = `Dawkowanie: ${dStr}`;
+        }
 
         return [cleanBase, sentence].filter(Boolean).join(' ');
     };
 
-    // Łączy nową karencję wybranego leku z wcześniejszymi uwagami i zakresem dat użytkownika
     function mergeKarencjaWithUserNotes(existingText, oldBaseKar, newBaseKar, savedState) {
         const parsed = parseRecommendationFromText(existingText);
         let customNotes = parsed.baseText;
@@ -39322,13 +39352,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const eIso = (savedState && savedState.endIso) || parsed.endIso || '';
         const dStr = (savedState && savedState.dose) || parsed.dose || '';
 
-        return buildRecommendationText(combinedBase, sIso, eIso, dStr);
+        return buildRecommendationText(combinedBase, sIso, eValFallback(eIso), dStr);
     }
+
+    function eValFallback(v) { return v || ''; }
 
     window.getRowDosageState = function (row) {
         if (!row) return { startIso: '', endIso: '', dose: '', baseText: '' };
         const cell = row.cells[7];
-        const inp = cell ? cell.querySelector('.karencja-input') : null;
+        const inp = cell ? cell.querySelector('.karencja-input, textarea, input') : null;
         const currentText = inp ? inp.value : (cell ? cell.textContent.replace('📅', '').trim() : '');
         const parsed = parseRecommendationFromText(currentText);
 
@@ -39347,12 +39379,11 @@ document.addEventListener('DOMContentLoaded', () => {
         row.dataset.dosageDose = dose || '';
     };
 
-    // Bezpieczna aktualizacja karencji w wierszu "Produkty pozostawione" po wyborze produktu
     window.applyProductKarencjaToLeftRow = function (row, newKar) {
         if (!row || !row.cells[7]) return;
         const cell = row.cells[7];
 
-        if (!cell.querySelector('.karencja-input') || !cell.querySelector('.cal-icon')) {
+        if (!cell.querySelector('button.cal-icon[data-smart-v3="1"]')) {
             window.createSmartDosageCell(cell, row);
         }
 
@@ -39372,35 +39403,48 @@ document.addEventListener('DOMContentLoaded', () => {
         cell.dataset.printValue = finalVal;
     };
 
-    // Wspólny popup edycji dat i dawki dla komórki w tabeli
-    let sharedTablePopupOverlay = null;
+    // Popup v3 z pełną edycją zaleceń, dat Od/Do oraz dawki
     let activePopupContext = null;
 
     function ensureSharedTableDatePopup() {
-        if (sharedTablePopupOverlay) return sharedTablePopupOverlay;
+        // Usuń stare nakładki kalendarza z poprzednich wersji, żeby nie zasłaniały nowego okna
+        document.querySelectorAll('.table-date-overlay').forEach(el => {
+            if (el.id !== 'sharedSmartTableDateOverlayV3') el.remove();
+        });
 
-        const overlay = document.createElement('div');
+        let overlay = document.getElementById('sharedSmartTableDateOverlayV3');
+        if (overlay) return overlay;
+
+        overlay = document.createElement('div');
+        overlay.id = 'sharedSmartTableDateOverlayV3';
         overlay.className = 'table-date-overlay';
+        overlay.style.zIndex = '10095';
         overlay.innerHTML = `
-            <div class="table-date-popup-centered">
-                <h4>📅 Generator zaleceń</h4>
+            <div class="table-date-popup-centered" style="max-width: 440px;">
+                <h4 style="margin:0 0 4px 0; color:#1b5e20;">📅 Edycja zaleceń i zakresu dat</h4>
                 <div>
-                    <label for="tblPopupDateStart">Data od:</label>
-                    <input type="date" id="tblPopupDateStart">
+                    <label for="tblPopupCustomText">Treść zaleceń / karencja / uwagi:</label>
+                    <textarea id="tblPopupCustomText" rows="3" placeholder="Wpisz własne zalecenia lub karencję..." style="width:100%; padding:8px; font-size:15px; border:1px solid #ccc; border-radius:6px; box-sizing:border-box; font-family:inherit; resize:vertical;"></textarea>
                 </div>
-                <div>
-                    <label for="tblPopupDateEnd">Data do:</label>
-                    <input type="date" id="tblPopupDateEnd">
+                <div style="display:flex; gap:10px;">
+                    <div style="flex:1;">
+                        <label for="tblPopupDateStart">Data od:</label>
+                        <input type="date" id="tblPopupDateStart">
+                    </div>
+                    <div style="flex:1;">
+                        <label for="tblPopupDateEnd">Data do:</label>
+                        <input type="date" id="tblPopupDateEnd">
+                    </div>
                 </div>
                 <div>
                     <label for="tblPopupDose">Po (dawka / sposób podania):</label>
                     <input type="text" id="tblPopupDose" placeholder="np. 25 ml co 24h">
                 </div>
                 <div style="display:flex; gap:8px; justify-content:space-between; margin-top:6px; flex-wrap:wrap;">
-                    <button type="button" id="tblPopupClearBtn" class="btn warn small" style="font-size:13px;">Wyczyść daty</button>
+                    <button type="button" id="tblPopupClearBtn" class="btn warn small" style="font-size:13px;">🗑️ Wyczyść pola</button>
                     <div style="display:flex; gap:8px; margin-left:auto;">
                         <button type="button" id="tblPopupCancelBtn" class="btn ghost small" style="font-size:14px;">Anuluj</button>
-                        <button type="button" id="tblPopupApplyBtn" class="btn primary small" style="font-size:14px;">Zastosuj</button>
+                        <button type="button" id="tblPopupApplyBtn" class="btn primary small" style="font-size:14px;">✅ Zastosuj</button>
                     </div>
                 </div>
             </div>
@@ -39417,43 +39461,41 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         overlay.querySelector('#tblPopupClearBtn').addEventListener('click', () => {
-            if (!activePopupContext) return;
-            const { cell, row, textarea } = activePopupContext;
-            const cleaned = parseRecommendationFromText(textarea.value).baseText;
-
-            setRowDosageState(row, '', '', '');
-            textarea.value = cleaned;
-            cell.dataset.printValue = cleaned;
-            textarea.style.height = 'auto';
-            textarea.style.height = Math.max(24, textarea.scrollHeight) + 'px';
-            overlay.style.display = 'none';
+            overlay.querySelector('#tblPopupCustomText').value = '';
+            overlay.querySelector('#tblPopupDateStart').value = '';
+            overlay.querySelector('#tblPopupDateEnd').value = '';
+            overlay.querySelector('#tblPopupDose').value = '';
         });
 
         overlay.querySelector('#tblPopupApplyBtn').addEventListener('click', () => {
             if (!activePopupContext) return;
             const { cell, row, textarea } = activePopupContext;
+            const customNotesVal = overlay.querySelector('#tblPopupCustomText').value.trim();
             const sVal = overlay.querySelector('#tblPopupDateStart').value;
             const eVal = overlay.querySelector('#tblPopupDateEnd').value;
             const dVal = overlay.querySelector('#tblPopupDose').value.trim();
 
             setRowDosageState(row, sVal, eVal, dVal);
-            const updatedText = buildRecommendationText(textarea.value, sVal, eVal, dVal);
+            const updatedText = buildRecommendationText(customNotesVal, sVal, eVal, dVal);
 
             textarea.value = updatedText;
             cell.dataset.printValue = updatedText;
-            row.classList.remove('empty-row');
+            if (updatedText) row.classList.remove('empty-row');
             textarea.style.height = 'auto';
             textarea.style.height = Math.max(24, textarea.scrollHeight) + 'px';
 
             overlay.style.display = 'none';
         });
 
-        sharedTablePopupOverlay = overlay;
         return overlay;
     }
 
     window.createSmartDosageCell = function (cell, row) {
-        const existingVal = cell.querySelector('.karencja-input')?.value || cell.textContent.replace('📅', '').trim();
+        const existingInp = cell.querySelector('.karencja-input, textarea, input');
+        const existingVal = existingInp
+            ? existingInp.value
+            : (cell.dataset.printValue || cell.textContent.replace('📅', '').trim());
+
         cell.innerHTML = '';
         cell.style.position = 'relative';
 
@@ -39477,23 +39519,31 @@ document.addEventListener('DOMContentLoaded', () => {
         textarea.addEventListener('input', () => {
             cell.dataset.printValue = textarea.value;
             row.classList.remove('empty-row');
+            // Synchronizuj stan dat/dawki, gdy użytkownik edytuje tekst ręcznie w komórce
+            const parsed = parseRecommendationFromText(textarea.value);
+            if (parsed.hasRecommendation) {
+                setRowDosageState(row, parsed.startIso, parsed.endIso, parsed.dose);
+            }
             autoResize();
         });
 
         const calBtn = document.createElement('button');
         calBtn.type = 'button';
         calBtn.className = 'cal-icon';
+        calBtn.dataset.smartV3 = '1';
         calBtn.textContent = '📅';
-        calBtn.title = 'Wybierz zakres dat i dawkę';
+        calBtn.title = 'Edytuj treść zaleceń, zakres dat i dawkę';
         calBtn.style.cssText = 'border:1px solid #ccc; background:#f4f8f4; border-radius:4px; padding:3px 6px; cursor:pointer; flex-shrink:0; font-size:14px;';
 
         calBtn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
+            e.stopImmediatePropagation();
 
             const overlay = ensureSharedTableDatePopup();
             const state = getRowDosageState(row);
 
+            overlay.querySelector('#tblPopupCustomText').value = state.baseText || '';
             overlay.querySelector('#tblPopupDateStart').value = state.startIso || '';
             overlay.querySelector('#tblPopupDateEnd').value = state.endIso || '';
             overlay.querySelector('#tblPopupDose').value = state.dose || '';
@@ -39508,7 +39558,6 @@ document.addEventListener('DOMContentLoaded', () => {
         setTimeout(autoResize, 0);
     };
 
-    // Obsługa pól Od / Do / Dawka wewnątrz formularza (#formDosageDates)
     function handleFormDosageLiveUpdate(e) {
         e.stopImmediatePropagation();
 
@@ -39535,7 +39584,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // Ochrona przed nadpisaniem zaleceń w formularzu przy wyborze produktu w #formLek
     function bindFormProductPreservation() {
         const formLekEl = document.getElementById('formLek');
         if (!formLekEl || formLekEl.dataset.preserveKarBound === '1') return;
@@ -39586,38 +39634,30 @@ document.addEventListener('DOMContentLoaded', () => {
         }, false);
     }
 
-    // Strażnik tabeli: pilnuje, aby w żadnym wierszu "Produkty pozostawione" nie zniknął guzik 📅 ani pole tekstowe
-    function installLeftRowsGuardObserver() {
+    function upgradeAllLeftRowsNow() {
         const tbody = document.querySelector('#karta tbody');
-        if (!tbody || tbody.dataset.smartGuardBound === '1') return;
-        tbody.dataset.smartGuardBound = '1';
-
-        const ensureAllLeftRowsHaveSmartCell = () => {
-            tbody.querySelectorAll('tr[data-group="left"]').forEach(tr => {
-                const cell = tr.cells[7];
-                if (cell && !cell.querySelector('.cal-icon')) {
-                    window.createSmartDosageCell(cell, tr);
-                }
-            });
-        };
-
-        ensureAllLeftRowsHaveSmartCell();
-
-        const obs = new MutationObserver(() => {
-            ensureAllLeftRowsHaveSmartCell();
+        if (!tbody) return;
+        tbody.querySelectorAll('tr[data-group="left"]').forEach(tr => {
+            const cell = tr.cells[7];
+            if (cell && !cell.querySelector('button.cal-icon[data-smart-v3="1"]')) {
+                window.createSmartDosageCell(cell, tr);
+            }
         });
-        obs.observe(tbody, { childList: true, subtree: true });
     }
 
-    document.addEventListener('DOMContentLoaded', () => {
+    function initSmartDosageV3() {
+        ensureSharedTableDatePopup();
+        upgradeAllLeftRowsNow();
+        bindFormProductPreservation();
+
         ['formDosageDateStart', 'formDosageDateEnd', 'formDosageDose'].forEach(id => {
             const el = document.getElementById(id);
-            if (!el) return;
+            if (!el || el.dataset.v3Bound === '1') return;
+            el.dataset.v3Bound = '1';
             el.addEventListener('input', handleFormDosageLiveUpdate, true);
             el.addEventListener('change', handleFormDosageLiveUpdate, true);
         });
 
-        // Dodanie przycisku "Wyczyść daty" również w formularzu (#formDosageDates)
         const formDatesBox = document.getElementById('formDosageDates');
         if (formDatesBox && !document.getElementById('formDosageClearBtn')) {
             const clearBtn = document.createElement('button');
@@ -39638,9 +39678,20 @@ document.addEventListener('DOMContentLoaded', () => {
             formDatesBox.appendChild(clearBtn);
         }
 
-        bindFormProductPreservation();
-        installLeftRowsGuardObserver();
-    });
+        const tbody = document.querySelector('#karta tbody');
+        if (tbody && tbody.dataset.smartGuardV3 !== '1') {
+            tbody.dataset.smartGuardV3 = '1';
+            const obs = new MutationObserver(() => upgradeAllLeftRowsNow());
+            obs.observe(tbody, { childList: true, subtree: true });
+        }
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initSmartDosageV3);
+    } else {
+        initSmartDosageV3();
+    }
+    window.addEventListener('load', upgradeAllLeftRowsNow);
 })();
 </script>
 </body>
