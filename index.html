@@ -6487,18 +6487,30 @@ document.getElementById('nrDokumentu').value = nrDok;
 }
 
 /* ---- Row select: wypełnij select indeksami logicznych wierszy (1..13 bez wiersza 10) ---- */
+/* ---- Row select: wypełnij select indeksami logicznych wierszy bez resetowania wyboru ---- */
 function populateRowSelect(){
-const sel = formRowSelect;
-sel.innerHTML = '';
-const logical = rowsEditable();
-logical.forEach((tr, idx) => {
-// compute displayed row number -> use first cell (like "1." etc)
-const display = tr.cells[0].textContent || (idx+1)+'.';
-const opt = document.createElement('option');
-opt.value = idx; // index within logical array
-opt.textContent = (idx+1) + '.';
-sel.appendChild(opt);
-});
+    const sel = formRowSelect;
+    if (!sel) return;
+    const previousValue = sel.value;
+    const previousPrevIndex = sel.dataset.prevIndex;
+
+    sel.innerHTML = '';
+    const logical = rowsEditable();
+    logical.forEach((tr, idx) => {
+        const displayNum = parseInt(tr.cells[0].textContent, 10) || (idx + 1);
+        const groupSuffix = tr.dataset.group === 'left' ? ' (Pozost.)' : ' (Miejsce)';
+        const opt = document.createElement('option');
+        opt.value = String(idx);
+        opt.textContent = `${displayNum}.${groupSuffix}`;
+        sel.appendChild(opt);
+    });
+
+    if (previousValue !== '' && [...sel.options].some(o => o.value === previousValue)) {
+        sel.value = previousValue;
+    }
+    if (previousPrevIndex !== undefined) {
+        sel.dataset.prevIndex = previousPrevIndex;
+    }
 }
 /* ✅ POCZĄTEK: Moduł 5 - Funkcje wielokrotnego użytku do nawigacji po wierszach */
 
@@ -6705,7 +6717,10 @@ function selectRowInForm(logicalIndex){
     const logical = rowsEditable();
     const row = logical[logicalIndex];
     if (!row) return;
-
+if (formRowSelect) {
+        formRowSelect.value = String(logicalIndex);
+        formRowSelect.dataset.prevIndex = String(logicalIndex);
+    }
     const isLeftGroup = row.dataset.group === 'left';
     const isFirstInGroup = (logicalIndex === 0) || (logical[logicalIndex - 1]?.dataset.group !== row.dataset.group);
 
