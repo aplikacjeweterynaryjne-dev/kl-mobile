@@ -39237,10 +39237,134 @@ document.addEventListener('DOMContentLoaded', () => {
 </script>
 <script>
 // =========================================================================
-// ✅ EDYCJA ZAKRESU DAT, DAWKI I WŁASNYCH ZALECEŃ (TABELA + FORMULARZ) — v3
-// Nadpisuje stary przycisk 📅 i wczytuje wszystkie wpisane dane do edycji
+// ✅ EDYCJA ZAKRESU DAT, DAWKI Z LISTY (DODAJ/USUŃ) I ZALECEŃ — v4
+// Działa w tabeli (przycisk 📅) oraz w formularzu krok po kroku
 // =========================================================================
 (function () {
+    const DOSAGE_PRESETS_LS_KEY = 'kl_dosage_presets_v1';
+    const DEFAULT_DOSAGE_PRESETS = [
+        '20 ml co 24h domięśniowo',
+        '25 ml co 24h podskórnie',
+        '10 ml co 24h domięśniowo',
+        '1 tubostrzykawka dowymieniowo co 12h',
+        '1 tubostrzykawka dowymieniowo co 24h',
+        '1 bolus dopochwowo',
+        '1 saszetka 2x dziennie z paszą'
+    ];
+
+    function loadDosagePresets() {
+        let localList = null;
+        try {
+            const raw = localStorage.getItem(DOSAGE_PRESETS_LS_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed)) localList = parsed;
+            }
+        } catch (_) {}
+
+        // Jeśli w profilu Firebase istnieją zapisane szablony dla konta, scal je z lokalnymi
+        if (typeof currentUserProfile !== 'undefined' && currentUserProfile && Array.isArray(currentUserProfile.szablonyDawkowania)) {
+            if (!localList) {
+                localList = [...currentUserProfile.szablonyDawkowania];
+            } else {
+                const merged = new Set([...localList, ...currentUserProfile.szablonyDawkowania]);
+                localList = Array.from(merged);
+            }
+            try { localStorage.setItem(DOSAGE_PRESETS_LS_KEY, JSON.stringify(localList)); } catch (_) {}
+        }
+
+        if (!localList) {
+            localList = [...DEFAULT_DOSAGE_PRESETS];
+            try { localStorage.setItem(DOSAGE_PRESETS_LS_KEY, JSON.stringify(localList)); } catch (_) {}
+        }
+        return localList;
+    }
+
+    function persistDosagePresets(list) {
+        const cleanList = Array.from(new Set(list.map(x => String(x || '').trim()).filter(Boolean)));
+        try {
+            localStorage.setItem(DOSAGE_PRESETS_LS_KEY, JSON.stringify(cleanList));
+        } catch (_) {}
+
+        if (typeof currentUserProfile !== 'undefined' && currentUserProfile && currentUserProfile.id && typeof db !== 'undefined') {
+            currentUserProfile.szablonyDawkowania = cleanList;
+            db.collection('konfiguracja').doc(currentUserProfile.id).update({
+                szablonyDawkowania: cleanList
+            }).catch(() => {});
+        }
+        refreshAllDosagePresetSelects();
+        return cleanList;
+    }
+
+    function addDosagePresetItem(text) {
+        const clean = String(text || '').trim();
+        if (!clean) {
+            alert('Wpisz najpierw dawkę lub sposób podania w polu obok, aby zapisać ją na liście.');
+            return false;
+        }
+        const current = loadDosagePresets();
+        if (current.some(item => item.toLowerCase() === clean.toLowerCase())) {
+            if (typeof showToast === 'function') showToast('Ta pozycja znajduje się już na liście.', 'info');
+            return true;
+        }
+        current.push(clean);
+        persistDosagePresets(current);
+        if (typeof showToast === 'function') showToast(`✅ Dodano do listy: "${clean}"`, 'success');
+        return true;
+    }
+
+    function deleteDosagePresetItem(text) {
+        const clean = String(text || '').trim();
+        if (!clean) {
+            alert('Wybierz z rozwijanej listy pozycję, którą chcesz usunąć.');
+            return false;
+        }
+        const current = loadDosagePresets();
+        const idx = current.findIndex(item => item.toLowerCase() === clean.toLowerCase());
+        if (idx === -1) {
+            alert('Wybrany tekst nie jest zapisany na liście szablonów (możesz go po prostu skasować z pola tekstowego).');
+            return false;
+        }
+        if (!confirm(`Czy na pewno chcesz usunąć „${current[idx]}” z listy dawkowania?`)) {
+            return false;
+        }
+        current.splice(idx, 1);
+        persistDosagePresets(current);
+        if (typeof showToast === 'function') showToast('🗑️ Usunięto pozycję z listy.', 'info');
+        return true;
+    }
+
+    function populatePresetSelectElement(selectEl, currentDoseValue = '') {
+        if (!selectEl) return;
+        const presets = loadDosagePresets();
+        const curTrim = String(currentDoseValue || '').trim();
+
+        selectEl.innerHTML = '<option value="">-- Wybierz z listy lub wpisz poniżej --</option>';
+        let matchedVal = '';
+
+        presets.forEach(p => {
+            const opt = document.createElement('option');
+            opt.value = p;
+            opt.textContent = p;
+            if (curTrim && p.toLowerCase() === curTrim.toLowerCase()) {
+                matchedVal = p;
+            }
+            selectEl.appendChild(opt);
+        });
+
+        selectEl.value = matchedVal;
+    }
+
+    function refreshAllDosagePresetSelects() {
+        const tblSel = document.getElementById('tblPopupDoseSelect');
+        const tblInp = document.getElementById('tblPopupDose');
+        if (tblSel) populatePresetSelectElement(tblSel, tblInp ? tblInp.value : '');
+
+        const formSel = document.getElementById('formDosageDoseSelect');
+        const formInp = document.getElementById('formDosageDose');
+        if (formSel) populatePresetSelectElement(formSel, formInp ? formInp.value : '');
+    }
+
     function plDateToIso(str) {
         if (!str) return '';
         const s = String(str).trim();
@@ -39255,11 +39379,9 @@ document.addEventListener('DOMContentLoaded', () => {
         return m ? `${m[3]}.${m[2]}.${m[1]}` : String(iso).trim();
     }
 
-    // Rozdziela treść opisową (karencja + własne zalecenia) od zakresu dat i dawki
     window.parseRecommendationFromText = function (rawText) {
         const text = String(rawText || '').trim();
 
-        // Wariant 1: "Stosować od DD.MM.RRRR do DD.MM.RRRR [po DAWKA]"
         const rangeRegex = /(?:^|\s+)Stosować\s+od\s+(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}|\.{3})\s+do\s+(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}|\.{3})(?:\s+po\s+([\s\S]+))?$/i;
         let match = text.match(rangeRegex);
         if (match) {
@@ -39273,7 +39395,6 @@ document.addEventListener('DOMContentLoaded', () => {
             };
         }
 
-        // Wariant 2: tylko data początkowa "Stosować od DD.MM.RRRR [po DAWKA]"
         const singleFromRegex = /(?:^|\s+)Stosować\s+od\s+(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})(?:\s+po\s+([\s\S]+))?$/i;
         match = text.match(singleFromRegex);
         if (match) {
@@ -39287,7 +39408,6 @@ document.addEventListener('DOMContentLoaded', () => {
             };
         }
 
-        // Wariant 3: tylko data końcowa "Stosować do DD.MM.RRRR [po DAWKA]"
         const singleToRegex = /(?:^|\s+)Stosować\s+do\s+(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})(?:\s+po\s+([\s\S]+))?$/i;
         match = text.match(singleToRegex);
         if (match) {
@@ -39298,6 +39418,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 startIso: '',
                 endIso: plDateToIso(match[1]),
                 dose: (match[2] || '').trim()
+            };
+        }
+
+        const doseOnlyRegex = /(?:^|\s+)Dawkowanie:\s+([\s\S]+)$/i;
+        match = text.match(doseOnlyRegex);
+        if (match) {
+            const idx = match.index || 0;
+            return {
+                hasRecommendation: true,
+                baseText: text.slice(0, idx).trim(),
+                startIso: '',
+                endIso: '',
+                dose: (match[1] || '').trim()
             };
         }
 
@@ -39352,10 +39485,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const eIso = (savedState && savedState.endIso) || parsed.endIso || '';
         const dStr = (savedState && savedState.dose) || parsed.dose || '';
 
-        return buildRecommendationText(combinedBase, sIso, eValFallback(eIso), dStr);
+        return buildRecommendationText(combinedBase, sIso, eIso, dStr);
     }
-
-    function eValFallback(v) { return v || ''; }
 
     window.getRowDosageState = function (row) {
         if (!row) return { startIso: '', endIso: '', dose: '', baseText: '' };
@@ -39403,29 +39534,30 @@ document.addEventListener('DOMContentLoaded', () => {
         cell.dataset.printValue = finalVal;
     };
 
-    // Popup v3 z pełną edycją zaleceń, dat Od/Do oraz dawki
+    // --- POPUP W TABELI (PRODUKTY POZOSTAWIONE) ---
     let activePopupContext = null;
 
     function ensureSharedTableDatePopup() {
-        // Usuń stare nakładki kalendarza z poprzednich wersji, żeby nie zasłaniały nowego okna
         document.querySelectorAll('.table-date-overlay').forEach(el => {
-            if (el.id !== 'sharedSmartTableDateOverlayV3') el.remove();
+            if (el.id !== 'sharedSmartTableDateOverlayV4') el.remove();
         });
 
-        let overlay = document.getElementById('sharedSmartTableDateOverlayV3');
+        let overlay = document.getElementById('sharedSmartTableDateOverlayV4');
         if (overlay) return overlay;
 
         overlay = document.createElement('div');
-        overlay.id = 'sharedSmartTableDateOverlayV3';
+        overlay.id = 'sharedSmartTableDateOverlayV4';
         overlay.className = 'table-date-overlay';
         overlay.style.zIndex = '10095';
         overlay.innerHTML = `
-            <div class="table-date-popup-centered" style="max-width: 440px;">
-                <h4 style="margin:0 0 4px 0; color:#1b5e20;">📅 Edycja zaleceń i zakresu dat</h4>
+            <div class="table-date-popup-centered" style="max-width: 460px; gap: 12px;">
+                <h4 style="margin:0; color:#1b5e20;">📅 Edycja zaleceń i zakresu dat</h4>
+
                 <div>
                     <label for="tblPopupCustomText">Treść zaleceń / karencja / uwagi:</label>
-                    <textarea id="tblPopupCustomText" rows="3" placeholder="Wpisz własne zalecenia lub karencję..." style="width:100%; padding:8px; font-size:15px; border:1px solid #ccc; border-radius:6px; box-sizing:border-box; font-family:inherit; resize:vertical;"></textarea>
+                    <textarea id="tblPopupCustomText" rows="2" placeholder="Wpisz własne zalecenia lub karencję..." style="width:100%; padding:8px; font-size:15px; border:1px solid #ccc; border-radius:6px; box-sizing:border-box; font-family:inherit; resize:vertical;"></textarea>
                 </div>
+
                 <div style="display:flex; gap:10px;">
                     <div style="flex:1;">
                         <label for="tblPopupDateStart">Data od:</label>
@@ -39436,12 +39568,21 @@ document.addEventListener('DOMContentLoaded', () => {
                         <input type="date" id="tblPopupDateEnd">
                     </div>
                 </div>
-                <div>
-                    <label for="tblPopupDose">Po (dawka / sposób podania):</label>
-                    <input type="text" id="tblPopupDose" placeholder="np. 25 ml co 24h">
+
+                <div style="background:#f4fbf5; border:1px solid #c8e6c9; border-radius:8px; padding:9px;">
+                    <label for="tblPopupDoseSelect" style="color:#1b5e20; margin-bottom:4px;">Po (dawka / sposób podania):</label>
+                    <select id="tblPopupDoseSelect" style="width:100%; padding:8px; font-size:15px; border:1px solid #81c784; border-radius:6px; background:#fff; margin-bottom:6px; box-sizing:border-box;">
+                        <option value="">-- Wybierz z listy lub wpisz poniżej --</option>
+                    </select>
+                    <div style="display:flex; gap:6px; align-items:center;">
+                        <input type="text" id="tblPopupDose" placeholder="Wpisz własne lub wybierz z listy..." style="flex:1; min-width:0; padding:8px; font-size:15px; border:1px solid #ccc; border-radius:6px; background:#fff;">
+                        <button type="button" id="tblPopupSavePresetBtn" class="btn small" title="Dodaj wpisaną dawkę do listy" style="background:#2e7d32; color:#fff; border:none; font-weight:700; padding:9px 10px; white-space:nowrap; font-size:13px;">➕ Zapisz</button>
+                        <button type="button" id="tblPopupDelPresetBtn" class="btn warn small" title="Usuń wybraną pozycję z listy" style="padding:9px 10px; white-space:nowrap; font-size:13px;">🗑️</button>
+                    </div>
                 </div>
-                <div style="display:flex; gap:8px; justify-content:space-between; margin-top:6px; flex-wrap:wrap;">
-                    <button type="button" id="tblPopupClearBtn" class="btn warn small" style="font-size:13px;">🗑️ Wyczyść pola</button>
+
+                <div style="display:flex; gap:8px; justify-content:space-between; margin-top:4px; flex-wrap:wrap;">
+                    <button type="button" id="tblPopupClearBtn" class="btn warn small" style="font-size:13px;">Wyczyść pola</button>
                     <div style="display:flex; gap:8px; margin-left:auto;">
                         <button type="button" id="tblPopupCancelBtn" class="btn ghost small" style="font-size:14px;">Anuluj</button>
                         <button type="button" id="tblPopupApplyBtn" class="btn primary small" style="font-size:14px;">✅ Zastosuj</button>
@@ -39451,6 +39592,35 @@ document.addEventListener('DOMContentLoaded', () => {
         `;
 
         document.body.appendChild(overlay);
+
+        const selEl = overlay.querySelector('#tblPopupDoseSelect');
+        const doseInpEl = overlay.querySelector('#tblPopupDose');
+
+        selEl.addEventListener('change', () => {
+            if (selEl.value) {
+                doseInpEl.value = selEl.value;
+            }
+        });
+
+        doseInpEl.addEventListener('input', () => {
+            const cur = doseInpEl.value.trim().toLowerCase();
+            const matchOpt = [...selEl.options].find(o => o.value && o.value.toLowerCase() === cur);
+            selEl.value = matchOpt ? matchOpt.value : '';
+        });
+
+        overlay.querySelector('#tblPopupSavePresetBtn').addEventListener('click', () => {
+            const val = doseInpEl.value.trim();
+            if (addDosagePresetItem(val)) {
+                populatePresetSelectElement(selEl, val);
+            }
+        });
+
+        overlay.querySelector('#tblPopupDelPresetBtn').addEventListener('click', () => {
+            const target = selEl.value || doseInpEl.value.trim();
+            if (deleteDosagePresetItem(target)) {
+                selEl.value = '';
+            }
+        });
 
         overlay.addEventListener('click', (e) => {
             if (e.target === overlay) overlay.style.display = 'none';
@@ -39464,7 +39634,8 @@ document.addEventListener('DOMContentLoaded', () => {
             overlay.querySelector('#tblPopupCustomText').value = '';
             overlay.querySelector('#tblPopupDateStart').value = '';
             overlay.querySelector('#tblPopupDateEnd').value = '';
-            overlay.querySelector('#tblPopupDose').value = '';
+            doseInpEl.value = '';
+            selEl.value = '';
         });
 
         overlay.querySelector('#tblPopupApplyBtn').addEventListener('click', () => {
@@ -39473,7 +39644,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const customNotesVal = overlay.querySelector('#tblPopupCustomText').value.trim();
             const sVal = overlay.querySelector('#tblPopupDateStart').value;
             const eVal = overlay.querySelector('#tblPopupDateEnd').value;
-            const dVal = overlay.querySelector('#tblPopupDose').value.trim();
+            const dVal = doseInpEl.value.trim();
 
             setRowDosageState(row, sVal, eVal, dVal);
             const updatedText = buildRecommendationText(customNotesVal, sVal, eVal, dVal);
@@ -39519,7 +39690,6 @@ document.addEventListener('DOMContentLoaded', () => {
         textarea.addEventListener('input', () => {
             cell.dataset.printValue = textarea.value;
             row.classList.remove('empty-row');
-            // Synchronizuj stan dat/dawki, gdy użytkownik edytuje tekst ręcznie w komórce
             const parsed = parseRecommendationFromText(textarea.value);
             if (parsed.hasRecommendation) {
                 setRowDosageState(row, parsed.startIso, parsed.endIso, parsed.dose);
@@ -39547,6 +39717,7 @@ document.addEventListener('DOMContentLoaded', () => {
             overlay.querySelector('#tblPopupDateStart').value = state.startIso || '';
             overlay.querySelector('#tblPopupDateEnd').value = state.endIso || '';
             overlay.querySelector('#tblPopupDose').value = state.dose || '';
+            populatePresetSelectElement(overlay.querySelector('#tblPopupDoseSelect'), state.dose || '');
 
             activePopupContext = { cell, row, textarea };
             overlay.style.display = 'flex';
@@ -39557,6 +39728,134 @@ document.addEventListener('DOMContentLoaded', () => {
         cell.appendChild(wrapper);
         setTimeout(autoResize, 0);
     };
+
+    // --- INTEGRACJA LISTY DAWKOWANIA W FORMULARZU (#formDosageDates) ---
+    function upgradeFormDosageDatesUI() {
+        const box = document.getElementById('formDosageDates');
+        if (!box || box.dataset.v4Upgraded === '1') return;
+        box.dataset.v4Upgraded = '1';
+
+        const startEl = document.getElementById('formDosageDateStart');
+        const endEl = document.getElementById('formDosageDateEnd');
+        const doseEl = document.getElementById('formDosageDose');
+        if (!startEl || !endEl || !doseEl) return;
+
+        // Układamy czytelnie: wiersz z datami Od / Do oraz osobny pełny wiersz na listę i pole "Po (dawka)"
+        const datesGrid = document.createElement('div');
+        datesGrid.style.cssText = 'display:flex; gap:8px; margin-bottom:8px;';
+
+        const colStart = document.createElement('div');
+        colStart.style.flex = '1';
+        colStart.innerHTML = '<span style="font-size:12px; font-weight:600; display:block; margin-bottom:2px;">Od:</span>';
+        colStart.appendChild(startEl);
+
+        const colEnd = document.createElement('div');
+        colEnd.style.flex = '1';
+        colEnd.innerHTML = '<span style="font-size:12px; font-weight:600; display:block; margin-bottom:2px;">Do:</span>';
+        colEnd.appendChild(endEl);
+
+        datesGrid.appendChild(colStart);
+        datesGrid.appendChild(colEnd);
+
+        const doseWrapper = document.createElement('div');
+        doseWrapper.style.marginBottom = '6px';
+        doseWrapper.innerHTML = `
+            <span style="font-size:12px; font-weight:700; color:#1b5e20; display:block; margin-bottom:3px;">Po (dawka / sposób podania):</span>
+            <select id="formDosageDoseSelect" style="width:100%; padding:7px; font-size:14px; border:1px solid #81c784; border-radius:6px; background:#fff; margin-bottom:6px; box-sizing:border-box;">
+                <option value="">-- Wybierz z listy lub wpisz poniżej --</option>
+            </select>
+        `;
+
+        const doseInputRow = document.createElement('div');
+        doseInputRow.style.cssText = 'display:flex; gap:6px; align-items:center;';
+        doseEl.placeholder = 'Wpisz własne lub wybierz z listy...';
+        doseEl.style.flex = '1';
+        doseEl.style.minWidth = '0';
+        doseEl.style.width = 'auto';
+
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'btn small';
+        saveBtn.textContent = '➕ Zapisz';
+        saveBtn.title = 'Dodaj wpisaną dawkę do listy';
+        saveBtn.style.cssText = 'background:#2e7d32; color:#fff; border:none; font-weight:700; padding:7px 9px; font-size:12px; white-space:nowrap;';
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn warn small';
+        delBtn.textContent = '🗑️';
+        delBtn.title = 'Usuń wybraną pozycję z listy';
+        delBtn.style.cssText = 'padding:7px 9px; font-size:12px; white-space:nowrap;';
+
+        doseInputRow.appendChild(doseEl);
+        doseInputRow.appendChild(saveBtn);
+        doseInputRow.appendChild(delBtn);
+        doseWrapper.appendChild(doseInputRow);
+
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.id = 'formDosageClearBtn';
+        clearBtn.className = 'btn ghost small';
+        clearBtn.textContent = '🗑️ Wyczyść daty i dawkę';
+        clearBtn.style.cssText = 'margin-top:4px; font-size:12px; padding:4px 8px; color:#c0392b; border-color:#ef9a9a;';
+
+        box.innerHTML = '<label style="font-size: 14px; color: #2e7d32; font-weight: bold; margin-bottom: 6px; display: block;">📅 Generator zaleceń:</label>';
+        box.appendChild(datesGrid);
+        box.appendChild(doseWrapper);
+        box.appendChild(clearBtn);
+
+        const formSel = doseWrapper.querySelector('#formDosageDoseSelect');
+        populatePresetSelectElement(formSel, doseEl.value);
+
+        formSel.addEventListener('change', () => {
+            if (formSel.value) {
+                doseEl.value = formSel.value;
+                doseEl.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        });
+
+        doseEl.addEventListener('input', () => {
+            const cur = doseEl.value.trim().toLowerCase();
+            const matchOpt = [...formSel.options].find(o => o.value && o.value.toLowerCase() === cur);
+            formSel.value = matchOpt ? matchOpt.value : '';
+        });
+
+        saveBtn.addEventListener('click', () => {
+            const val = doseEl.value.trim();
+            if (addDosagePresetItem(val)) {
+                populatePresetSelectElement(formSel, val);
+            }
+        });
+
+        delBtn.addEventListener('click', () => {
+            const target = formSel.value || doseEl.value.trim();
+            if (deleteDosagePresetItem(target)) {
+                formSel.value = '';
+            }
+        });
+
+        clearBtn.addEventListener('click', () => {
+            startEl.value = '';
+            endEl.value = '';
+            doseEl.value = '';
+            formSel.value = '';
+            startEl.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+    }
+
+    // Aktualizacja podglądu selecta w formularzu przy przełączaniu wiersza
+    if (typeof selectRowInForm === 'function') {
+        const _prevSelectRowInForm = selectRowInForm;
+        window.selectRowInForm = function (logicalIndex) {
+            const res = _prevSelectRowInForm.apply(this, arguments);
+            const formSel = document.getElementById('formDosageDoseSelect');
+            const formDoseInp = document.getElementById('formDosageDose');
+            if (formSel) {
+                populatePresetSelectElement(formSel, formDoseInp ? formDoseInp.value : '');
+            }
+            return res;
+        };
+    }
 
     function handleFormDosageLiveUpdate(e) {
         e.stopImmediatePropagation();
@@ -39645,53 +39944,37 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    function initSmartDosageV3() {
+    function initSmartDosageV4() {
         ensureSharedTableDatePopup();
         upgradeAllLeftRowsNow();
+        upgradeFormDosageDatesUI();
         bindFormProductPreservation();
 
         ['formDosageDateStart', 'formDosageDateEnd', 'formDosageDose'].forEach(id => {
             const el = document.getElementById(id);
-            if (!el || el.dataset.v3Bound === '1') return;
-            el.dataset.v3Bound = '1';
+            if (!el || el.dataset.v4Bound === '1') return;
+            el.dataset.v4Bound = '1';
             el.addEventListener('input', handleFormDosageLiveUpdate, true);
             el.addEventListener('change', handleFormDosageLiveUpdate, true);
         });
 
-        const formDatesBox = document.getElementById('formDosageDates');
-        if (formDatesBox && !document.getElementById('formDosageClearBtn')) {
-            const clearBtn = document.createElement('button');
-            clearBtn.type = 'button';
-            clearBtn.id = 'formDosageClearBtn';
-            clearBtn.className = 'btn ghost small';
-            clearBtn.textContent = '🗑️ Wyczyść daty i dawkę';
-            clearBtn.style.cssText = 'margin-top:6px; font-size:12px; padding:4px 8px; color:#c0392b; border-color:#ef9a9a;';
-            clearBtn.addEventListener('click', () => {
-                const sEl = document.getElementById('formDosageDateStart');
-                const eEl = document.getElementById('formDosageDateEnd');
-                const dEl = document.getElementById('formDosageDose');
-                if (sEl) sEl.value = '';
-                if (eEl) eEl.value = '';
-                if (dEl) dEl.value = '';
-                if (sEl) sEl.dispatchEvent(new Event('change', { bubbles: true }));
-            });
-            formDatesBox.appendChild(clearBtn);
-        }
-
         const tbody = document.querySelector('#karta tbody');
-        if (tbody && tbody.dataset.smartGuardV3 !== '1') {
-            tbody.dataset.smartGuardV3 = '1';
+        if (tbody && tbody.dataset.smartGuardV4 !== '1') {
+            tbody.dataset.smartGuardV4 = '1';
             const obs = new MutationObserver(() => upgradeAllLeftRowsNow());
             obs.observe(tbody, { childList: true, subtree: true });
         }
     }
 
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', initSmartDosageV3);
+        document.addEventListener('DOMContentLoaded', initSmartDosageV4);
     } else {
-        initSmartDosageV3();
+        initSmartDosageV4();
     }
-    window.addEventListener('load', upgradeAllLeftRowsNow);
+    window.addEventListener('load', () => {
+        upgradeAllLeftRowsNow();
+        refreshAllDosagePresetSelects();
+    });
 })();
 </script>
 </body>
