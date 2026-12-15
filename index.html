@@ -39237,12 +39237,14 @@ document.addEventListener('DOMContentLoaded', () => {
 </script>
 <script>
 // =========================================================================
-// ✅ EDYCJA ZAKRESU DAT, DAWKI Z LISTY (DODAJ/USUŃ) I ZALECEŃ — v4
-// Działa w tabeli (przycisk 📅) oraz w formularzu krok po kroku
+// ✅ EDYCJA ZAKRESU DAT, WŁASNEJ LISTY DAWKOWANIA (DODAJ/USUŃ) I ZALECEŃ — v5
 // =========================================================================
 (function () {
     const DOSAGE_PRESETS_LS_KEY = 'kl_dosage_presets_v1';
-    const DEFAULT_DOSAGE_PRESETS = [
+    const PURGE_LS_FLAG = 'kl_dosage_purged_ls_v1';
+    const PURGE_FB_FLAG = 'kl_dosage_purged_fb_v1';
+
+    const LEGACY_SUGGESTED_PRESETS = new Set([
         '20 ml co 24h domięśniowo',
         '25 ml co 24h podskórnie',
         '10 ml co 24h domięśniowo',
@@ -39250,33 +39252,44 @@ document.addEventListener('DOMContentLoaded', () => {
         '1 tubostrzykawka dowymieniowo co 24h',
         '1 bolus dopochwowo',
         '1 saszetka 2x dziennie z paszą'
-    ];
+    ]);
 
     function loadDosagePresets() {
-        let localList = null;
+        let localList = [];
         try {
             const raw = localStorage.getItem(DOSAGE_PRESETS_LS_KEY);
             if (raw) {
                 const parsed = JSON.parse(raw);
                 if (Array.isArray(parsed)) localList = parsed;
             }
+            if (localStorage.getItem(PURGE_LS_FLAG) !== '1') {
+                localList = localList.filter(item => !LEGACY_SUGGESTED_PRESETS.has(String(item || '').trim()));
+                localStorage.setItem(DOSAGE_PRESETS_LS_KEY, JSON.stringify(localList));
+                localStorage.setItem(PURGE_LS_FLAG, '1');
+            }
         } catch (_) {}
 
-        // Jeśli w profilu Firebase istnieją zapisane szablony dla konta, scal je z lokalnymi
         if (typeof currentUserProfile !== 'undefined' && currentUserProfile && Array.isArray(currentUserProfile.szablonyDawkowania)) {
-            if (!localList) {
-                localList = [...currentUserProfile.szablonyDawkowania];
-            } else {
-                const merged = new Set([...localList, ...currentUserProfile.szablonyDawkowania]);
-                localList = Array.from(merged);
-            }
+            let fbList = [...currentUserProfile.szablonyDawkowania];
+            try {
+                if (localStorage.getItem(PURGE_FB_FLAG) !== '1') {
+                    const cleanedFb = fbList.filter(item => !LEGACY_SUGGESTED_PRESETS.has(String(item || '').trim()));
+                    localStorage.setItem(PURGE_FB_FLAG, '1');
+                    if (cleanedFb.length !== fbList.length && currentUserProfile.id && typeof db !== 'undefined') {
+                        fbList = cleanedFb;
+                        currentUserProfile.szablonyDawkowania = cleanedFb;
+                        db.collection('konfiguracja').doc(currentUserProfile.id).update({
+                            szablonyDawkowania: cleanedFb
+                        }).catch(() => {});
+                    }
+                }
+            } catch (_) {}
+
+            const merged = new Set([...localList, ...fbList]);
+            localList = Array.from(merged);
             try { localStorage.setItem(DOSAGE_PRESETS_LS_KEY, JSON.stringify(localList)); } catch (_) {}
         }
 
-        if (!localList) {
-            localList = [...DEFAULT_DOSAGE_PRESETS];
-            try { localStorage.setItem(DOSAGE_PRESETS_LS_KEY, JSON.stringify(localList)); } catch (_) {}
-        }
         return localList;
     }
 
@@ -39322,7 +39335,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const current = loadDosagePresets();
         const idx = current.findIndex(item => item.toLowerCase() === clean.toLowerCase());
         if (idx === -1) {
-            alert('Wybrany tekst nie jest zapisany na liście szablonów (możesz go po prostu skasować z pola tekstowego).');
+            alert('Wybrany tekst nie jest zapisany na liście szablonów.');
             return false;
         }
         if (!confirm(`Czy na pewno chcesz usunąć „${current[idx]}” z listy dawkowania?`)) {
@@ -39339,7 +39352,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const presets = loadDosagePresets();
         const curTrim = String(currentDoseValue || '').trim();
 
-        selectEl.innerHTML = '<option value="">-- Wybierz z listy lub wpisz poniżej --</option>';
+        selectEl.innerHTML = presets.length > 0
+            ? '<option value="">-- Wybierz z listy lub wpisz poniżej --</option>'
+            : '<option value="">-- Brak zapisanych (wpisz poniżej i kliknij ➕ Zapisz) --</option>';
+
         let matchedVal = '';
 
         presets.forEach(p => {
@@ -39539,14 +39555,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function ensureSharedTableDatePopup() {
         document.querySelectorAll('.table-date-overlay').forEach(el => {
-            if (el.id !== 'sharedSmartTableDateOverlayV4') el.remove();
+            if (el.id !== 'sharedSmartTableDateOverlayV5') el.remove();
         });
 
-        let overlay = document.getElementById('sharedSmartTableDateOverlayV4');
+        let overlay = document.getElementById('sharedSmartTableDateOverlayV5');
         if (overlay) return overlay;
 
         overlay = document.createElement('div');
-        overlay.id = 'sharedSmartTableDateOverlayV4';
+        overlay.id = 'sharedSmartTableDateOverlayV5';
         overlay.className = 'table-date-overlay';
         overlay.style.zIndex = '10095';
         overlay.innerHTML = `
@@ -39572,7 +39588,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div style="background:#f4fbf5; border:1px solid #c8e6c9; border-radius:8px; padding:9px;">
                     <label for="tblPopupDoseSelect" style="color:#1b5e20; margin-bottom:4px;">Po (dawka / sposób podania):</label>
                     <select id="tblPopupDoseSelect" style="width:100%; padding:8px; font-size:15px; border:1px solid #81c784; border-radius:6px; background:#fff; margin-bottom:6px; box-sizing:border-box;">
-                        <option value="">-- Wybierz z listy lub wpisz poniżej --</option>
+                        <option value="">-- Brak zapisanych (wpisz poniżej i kliknij ➕ Zapisz) --</option>
                     </select>
                     <div style="display:flex; gap:6px; align-items:center;">
                         <input type="text" id="tblPopupDose" placeholder="Wpisz własne lub wybierz z listy..." style="flex:1; min-width:0; padding:8px; font-size:15px; border:1px solid #ccc; border-radius:6px; background:#fff;">
@@ -39732,15 +39748,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- INTEGRACJA LISTY DAWKOWANIA W FORMULARZU (#formDosageDates) ---
     function upgradeFormDosageDatesUI() {
         const box = document.getElementById('formDosageDates');
-        if (!box || box.dataset.v4Upgraded === '1') return;
-        box.dataset.v4Upgraded = '1';
+        if (!box || box.dataset.v5Upgraded === '1') return;
+        box.dataset.v5Upgraded = '1';
 
         const startEl = document.getElementById('formDosageDateStart');
         const endEl = document.getElementById('formDosageDateEnd');
         const doseEl = document.getElementById('formDosageDose');
         if (!startEl || !endEl || !doseEl) return;
 
-        // Układamy czytelnie: wiersz z datami Od / Do oraz osobny pełny wiersz na listę i pole "Po (dawka)"
         const datesGrid = document.createElement('div');
         datesGrid.style.cssText = 'display:flex; gap:8px; margin-bottom:8px;';
 
@@ -39762,7 +39777,7 @@ document.addEventListener('DOMContentLoaded', () => {
         doseWrapper.innerHTML = `
             <span style="font-size:12px; font-weight:700; color:#1b5e20; display:block; margin-bottom:3px;">Po (dawka / sposób podania):</span>
             <select id="formDosageDoseSelect" style="width:100%; padding:7px; font-size:14px; border:1px solid #81c784; border-radius:6px; background:#fff; margin-bottom:6px; box-sizing:border-box;">
-                <option value="">-- Wybierz z listy lub wpisz poniżej --</option>
+                <option value="">-- Brak zapisanych (wpisz poniżej i kliknij ➕ Zapisz) --</option>
             </select>
         `;
 
@@ -39843,7 +39858,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Aktualizacja podglądu selecta w formularzu przy przełączaniu wiersza
     if (typeof selectRowInForm === 'function') {
         const _prevSelectRowInForm = selectRowInForm;
         window.selectRowInForm = function (logicalIndex) {
@@ -39944,7 +39958,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    function initSmartDosageV4() {
+    function initSmartDosageV5() {
         ensureSharedTableDatePopup();
         upgradeAllLeftRowsNow();
         upgradeFormDosageDatesUI();
@@ -39952,24 +39966,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
         ['formDosageDateStart', 'formDosageDateEnd', 'formDosageDose'].forEach(id => {
             const el = document.getElementById(id);
-            if (!el || el.dataset.v4Bound === '1') return;
-            el.dataset.v4Bound = '1';
+            if (!el || el.dataset.v5Bound === '1') return;
+            el.dataset.v5Bound = '1';
             el.addEventListener('input', handleFormDosageLiveUpdate, true);
             el.addEventListener('change', handleFormDosageLiveUpdate, true);
         });
 
         const tbody = document.querySelector('#karta tbody');
-        if (tbody && tbody.dataset.smartGuardV4 !== '1') {
-            tbody.dataset.smartGuardV4 = '1';
+        if (tbody && tbody.dataset.smartGuardV5 !== '1') {
+            tbody.dataset.smartGuardV5 = '1';
             const obs = new MutationObserver(() => upgradeAllLeftRowsNow());
             obs.observe(tbody, { childList: true, subtree: true });
         }
     }
 
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', initSmartDosageV4);
+        document.addEventListener('DOMContentLoaded', initSmartDosageV5);
     } else {
-        initSmartDosageV4();
+        initSmartDosageV5();
     }
     window.addEventListener('load', () => {
         upgradeAllLeftRowsNow();
