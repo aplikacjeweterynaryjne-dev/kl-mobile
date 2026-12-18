@@ -8448,6 +8448,15 @@ const tabKalkulatorBtn = document.getElementById('tabKalkulatorBtn');
 // ========================================================
 
 auth.onAuthStateChanged(user => {
+  // Jeśli ktoś otwiera link do pojedynczej karty leczenia (?shareId=... lub ?id=...), nie ładuj aplikacji ani logowania
+  const _sharedParams = new URLSearchParams(window.location.search);
+  if (_sharedParams.get('shareId') || _sharedParams.get('id')) {
+    if (loginSection) loginSection.style.display = 'none';
+    const _appContainer = document.getElementById('app-container');
+    if (_appContainer) _appContainer.style.display = 'none';
+    return;
+  }
+
   if (user) {
     // Użytkownik JEST zalogowany
     console.log("Użytkownik zalogowany:", user.email, "UID:", user.uid);
@@ -24818,87 +24827,143 @@ if (closeQrBtn) {
     });
 }
 
-// === OBSŁUGA OTWIERANIA LINKU PRZEZ ROLNIKA ===
+// === OBSŁUGA OTWIERANIA LINKU PRZEZ ROLNIKA (BEZ KONTA I BEZ APLIKACJI) ===
 async function checkSharedLink() {
     const urlParams = new URLSearchParams(window.location.search);
-    const shareId = urlParams.get('shareId');
+    // Obsługuje zarówno nowe linki ?shareId=... jak i wcześniej wysłane ?id=...
+    const shareId = (urlParams.get('shareId') || urlParams.get('id') || '').trim();
+    if (!shareId) return;
 
-    if (shareId) {
-        console.log("Wykryto wejście z QR! ID:", shareId);
-        
-        // Ukryj UI logowania
-        if (typeof loginSection !== 'undefined' && loginSection) loginSection.style.display = 'none';
-        
-        // Loader
-        const viewer = document.createElement('div');
-        viewer.style.position = 'fixed'; viewer.style.top = '0'; viewer.style.left = '0';
-        viewer.style.width = '100%'; viewer.style.height = '100%';
-        viewer.style.background = '#fff'; viewer.style.zIndex = '99999';
-        viewer.style.display = 'flex'; viewer.style.justifyContent = 'center'; viewer.style.alignItems = 'center'; viewer.style.flexDirection = 'column';
-        viewer.innerHTML = '<h2>🐮 Wczytywanie Karty...</h2><p>Proszę czekać</p>';
-        document.body.appendChild(viewer);
+    console.log("Wykryto wejście z linku/QR! ID:", shareId);
 
-        try {
-            const doc = await db.collection("archiwumKarty").doc(shareId).get();
-            
-            if (doc.exists) {
-                const cardData = doc.data();
+    // Ukryj aplikację, ekran logowania i pływające przyciski
+    if (typeof loginSection !== 'undefined' && loginSection) loginSection.style.display = 'none';
+    const appContainer = document.getElementById('app-container');
+    if (appContainer) appContainer.style.display = 'none';
+    ['helpFloatingBtn', 'installFloatingBtn', 'mainAiFloatBtn', 'calendarAiFloatBtn'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+    });
 
-                // ✅ WERSJA "INLINE" (Bez Popupów i Bez Auto-Druku)
-                if (typeof getUnifiedPrintHTML === 'function') {
-                     
-                     const header = cardData.header || {};
-                     header.podpisPosiadaczaImg = cardData.podpisPosiadacza || '';
-                     
-                     let rowsHTML = '';
-                     const savedRows = cardData.table || [];
-                     const findRowData = (idx) => savedRows.find(r => r.logicalIndex === idx);
-                     const clean = (txt) => (txt || '').replace('📅', '').trim();
+    // Ekran ładowania samej karty
+    const viewer = document.createElement('div');
+    viewer.style.cssText = 'position:fixed; inset:0; background:#fff; z-index:99999; display:flex; justify-content:center; align-items:center; flex-direction:column; padding:20px; text-align:center; font-family:Nunito, Arial, sans-serif;';
+    viewer.innerHTML = '<h2 style="margin:0 0 8px 0;">🐮 Wczytywanie Karty Leczenia...</h2><p style="margin:0; color:#666;">Proszę czekać</p>';
+    document.body.appendChild(viewer);
 
-                     for (let i = 1; i <= 13; i++) {
-                        let lIdx = (i < 10) ? i - 1 : i - 2;
-                        if (i === 10) {
-                            rowsHTML += `<tr><td colspan="8" style="text-align: left; font-weight: bold; padding: 2px 4px; background-color: #f9f9f9; font-size: 10pt;">Potwierdzenie nabycia produktu leczniczego weterynaryjnego/paszy leczniczej</td></tr>`;
-                            continue;
-                        }
-                        const rd = findRowData(lIdx);
-                        const lp = (i < 10) ? `${i}.` : `${i-10}.`;
-                        rowsHTML += `<tr>
-                            <td style="text-align:center;">${lp}</td>
-                            <td>${rd ? clean(rd.opis) : ''}</td>
-                            <td style="text-align:center;">${rd ? clean(rd.liczba) : ''}</td>
-                            <td style="text-align:center;">${rd ? clean(rd.rozpoznanie) : ''}</td>
-                            <td>${rd ? clean(rd.lek) : ''}</td>
-                            <td style="text-align:center;">${rd ? clean(rd.seria) : ''}</td>
-                            <td>${rd ? clean(rd.iloscDawka) : ''}</td>
-                            <td>${rd ? clean(rd.karencja) : ''}</td>
-                        </tr>`;
-                     }
+    const escShare = (str) => String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
 
-                     const fullHTML = getUnifiedPrintHTML(header, rowsHTML);
+    // Czyści HTML (<input value="25"> ml) oraz ikonę 📅 do czystego tekstu do odczytu/druku
+    const cleanShareContent = (content) => {
+        if (!content) return '';
+        let text = String(content);
+        if (text.includes('<')) {
+            const tempDiv = document.createElement('div');
+            tempDiv.innerHTML = text;
+            const input = tempDiv.querySelector('input, textarea');
+            text = input ? (input.value + ' ' + (tempDiv.textContent || '')) : (tempDiv.textContent || '');
+        }
+        return text.replace('📅', '').replace(/\s+/g, ' ').trim();
+    };
 
-                     document.open();
-                     document.write(fullHTML);
-                     document.close();
-                     
-                     // ❌ USUNIĘTO AUTOMATYCZNE DRUKOWANIE
-                     // Użytkownik skorzysta z przycisków na górze strony
+    try {
+        const doc = await db.collection("archiwumKarty").doc(shareId).get();
 
-                } else {
-                    viewer.innerHTML = "Błąd: Aplikacja nie załadowała funkcji renderującej (getUnifiedPrintHTML).";
-                }
+        if (!doc.exists) {
+            viewer.innerHTML = '<h2 style="color:#c0392b; margin-bottom:8px;">Karta nie istnieje lub została usunięta.</h2><p style="color:#555;">Skontaktuj się z lekarzem weterynarii, aby otrzymać aktualny link.</p>';
+            return;
+        }
 
-            } else {
-                viewer.innerHTML = '<h2 style="text-align:center; color:red;">Błąd: Karta nie istnieje lub została usunięta.</h2><br><center><a href="/">Wróć</a></center>';
-            }
-        } catch (error) {
-            console.error(error);
-            viewer.innerHTML = '<h2 style="text-align:center; color:red;">Błąd dostępu do bazy danych.</h2>';
+        if (typeof getUnifiedPrintHTML !== 'function') {
+            viewer.innerHTML = '<h2 style="color:#c0392b;">Błąd ładowania widoku karty. Odśwież stronę.</h2>';
+            return;
+        }
+
+        const cardData = doc.data() || {};
+        const rawHeader = cardData.header || {};
+        const header = {
+            nazwaLecznicy: escShare(rawHeader.nazwaLecznicy || ''),
+            dataWykonania: escShare(rawHeader.dataWykonania || cardData.dataWykonania || ''),
+            nrStada: escShare(rawHeader.nrStada || ''),
+            klient: escShare(rawHeader.klient || cardData.klient_nazwa || ''),
+            adresKlienta: escShare(rawHeader.adresKlienta || ''),
+            dataZgloszenia: escShare(rawHeader.dataZgloszenia || ''),
+            nrDokumentu: escShare(rawHeader.nrDokumentu || cardData.nrDokumentu || ''),
+            podpisLekarzaImg: rawHeader.podpisLekarzaImg || '',
+            podpisLekarzaLinia: escShare(rawHeader.podpisLekarzaLinia || ''),
+            podpisPosiadaczaImg: cardData.podpisPosiadacza || '',
+            wynikiBadan: rawHeader.wynikiBadan || cardData.wynikiBadan || ''
+        };
+
+        // Dynamiczny podział wierszy (obsługuje karty >12 wierszy oraz wiersze rozbite przez FIFO)
+        const savedRows = Array.isArray(cardData.table) ? cardData.table : [];
+        const usedRows = savedRows.filter(r => r.group === 'used' || (!r.group && r.logicalIndex < 9));
+        const leftRows = savedRows.filter(r => r.group === 'left' || (!r.group && r.logicalIndex >= 9));
+
+        let rowsHTML = '';
+        const totalUsed = Math.max(9, usedRows.length);
+        for (let i = 0; i < totalUsed; i++) {
+            const rd = usedRows[i];
+            rowsHTML += `<tr>
+                <td style="text-align:center;">${i + 1}.</td>
+                <td>${rd ? escShare(cleanShareContent(rd.opis)) : ''}</td>
+                <td style="text-align:center;">${rd ? escShare(cleanShareContent(rd.liczba)) : ''}</td>
+                <td style="text-align:center;">${rd ? escShare(cleanShareContent(rd.rozpoznanie)) : ''}</td>
+                <td>${rd ? escShare(cleanShareContent(rd.lek)) : ''}</td>
+                <td style="text-align:center;">${rd ? escShare(cleanShareContent(rd.seria)) : ''}</td>
+                <td>${rd ? escShare(cleanShareContent(rd.iloscDawka)) : ''}</td>
+                <td>${rd ? escShare(cleanShareContent(rd.karencja)) : ''}</td>
+            </tr>`;
+        }
+
+        rowsHTML += `<tr><td colspan="8" style="text-align:left; font-weight:bold; padding:2px 4px; background-color:#f9f9f9; font-size:10pt;">Potwierdzenie nabycia produktu leczniczego weterynaryjnego/paszy leczniczej</td></tr>`;
+
+        const totalLeft = Math.max(3, leftRows.length);
+        for (let i = 0; i < totalLeft; i++) {
+            const rd = leftRows[i];
+            rowsHTML += `<tr>
+                <td style="text-align:center;">${i + 1}.</td>
+                <td>${rd ? escShare(cleanShareContent(rd.opis)) : ''}</td>
+                <td style="text-align:center;">${rd ? escShare(cleanShareContent(rd.liczba)) : ''}</td>
+                <td style="text-align:center;">${rd ? escShare(cleanShareContent(rd.rozpoznanie)) : ''}</td>
+                <td>${rd ? escShare(cleanShareContent(rd.lek)) : ''}</td>
+                <td style="text-align:center;">${rd ? escShare(cleanShareContent(rd.seria)) : ''}</td>
+                <td>${rd ? escShare(cleanShareContent(rd.iloscDawka)) : ''}</td>
+                <td>${rd ? escShare(cleanShareContent(rd.karencja)) : ''}</td>
+            </tr>`;
+        }
+
+        let fullHTML = getUnifiedPrintHTML(header, rowsHTML);
+        if (header.nrDokumentu) {
+            fullHTML = fullHTML.replace('<title>Karta Leczenia</title>', `<title>Karta Leczenia ${header.nrDokumentu}</title>`);
+        }
+        // W widoku z linku usuwamy przycisk Zamknij (nie zadziała na karcie otwartej z maila), zostawiamy Drukuj / PDF
+        fullHTML = fullHTML.replace('<button class="btn btn-close" onclick="window.close()">❌ Zamknij</button>', '');
+
+        document.open();
+        document.write(fullHTML);
+        document.close();
+
+    } catch (error) {
+        console.error("Błąd odczytu udostępnionej karty:", error);
+        if (error && error.code === 'permission-denied') {
+            viewer.innerHTML = '<h2 style="color:#c0392b; margin-bottom:8px;">Brak uprawnień do odczytu karty.</h2><p style="color:#555;">Administrator powinien włączyć w regułach Firestore odczyt pojedynczego dokumentu (<code>allow get: if true;</code>) dla kolekcji <b>archiwumKarty</b>.</p>';
+        } else {
+            viewer.innerHTML = '<h2 style="color:#c0392b; margin-bottom:8px;">Błąd dostępu do bazy danych.</h2><p style="color:#555;">Sprawdź połączenie z internetem i spróbuj otworzyć link ponownie.</p>';
         }
     }
 }
-// Uruchom sprawdzanie
-checkSharedLink();
+
+// Uruchamiamy po załadowaniu całego pliku, aby dostępne było też formatowanie Wyników badań
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', checkSharedLink);
+} else {
+    setTimeout(checkSharedLink, 0);
+}
 /* ======================================================== */
 /* ✅ BRAKUJĄCE FUNKCJE: Obsługa Długu w Kalkulatorze       */
 /* (Wklej to na samym końcu skryptu, aby były dostępne)     */
@@ -30598,8 +30663,8 @@ async function emailSelectedArchiveCards() {
             const data = docSnap.data();
             const nrDok = data.nrDokumentu || (data.header && data.header.nrDokumentu) || "Brak numeru";
             
-            // Generujemy link do konkretnej karty (zakładając domyślny parametr ?id=)
-            const cardLink = `${baseUrl}?id=${ids[i]}`; 
+          // Generujemy link do konkretnej karty (spójny z QR i wysyłką pojedynczą)
+            const cardLink = `${baseUrl}?shareId=${ids[i]}`;
             
             messageText += `Karta nr: ${nrDok}\nLink: ${cardLink}\n\n`;
         }
