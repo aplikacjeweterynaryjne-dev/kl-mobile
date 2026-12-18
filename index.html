@@ -20246,12 +20246,13 @@ function renderTopUpList() {
                 </td>
             `;
             
-            // ✅ Komórka: Seria i Data (Tylko tryb zaawansowany)
+            // ✅ Komórka: Seria, pozwolenie, ważność i data zakupu (Tylko tryb zaawansowany)
             if (isAdv) {
                 htmlContent += `
-               <td style="padding:8px; border-bottom:1px solid #eee; text-align:center; font-size:12px; color: #555;">
+                <td style="padding:8px; border-bottom:1px solid #eee; text-align:center; font-size:12px; color: #555;">
                     Seria: <b style="color:#2980b9;">${item.nrSerii || '-'}</b><br>
                     ${item.nrPozwolenia ? `Pozw.: <b>${item.nrPozwolenia}</b><br>` : ''}
+                    ${item.dataWaznosci ? `Ważn.: <span style="color:#d35400;">${item.dataWaznosci}</span><br>` : ''}
                     <span style="color:#888;">Zakup: ${item.dataZakupu || '-'}</span>
                 </td>
                 `;
@@ -20264,10 +20265,15 @@ function renderTopUpList() {
                 </td>
             `;
 
-            // Komórka: Akcje
+            // Komórka: Akcje (w tym szybkie dodanie kolejnej serii tego samego leku)
+            const copyBatchBtn = isAdv
+                ? `<button type="button" class="btn small" onclick="duplicateTopUpForNewBatch(${index})" title="Dodaj kolejną serię tego samego produktu" style="padding: 2px 6px; margin-right: 4px; background:#e3f2fd; border-color:#90caf9; color:#0d47a1; font-weight:bold;">+Seria</button>`
+                : '';
+
             htmlContent += `
-                <td style="padding:8px; border-bottom:1px solid #eee; text-align:center;">
-                    <button class="btn warn small" onclick="removeTopUpItem(${index})" style="padding: 2px 6px;">🗑</button>
+                <td style="padding:8px; border-bottom:1px solid #eee; text-align:center; white-space:nowrap;">
+                    ${copyBatchBtn}
+                    <button type="button" class="btn warn small" onclick="removeTopUpItem(${index})" style="padding: 2px 6px;">🗑</button>
                 </td>
             `;
 
@@ -20282,7 +20288,30 @@ window.removeTopUpItem = function(index) {
     topUpBasket.splice(index, 1);
     renderTopUpList();
 }
+// Wstawia ten sam produkt do pól u góry, aby błyskawicznie dopisać drugą serię
+window.duplicateTopUpForNewBatch = function(index) {
+    const item = topUpBasket[index];
+    if (!item) return;
 
+    if (topUpProductInput) topUpProductInput.value = item.nazwa;
+    if (typeof mapaIlosci !== 'undefined' && mapaIlosci[item.nazwa]) {
+        const parts = String(mapaIlosci[item.nazwa]).split(' ');
+        topUpUnitDisplay.textContent = parts.length > 1 ? parts[1] : mapaIlosci[item.nazwa];
+    } else {
+        topUpUnitDisplay.textContent = '';
+    }
+
+    if (document.getElementById('topUpDataZakupu')) document.getElementById('topUpDataZakupu').value = item.dataZakupu || getLocalDateString();
+    if (document.getElementById('topUpDostawca')) document.getElementById('topUpDostawca').value = item.dostawca || '';
+    if (document.getElementById('topUpNrPozwolenia')) document.getElementById('topUpNrPozwolenia').value = item.nrPozwolenia || '';
+    if (document.getElementById('topUpPojemnoscOpakowania')) document.getElementById('topUpPojemnoscOpakowania').value = item.pojemnoscOpakowania || '';
+    if (document.getElementById('topUpNrSerii')) document.getElementById('topUpNrSerii').value = '';
+    if (document.getElementById('topUpDataWaznosci')) document.getElementById('topUpDataWaznosci').value = '';
+    if (document.getElementById('topUpLiczbaOpakowan')) document.getElementById('topUpLiczbaOpakowan').value = '';
+    if (topUpQuantityInput) topUpQuantityInput.value = '';
+
+    document.getElementById('topUpNrSerii')?.focus();
+};
 // 6. Anuluj / Zamknij
 if (topUpCancelBtn) {
     topUpCancelBtn.addEventListener('click', () => {
@@ -20307,51 +20336,40 @@ if (topUpConfirmBtn) {
         try {
             const batch = db.batch();
             const zmianyLog = [];
+            const runningStocks = new Map(); // Śledzi bieżący stan produktu między kolejnymi seriami w tym samym koszyku
+            const finalStockDocs = new Map(); // Końcowy stan do zapisania w Firestore (1 zapis na produkt)
+            const lekPatchesMap = new Map(); // Zbiorcze aktualizacje Nr Serii / Nr Pozwolenia dla bazy produktów
 
             // Pętla po produktach w koszyku
             for (const item of topUpBasket) {
-                // A. Pobierz aktualny stan (musimy go znać, żeby zaktualizować log)
-                // W przypadku "Mój Magazyn" mamy to w magazynCache. 
-                // W przypadku "Zarządzanie" mamy to w zarzadzanieMagazynCache.
-                // Dla bezpieczeństwa pobierzemy stan bezpośrednio lub założymy 0 jeśli nie ma w cache.
-                
                 let stanPrzed = 0;
-                
-                // Sprawdzamy czy to "ja" czy "inny"
-                if (topUpTargetUser.uid === currentUserProfile.uid) {
-                    // Mój magazyn
-                    const cached = typeof magazynCache !== 'undefined' ? magazynCache.get(item.id) : null;
-                    stanPrzed = cached ? (cached.stan || 0) : 0;
+
+                if (runningStocks.has(item.id)) {
+                    stanPrzed = runningStocks.get(item.id);
                 } else {
-                    // Zarządzanie
-                    const cached = typeof zarzadzanieMagazynCache !== 'undefined' ? zarzadzanieMagazynCache.get(item.id) : null;
-                    stanPrzed = cached ? (cached.stan || 0) : 0;
+                    if (topUpTargetUser.uid === currentUserProfile.uid) {
+                        const cached = typeof magazynCache !== 'undefined' ? magazynCache.get(item.id) : null;
+                        stanPrzed = cached ? (parseFloat(cached.stan) || 0) : 0;
+                    } else {
+                        const cached = typeof zarzadzanieMagazynCache !== 'undefined' ? zarzadzanieMagazynCache.get(item.id) : null;
+                        stanPrzed = cached ? (parseFloat(cached.stan) || 0) : 0;
+                    }
                 }
 
-                const stanPo = stanPrzed + item.ilosc;
+                const iloscNum = parseFloat(item.ilosc) || 0;
+                const stanPo = parseFloat((stanPrzed + iloscNum).toFixed(3));
+                runningStocks.set(item.id, stanPo);
+                finalStockDocs.set(item.id, { stan: stanPo, nazwa: item.nazwa });
 
-                // B. Referencja do stanu magazynowego
-                const stanRef = db.collection("konfiguracja")
-                                  .doc(topUpTargetUser.docId)
-                                  .collection("magazynOsobisty")
-                                  .doc(item.id);
-                
-                // C. Operacja aktualizacji stanu
-                batch.set(stanRef, { 
-                    stan: stanPo, 
-                    produkt_nazwa: item.nazwa 
-                }, { merge: true });
-
-// D. Dodaj do tablicy zmian dla logu
+                // D. Dodaj każdą serię jako osobny wpis w logu z poprawnym łańcuchem stanów (np. 10 -> 15, potem 15 -> 18)
                 zmianyLog.push({
                     id_produktu: item.id,
                     nazwa_produktu: item.nazwa,
-                    ilosc: item.ilosc,
+                    ilosc: iloscNum,
                     stan_przed: stanPrzed,
                     stan_po: stanPo,
-                    // Nowe, zaawansowane pola (będą undefined jeśli wyłączone, Firestore to obsłuży jeśli usuniemy, ale dla bezpieczeństwa sprawdzamy)
                     data_zakupu: item.dataZakupu || null,
-        nr_serii: item.nrSerii || null,
+                    nr_serii: item.nrSerii || null,
                     nr_pozwolenia: item.nrPozwolenia || null,
                     data_waznosci: item.dataWaznosci || null,
                     dostawca: item.dostawca || null,
@@ -20359,11 +20377,11 @@ if (topUpConfirmBtn) {
                     pojemnosc_opakowania: item.pojemnoscOpakowania || null
                 });
 
-                // ✅ AUTO-AKTUALIZACJA BAZY PRODUKTÓW (Nr Serii i Nr Pozwolenia)
+                // Zbierz ewentualne zmiany Nr Serii / Nr Pozwolenia dla bazy produktów
                 if (currentUserProfile && currentUserProfile.zaawansowanyMagazyn && cachedProducts) {
                     const productData = cachedProducts.find(p => p.id === item.id);
                     if (productData) {
-                        const patchLek = {};
+                        const patchLek = lekPatchesMap.get(item.id) || {};
                         if (item.nrSerii && productData.nrSerii !== item.nrSerii) {
                             patchLek.nrSerii = item.nrSerii;
                             productData.nrSerii = item.nrSerii;
@@ -20373,10 +20391,27 @@ if (topUpConfirmBtn) {
                             productData.nrPozwolenia = item.nrPozwolenia;
                         }
                         if (Object.keys(patchLek).length > 0) {
-                            db.collection("leki").doc(item.id).update(patchLek).catch(console.error);
+                            lekPatchesMap.set(item.id, patchLek);
                         }
                     }
                 }
+            }
+
+            // Zapisz końcowy, zsumowany stan dla każdego produktu
+            for (const [prodId, info] of finalStockDocs.entries()) {
+                const stanRef = db.collection("konfiguracja")
+                                  .doc(topUpTargetUser.docId)
+                                  .collection("magazynOsobisty")
+                                  .doc(prodId);
+                batch.set(stanRef, {
+                    stan: info.stan,
+                    produkt_nazwa: info.nazwa
+                }, { merge: true });
+            }
+
+            // Zastosuj aktualizacje szablonów w bazie produktów (raz na produkt)
+            for (const [prodId, patchLek] of lekPatchesMap.entries()) {
+                db.collection("leki").doc(prodId).update(patchLek).catch(console.error);
             }
 
             // Usuń wartości `null` z obiektów zmian, aby Firestore nie zgłaszał błędów
@@ -20713,11 +20748,12 @@ function renderMagazynTable() {
             log.zmiany && log.zmiany.some(z => z.id_produktu === productId)
         );
         
-        if (ostatniLogProduktu) {
-            const zmiana = ostatniLogProduktu.zmiany.find(z => z.id_produktu === productId);
-            dataOperacji = ostatniLogProduktu.data.toDate().toLocaleString('pl-PL');
+      iif (ostatniLogProduktu) {
+            const zmianyProduktu = ostatniLogProduktu.zmiany.filter(z => z.id_produktu === productId);
+            const sumaIlosc = parseFloat(zmianyProduktu.reduce((acc, z) => acc + (parseFloat(z.ilosc) || 0), 0).toFixed(3));
+            dataOperacji = ostatniLogProduktu.data ? ostatniLogProduktu.data.toDate().toLocaleString('pl-PL') : '';
             ktoOperacji = ostatniLogProduktu.kto_nazwa;
-            iloscOperacji = zmiana.ilosc > 0 ? `+${zmiana.ilosc}` : zmiana.ilosc;
+            iloscOperacji = sumaIlosc > 0 ? `+${sumaIlosc}` : sumaIlosc;
             typOperacji = ostatniLogProduktu.typ;
             
             if (ostatniLogProduktu.typ === 'doładowanie' && ostatniLogProduktu.data.toDate().getTime() > threeDaysAgo) {
@@ -20826,7 +20862,8 @@ function renderMagazynLogTable() {
         let zmianyHtml = '<ul class="log-details-list">';
         (log.zmiany || []).forEach(z => {
             const zmianaVal = z.ilosc > 0 ? `+${z.ilosc}` : z.ilosc;
-            zmianyHtml += `<li><strong>${z.nazwa_produktu}</strong>: ${zmianaVal} (z ${z.stan_przed} na ${z.stan_po})</li>`;
+            const seriaTag = z.nr_serii ? ` <small style="color:#2980b9; font-weight:700;">[Seria: ${z.nr_serii}]</small>` : '';
+            zmianyHtml += `<li><strong>${z.nazwa_produktu}</strong>${seriaTag}: ${zmianaVal} (z ${z.stan_przed} na ${z.stan_po})</li>`;
         });
         zmianyHtml += '</ul>';
         
@@ -21033,32 +21070,45 @@ async function handleUndoLastTopUp() {
     const firestoreBatch = db.batch();
     const zmianyBatchLog = []; // Zmiany dla nowego logu "wycofanie"
 
-    // 2. Przejdź przez zmiany i przygotuj cofnięcie
-    for (const zmiana of ostatnieDoladowanie.zmiany) {
+    // 2. Cofaj w odwrotnej kolejności (od ostatniej serii), sumując odejmowania per produkt
+    const runningUndoStocks = new Map();
+    const reversedChanges = [...(ostatnieDoladowanie.zmiany || [])].reverse();
+
+    for (const zmiana of reversedChanges) {
         const productId = zmiana.id_produktu;
-        const stanPrzed = zmiana.stan_przed; // Stan, do którego wracamy
-        const stanPoWycofaniu = stanPrzed; // Dla jasności
-        const stanAktualny = magazynCache.get(productId)?.stan || zmiana.stan_po; // Obecny stan z cache
-        
-        console.log(`Cofanie: ${zmiana.nazwa_produktu} (ID: ${productId}), przywracanie stanu do: ${stanPrzed}`);
-        
-        // A. Przygotuj zmianę do nowego logu
-        zmianyBatchLog.push({
+        let stanAktualny = 0;
+
+        if (runningUndoStocks.has(productId)) {
+            stanAktualny = runningUndoStocks.get(productId);
+        } else {
+            stanAktualny = magazynCache.has(productId)
+                ? (parseFloat(magazynCache.get(productId).stan) || 0)
+                : (parseFloat(zmiana.stan_po) || 0);
+        }
+
+        const iloscCofana = parseFloat(zmiana.ilosc) || 0;
+        const stanPoWycofaniu = parseFloat((stanAktualny - iloscCofana).toFixed(3));
+        runningUndoStocks.set(productId, stanPoWycofaniu);
+
+        console.log(`Cofanie: ${zmiana.nazwa_produktu} (seria: ${zmiana.nr_serii || '-'}), ${stanAktualny} -> ${stanPoWycofaniu}`);
+
+        const entryLog = {
             id_produktu: productId,
             nazwa_produktu: zmiana.nazwa_produktu,
-            ilosc: -zmiana.ilosc, // Zapisujemy ujemną ilość
+            ilosc: -iloscCofana,
             stan_przed: stanAktualny,
             stan_po: stanPoWycofaniu
-        });
-        
-        // B. Przygotuj aktualizację stanu w magazynOsobisty
-        const stanRef = db.collection("konfiguracja").doc(currentUserProfile.id)
-                          .collection("magazynOsobisty").doc(productId);
-        
-        // Używamy 'update', aby nie nadpisać nazwy (chociaż 'set z merge' też by działało)
-        firestoreBatch.update(stanRef, { stan: stanPoWycofaniu });
+        };
+        if (zmiana.nr_serii) entryLog.nr_serii = zmiana.nr_serii;
+        zmianyBatchLog.push(entryLog);
     }
 
+    // Zapisz końcowy stan po wycofaniu wszystkich partii (jeden zapis na produkt)
+    for (const [productId, finalStan] of runningUndoStocks.entries()) {
+        const stanRef = db.collection("konfiguracja").doc(currentUserProfile.id)
+                          .collection("magazynOsobisty").doc(productId);
+        firestoreBatch.update(stanRef, { stan: finalStan });
+    }
     // 3. Oznacz stary log jako "wycofany"
     const staryLogRef = db.collection("konfiguracja").doc(currentUserProfile.id)
                          .collection("magazynOsobistyLog").doc(ostatnieDoladowanie.id);
@@ -21386,11 +21436,12 @@ function renderZarzadzanieMagazynTable() {
             log.zmiany && log.zmiany.some(z => z.id_produktu === productId)
         );
 
-        if (ostatniLogProduktu) {
-            const zmiana = ostatniLogProduktu.zmiany.find(z => z.id_produktu === productId);
-            dataOperacji = ostatniLogProduktu.data.toDate().toLocaleString('pl-PL');
+    if (ostatniLogProduktu) {
+            const zmianyProduktu = ostatniLogProduktu.zmiany.filter(z => z.id_produktu === productId);
+            const sumaIlosc = parseFloat(zmianyProduktu.reduce((acc, z) => acc + (parseFloat(z.ilosc) || 0), 0).toFixed(3));
+            dataOperacji = ostatniLogProduktu.data ? ostatniLogProduktu.data.toDate().toLocaleString('pl-PL') : '';
             ktoOperacji = ostatniLogProduktu.kto_nazwa;
-            iloscOperacji = zmiana.ilosc > 0 ? `+${zmiana.ilosc}` : zmiana.ilosc;
+            iloscOperacji = sumaIlosc > 0 ? `+${sumaIlosc}` : sumaIlosc;
             typOperacji = ostatniLogProduktu.typ;
             if (ostatniLogProduktu.typ === 'doładowanie' && ostatniLogProduktu.data.toDate().getTime() > threeDaysAgo) {
                 highlightClass = 'highlight-recent';
@@ -21442,7 +21493,8 @@ function renderZarzadzanieMagazynLogTable() {
         let zmianyHtml = '<ul class="log-details-list">';
         (log.zmiany || []).forEach(z => {
             const zmianaVal = z.ilosc > 0 ? `+${z.ilosc}` : z.ilosc;
-            zmianyHtml += `<li><strong>${z.nazwa_produktu}</strong>: ${zmianaVal} (z ${z.stan_przed} na ${z.stan_po})</li>`;
+            const seriaTag = z.nr_serii ? ` <small style="color:#2980b9; font-weight:700;">[Seria: ${z.nr_serii}]</small>` : '';
+            zmianyHtml += `<li><strong>${z.nazwa_produktu}</strong>${seriaTag}: ${zmianaVal} (z ${z.stan_przed} na ${z.stan_po})</li>`;
         });
         zmianyHtml += '</ul>';
 
@@ -21578,22 +21630,41 @@ async function handleAdminUndoTopUp() {
     const firestoreBatch = db.batch();
     const zmianyBatchLog = [];
 
-    for (const zmiana of ostatnieDoladowanie.zmiany) {
-        const productId = zmiana.id_produktu;
-        const stanPrzed = zmiana.stan_przed;
-        const stanAktualny = zarzadzanieMagazynCache.get(productId)?.stan || zmiana.stan_po;
+ const runningUndoStocks = new Map();
+    const reversedChanges = [...(ostatnieDoladowanie.zmiany || [])].reverse();
 
-        zmianyBatchLog.push({
+    for (const zmiana of reversedChanges) {
+        const productId = zmiana.id_produktu;
+        let stanAktualny = 0;
+
+        if (runningUndoStocks.has(productId)) {
+            stanAktualny = runningUndoStocks.get(productId);
+        } else {
+            stanAktualny = zarzadzanieMagazynCache.has(productId)
+                ? (parseFloat(zarzadzanieMagazynCache.get(productId).stan) || 0)
+                : (parseFloat(zmiana.stan_po) || 0);
+        }
+
+        const iloscCofana = parseFloat(zmiana.ilosc) || 0;
+        const stanPoWycofaniu = parseFloat((stanAktualny - iloscCofana).toFixed(3));
+        runningUndoStocks.set(productId, stanPoWycofaniu);
+
+        const entryLog = {
             id_produktu: productId,
             nazwa_produktu: zmiana.nazwa_produktu,
-            ilosc: -zmiana.ilosc,
+            ilosc: -iloscCofana,
             stan_przed: stanAktualny,
-            stan_po: stanPrzed
-        });
+            stan_po: stanPoWycofaniu
+        };
+        if (zmiana.nr_serii) entryLog.nr_serii = zmiana.nr_serii;
+        zmianyBatchLog.push(entryLog);
+    }
 
+    // Jeden końcowy zapis stanu na produkt
+    for (const [productId, finalStan] of runningUndoStocks.entries()) {
         const stanRef = db.collection("konfiguracja").doc(zarzadzanieWybranyUser.docId)
                           .collection("magazynOsobisty").doc(productId);
-        firestoreBatch.update(stanRef, { stan: stanPrzed });
+        firestoreBatch.update(stanRef, { stan: finalStan });
     }
 
     const staryLogRef = db.collection("konfiguracja").doc(zarzadzanieWybranyUser.docId)
@@ -21698,21 +21769,30 @@ window.openProductHistory = function(productId, productName, source) {
 
     currentPhData = [];
 
-    // Przetwarzanie logów, aby wyciągnąć tylko wpisy dla danego produktu
+  // Przetwarzanie logów: wszystkie wpisy i wszystkie serie tego produktu
     logsSource.forEach(log => {
-        if (!log.zmiany) return;
-        
-        const zmiana = log.zmiany.find(z => z.id_produktu === productId);
-        if (zmiana) {
+        if (!Array.isArray(log.zmiany)) return;
+
+        const matchingZmiany = log.zmiany
+            .filter(z => z.id_produktu === productId)
+            .slice()
+            .reverse();
+        const dataStr = log.data && typeof log.data.toDate === 'function'
+            ? log.data.toDate().toLocaleString('pl-PL', {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'})
+            : '-';
+        const dataMs = log.data && typeof log.data.toMillis === 'function' ? log.data.toMillis() : 0;
+
+        matchingZmiany.forEach(zmiana => {
             currentPhData.push({
-                dataStr: log.data.toDate().toLocaleString('pl-PL', {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'}),
-                dataMs: log.data.toMillis(),
+                dataStr,
+                dataMs,
                 typ: log.typ,
                 kto: log.kto_nazwa || 'Nieznany',
                 zmiana_ilosc: zmiana.ilosc,
-                stan_po: zmiana.stan_po
+                stan_po: zmiana.stan_po,
+                nr_serii: zmiana.nr_serii || ''
             });
-        }
+        });
     });
 
     renderProductHistoryList();
@@ -21757,9 +21837,13 @@ function renderProductHistoryList() {
         const zmianaWyswietlana = item.zmiana_ilosc > 0 ? `+${item.zmiana_ilosc}` : item.zmiana_ilosc;
         const zmianaKolor = item.zmiana_ilosc > 0 ? '#27ae60' : (item.zmiana_ilosc < 0 ? '#c0392b' : '#7f8c8d');
 
+const seriaBadge = item.nr_serii
+            ? `<br><small style="color: #2980b9; font-weight: 700;">Seria: ${item.nr_serii}</small>`
+            : '';
+
         tr.innerHTML = `
             <td>${item.dataStr}</td>
-            <td style="${typStyle}">${typWyswietlany}</td>
+            <td style="${typStyle}">${typWyswietlany}${seriaBadge}</td>
             <td>${item.kto}</td>
             <td style="text-align: center; font-weight: bold; font-size: 15px; color: ${zmianaKolor};">${zmianaWyswietlana}</td>
             <td style="text-align: center; font-weight: bold; color: #333;">${item.stan_po}</td>
@@ -30709,26 +30793,30 @@ function calculateActiveBatches(productId, currentStan, logsCache) {
     const baseProduct = typeof cachedProducts !== 'undefined' ? cachedProducts.find(p => p.id === productId) : null;
     const domyslnaSeria = (baseProduct && baseProduct.nrSerii) ? baseProduct.nrSerii : 'Brak wpisanej serii';
 
-    // 1. Filtrujemy tylko DOŁADOWANIA
+// 1. Filtrujemy wszystkie pozycje produktu z DOŁADOWAŃ (obsługuje wiele serii w jednym logu)
     let topups = [];
     logsCache.forEach(log => {
-        if (log.typ === 'doładowanie' && !log.wycofany && log.zmiany) {
-            const zmiana = log.zmiany.find(z => z.id_produktu === productId);
-            if (zmiana && zmiana.ilosc > 0) {
+        if (log.typ === 'doładowanie' && !log.wycofany && Array.isArray(log.zmiany)) {
+            const logMs = (log.data && typeof log.data.toMillis === 'function') ? log.data.toMillis() : 0;
+            const matchingZmiany = log.zmiany.filter(z => z.id_produktu === productId && (parseFloat(z.ilosc) || 0) > 0);
+            matchingZmiany.forEach((zmiana, subIdx) => {
                 topups.push({
-                    dataOperacji: log.data.toMillis(),
+                    dataOperacji: logMs,
+                    subIdx: subIdx,
                     dataZakupu: zmiana.data_zakupu || 'Brak daty',
-                    // ✅ Jeśli ktoś nie wpisał serii w nowym oknie, system użyje serii z Bazy Produktów
-                    nrSerii: zmiana.nr_serii || domyslnaSeria, 
+                    nrSerii: zmiana.nr_serii || domyslnaSeria,
                     dataWaznosci: zmiana.data_waznosci || 'Brak',
-                    iloscOryginalna: zmiana.ilosc
+                    iloscOryginalna: parseFloat(zmiana.ilosc) || 0
                 });
-            }
+            });
         }
     });
 
-    // 2. Sortujemy od NAJNOWSZEGO do NAJSTARSZEGO
-    topups.sort((a, b) => b.dataOperacji - a.dataOperacji);
+    // 2. Sortujemy od NAJNOWSZEGO do NAJSTARSZEGO (wewnątrz jednego logu zachowując kolejność dodawania)
+    topups.sort((a, b) => {
+        if (b.dataOperacji !== a.dataOperacji) return b.dataOperacji - a.dataOperacji;
+        return b.subIdx - a.subIdx;
+    });
 
     let activeBatches = [];
     let remainingToFulfill = currentStan;
@@ -30761,8 +30849,11 @@ function calculateActiveBatches(productId, currentStan, logsCache) {
         });
     }
 
-    // 5. Sortujemy z powrotem od NAJSTARSZEGO
-    activeBatches.sort((a, b) => a.dataOperacji - b.dataOperacji);
+   // 5. Sortujemy z powrotem od NAJSTARSZEGO (zachowując kolejność serii w jednym logu)
+    activeBatches.sort((a, b) => {
+        if (a.dataOperacji !== b.dataOperacji) return a.dataOperacji - b.dataOperacji;
+        return (a.subIdx || 0) - (b.subIdx || 0);
+    });
     
     return activeBatches;
 }
@@ -30842,21 +30933,20 @@ function generateKartaObrotuReport(logs, filters) {
     let lp = 1;
 
     logs.forEach(log => {
-        if (!log.zmiany) return;
-        
-        // Sprawdź czy ten log dotyczy naszego produktu
-        const zmiana = log.zmiany.find(z => z.id_produktu === productId || z.nazwa_produktu === targetProduct);
-        
-        if (zmiana && zmiana.ilosc !== 0) {
-            const dataLogu = log.data.toDate().toLocaleString('pl-PL', {day: '2-digit', month: '2-digit', year: 'numeric'});
+        if (!Array.isArray(log.zmiany)) return;
+
+        // Pobieramy WSZYSTKIE wpisy tego produktu z danego logu (nie tylko pierwszy!)
+        const zmianyProduktu = log.zmiany.filter(z => z.id_produktu === productId || z.nazwa_produktu === targetProduct);
+
+        zmianyProduktu.forEach(zmiana => {
+            if (!zmiana || (parseFloat(zmiana.ilosc) || 0) === 0) return;
+
+            const dataLogu = log.data ? log.data.toDate().toLocaleString('pl-PL', {day: '2-digit', month: '2-digit', year: 'numeric'}) : '-';
             let nrSerii = zmiana.nr_serii || baseProduct.nrSerii || '-';
-            
-            // Kolumny Przyjęcia
+
             let dataZakupu = '-', dostawca = '-', liczbaOpak = '-', zawartoscOpak = '-', waznosc = '-';
-            // Kolumny Zużycia
             let dataZuzycia = '-', iloscZuz = '-', nrDok = '-';
 
-            // Zrozumiałe formatowanie układu
             if (log.typ === 'doładowanie') {
                 dataZakupu = zmiana.data_zakupu || dataLogu;
                 dostawca = zmiana.dostawca || 'Zakup hurtowy';
@@ -30876,20 +30966,18 @@ function generateKartaObrotuReport(logs, filters) {
             tableRows += `
                 <tr>
                     <td style="text-align: center; border: 1px solid #000; padding: 4px;">${lp++}</td>
-                    
                     <td style="text-align: center; border: 1px solid #000; padding: 4px;">${dataZakupu}</td>
                     <td style="border: 1px solid #000; padding: 4px;">${dostawca}</td>
                     <td style="text-align: center; border: 1px solid #000; padding: 4px;">${liczbaOpak}</td>
                     <td style="text-align: center; border: 1px solid #000; padding: 4px;">${zawartoscOpak}</td>
                     <td style="text-align: center; font-weight: bold; border: 1px solid #000; padding: 4px;">${nrSerii}</td>
                     <td style="text-align: center; border: 1px solid #000; padding: 4px;">${waznosc}</td>
-                    
                     <td style="text-align: center; border: 1px solid #000; padding: 4px;">${dataZuzycia}</td>
                     <td style="text-align: center; font-weight: bold; border: 1px solid #000; padding: 4px;">${iloscZuz !== '-' ? iloscZuz : '-'}</td>
                     <td style="border: 1px solid #000; padding: 4px;">${nrDok}</td>
                 </tr>
             `;
-        }
+        });
     });
 
     if (tableRows === '') {
