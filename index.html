@@ -3565,7 +3565,15 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
 </div>
 </div>
 
-<p><b>Wyniki badań uzupełniających:</b><br>*W przypadku zwierząt znajdujących się w rejestrze zwierząt gospodarskich oznakowanych</p>
+<div id="wynikiBadanSection" style="margin-top: 8px;">
+    <p id="wynikiBadanToggle" onclick="openWynikiBadanEditor()" style="cursor: pointer; margin-bottom: 4px;" title="Kliknij, aby wpisać wyniki badań uzupełniających">
+        <b>Wyniki badań uzupełniających:</b> <span class="no-print-hint" style="font-size: 11px; color: #2e7d32; font-weight: 600;">(kliknij, aby wpisać)</span><br>
+        *W przypadku zwierząt znajdujących się w rejestrze zwierząt gospodarskich oznakowanych
+    </p>
+    <div id="wynikiBadanBox" style="display: none;">
+        <textarea id="wynikiBadanInput" rows="3" placeholder="Wpisz wyniki badań uzupełniających..." style="width: 100%; padding: 8px; font-size: 14px; font-family: inherit; border: 1px solid #6A994E; border-radius: 6px; box-sizing: border-box; resize: vertical; background: #fff;"></textarea>
+    </div>
+</div>
 
 <div id="cellNavigator" class="cell-navigator" style="display: none;">
     <button id="navUp" class="btn" title="Komórka wyżej">↑</button>
@@ -3827,7 +3835,11 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
         <button id="formFullscreenBtn">Podpisz dokument (Pełny ekran)</button>
         <button id="formClearSignBtn">Wyczyść podpis</button>
     </div>
-    
+    <div class="form-row" style="margin-top: 15px; background: #f4f9f4; border: 1px solid #c8e6c9; border-radius: 8px; padding: 10px;">
+    <label for="formWynikiBadan" style="font-size: 16px; color: #1b5e20;">Wyniki badań uzupełniających:</label>
+    <small style="display: block; color: #666; font-size: 11.5px; margin-bottom: 6px;">*W przypadku zwierząt znajdujących się w rejestrze zwierząt gospodarskich oznakowanych</small>
+    <textarea id="formWynikiBadan" rows="3" placeholder="Kliknij i wpisz wyniki badań uzupełniających..." style="width: 100%; font-size: 16px; padding: 8px; box-sizing: border-box;"></textarea>
+</div>
 <div class="form-actions" style="margin-top: 25px; flex-direction: column; gap: 10px;">
     <button id="formOnlySaveBtn" type="button" class="btn primary" style="font-size: 18px; padding: 15px; background-color: #27ae60; border-color: #229954;">
         💾 ZAPISZ W ARCHIWUM (bez zamykania)
@@ -5360,7 +5372,9 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
         </div>
     </div>
 
-    <p><b>Wyniki badań uzupełniających:</b><br>*W przypadku zwierząt znajdujących się w rejestrze zwierząt gospodarskich oznakowanych</p>
+   <p><b>Wyniki badań uzupełniających:</b><br>*W przypadku zwierząt znajdujących się w rejestrze zwierząt gospodarskich oznakowanych</p>
+    <div id="archive_wynikiBadan" style="display: none; white-space: pre-wrap; word-break: break-word; font-size: 10pt; margin-top: 4px; padding: 6px 8px; border: 1px solid #000; background: #fff;"></div>
+</div>
 </div>
     </div>
 </div>
@@ -6430,7 +6444,12 @@ closeForm.addEventListener('click', ()=> formModal.style.display = 'none');
 function showStep(n){
     step1.classList.toggle('active', n===1);
     step2.classList.toggle('active', n===2);
-    step3.classList.toggle('active', n===3); // ⬅️ KLUCZOWA LINIA DLA KROKU 3
+    step3.classList.toggle('active', n===3);
+    if (n === 3) {
+        const fWyn = document.getElementById('formWynikiBadan');
+        const mWyn = document.getElementById('wynikiBadanInput');
+        if (fWyn && mWyn) fWyn.value = mWyn.value || '';
+    }
 }
 
 /* Next -> synchronizuj nagłówek i przejdź do kroku 2 */
@@ -6496,7 +6515,13 @@ document.getElementById('nrStada').textContent = nrStada;
 if (dataZ) document.getElementById('dataZgloszenia').value = dataZ;
 if (dataW) document.getElementById('dataWykonania').value = dataW;
 document.getElementById('nrDokumentu').value = nrDok;
-}
+const fWyn = document.getElementById('formWynikiBadan');
+const mWyn = document.getElementById('wynikiBadanInput');
+const mBox = document.getElementById('wynikiBadanBox');
+if (fWyn && mWyn) {
+    mWyn.value = fWyn.value;
+    if (mBox) mBox.style.display = fWyn.value.trim() ? 'block' : 'none';
+}}
 
 /* ---- Row select: wypełnij select indeksami logicznych wierszy (1..13 bez wiersza 10) ---- */
 /* ---- Row select: wypełnij select indeksami logicznych wierszy bez resetowania wyboru ---- */
@@ -7706,7 +7731,10 @@ function generate110mmReceiptHTML() {
             </div>
         </div>
     `;
-
+const wyniki110 = (document.getElementById('wynikiBadanInput')?.value || '').trim();
+    if (wyniki110 && typeof formatWynikiBadanPrintBlock === 'function') {
+        html += formatWynikiBadanPrintBlock(wyniki110, '110mm');
+    }
     // Legenda (Pełna, z gwiazdkami)
     html += `
         <div style="margin-top: 15px; font-size: 6pt; border-top: 1px dotted #000; padding-top: 5px; color: #000; text-align: justify;">
@@ -7960,8 +7988,9 @@ if (saveCardToArchiveBtn) {
                 adresKlienta: document.getElementById('adresKlienta').textContent,
                 dataZgloszenia: document.getElementById('dataZgloszenia').value,
                 nrDokumentu: nrDokStr,
-                podpisLekarzaImg: document.getElementById('doctor-signature').src,
-                podpisLekarzaLinia: document.getElementById('doctor-signature-name').textContent
+              podpisLekarzaImg: document.getElementById('doctor-signature').src,
+                podpisLekarzaLinia: document.getElementById('doctor-signature-name').textContent,
+                wynikiBadan: (document.getElementById('wynikiBadanInput')?.value || '').trim()
             };
 
             const tableRowsData = [];
@@ -13849,6 +13878,12 @@ function buildArchivedCardView(card) {
         imgPosiadacz.src = '';
         imgPosiadacz.style.display = 'none';
     }
+    const archWynikiEl = document.getElementById('archive_wynikiBadan');
+    if (archWynikiEl) {
+        const wynikiTxt = (header.wynikiBadan || card.wynikiBadan || '').trim();
+        archWynikiEl.textContent = wynikiTxt;
+        archWynikiEl.style.display = wynikiTxt ? 'block' : 'none';
+    }
 }
 /* ⬆️ ======================================================= ⬆️ */
 
@@ -13874,6 +13909,8 @@ if(archiveCloseBtn) archiveCloseBtn.addEventListener('click', () => {
     document.getElementById('archive_doctor-signature').src = '';
     document.getElementById('archive_doctor-signature-name').textContent = '';
     document.getElementById('archive_podpisPosiadacza').src = '';
+    podpisPosiadaczaImg: document.getElementById('canvasPosiadacz').toDataURL(),
+    wynikiBadan: (document.getElementById('wynikiBadanInput')?.value || '').trim()
 });
 
 // Lepsza funkcja drukowania (bez przeładowania strony)
@@ -19540,7 +19577,11 @@ function isKartaDirty() {
     } catch (e) {
         console.error("Błąd podczas sprawdzania wierszy w isKartaDirty:", e);
     }
-    
+    // 3. Sprawdź wyniki badań uzupełniających
+    if ((document.getElementById('wynikiBadanInput')?.value || '').trim() !== '') {
+        console.log("Karta 'brudna': Wpisano wyniki badań.");
+        return true;
+    }
     // Jeśli nic nie znaleziono, karta jest czysta
     console.log("Karta 'czysta'.");
     return false;
@@ -19604,7 +19645,13 @@ function clearKartaLeczenia(skipGenNumber = false) {
     
     // 3. Wyczyść pole Nr Dokumentu
     document.getElementById('nrDokumentu').value = ''; 
-
+    // 3b. Wyczyść wyniki badań uzupełniających
+    const wynInp = document.getElementById('wynikiBadanInput');
+    const wynFormInp = document.getElementById('formWynikiBadan');
+    const wynBox = document.getElementById('wynikiBadanBox');
+    if (wynInp) wynInp.value = '';
+    if (wynFormInp) wynFormInp.value = '';
+    if (wynBox) wynBox.style.display = 'none';
     // 4. Wyczyść tabelę (przez jej ponowne wygenerowanie)
     if (typeof generateRows === 'function') {
         generateRows(); 
@@ -23103,7 +23150,7 @@ function openDirectPrintWindow110mm(card) {
                         ${imgPosiadacz ? `<img src="${imgPosiadacz}">` : '(Brak podpisu)'}
                     </div>
                 </div>
-
+${typeof formatWynikiBadanPrintBlock === 'function' ? formatWynikiBadanPrintBlock(header.wynikiBadan || card.wynikiBadan, '110mm') : ''}
                 <div class="footer-legend">
                     <p style="margin: 2px 0;">* Nazwa produktu leczniczego/ produktu leczniczego weterynaryjnego/ paszy leczniczej</p>
                     <p style="margin: 2px 0;">** Numer serii produktu leczniczego lub produktu leczniczego weterynaryjnego</p>
@@ -23412,6 +23459,7 @@ function getUnifiedPrintHTML(header, rowsHTML) {
                     </div>
                 </div>
                 <p style="margin-top: 5px; font-size: 8pt;"><b>Wyniki badań uzupełniających:</b><br>*W przypadku zwierząt znajdujących się w rejestrze zwierząt gospodarskich oznakowanych</p>
+                ${typeof formatWynikiBadanPrintBlock === 'function' ? formatWynikiBadanPrintBlock(header.wynikiBadan, 'a4') : ''}
             </div>
         </body>
         </html>
@@ -26782,7 +26830,13 @@ function loadCardForEditing(cardData) {
     document.getElementById('nrStada').textContent = cardData.header.nrStada || '';
     document.getElementById('dataWykonania').value = cardData.header.dataWykonania || '';
     document.getElementById('dataZgloszenia').value = cardData.header.dataZgloszenia || '';
-    
+    const savedWyniki = (cardData.header?.wynikiBadan || cardData.wynikiBadan || '').trim();
+    const wynInpEdit = document.getElementById('wynikiBadanInput');
+    const wynFormEdit = document.getElementById('formWynikiBadan');
+    const wynBoxEdit = document.getElementById('wynikiBadanBox');
+    if (wynInpEdit) wynInpEdit.value = savedWyniki;
+    if (wynFormEdit) wynFormEdit.value = savedWyniki;
+    if (wynBoxEdit) wynBoxEdit.style.display = savedWyniki ? 'block' : 'none';
     // Ustaw numer dokumentu i dodaj dopisek "KOREKTA" jeśli brak
     let newNr = cardData.nrDokumentu;
     if (!newNr.toUpperCase().includes("KOREKTA")) {
@@ -27410,7 +27464,8 @@ function getInnerCardHTML_A4(card) {
                 ${imgPosiadacz ? `<img src="${imgPosiadacz}" class="sig-img">` : '<div style="height:35px;"></div>'}
             </div>
         </div>
-        <p style="margin-top: 5px; font-size: 8pt;"><b>Wyniki badań uzupełniających:</b><br>*W przypadku zwierząt znajdujących się w rejestrze zwierząt gospodarskich oznakowanych</p>
+       <p style="margin-top: 5px; font-size: 8pt;"><b>Wyniki badań uzupełniających:</b><br>*W przypadku zwierząt znajdujących się w rejestrze zwierząt gospodarskich oznakowanych</p>
+        ${typeof formatWynikiBadanPrintBlock === 'function' ? formatWynikiBadanPrintBlock(header.wynikiBadan || card.wynikiBadan, 'a4') : ''}
     `;
 }
 /* ✅ 4. HTML 110mm (Kopia logiki z openDirectPrintWindow110mm) */
@@ -27507,7 +27562,7 @@ const rowsSec2 = rows.filter(r => r.group === 'left' || (!r.group && r.logicalIn
                 ${imgPosiadacz ? `<img src="${imgPosiadacz}">` : '<br>(Brak podpisu)'}
              </div>
         </div>
-
+${typeof formatWynikiBadanPrintBlock === 'function' ? formatWynikiBadanPrintBlock(header.wynikiBadan || card.wynikiBadan, '110mm') : ''}
         <div class="footer-legend">
             <p style="margin: 2px 0;">* Nazwa produktu leczniczego/ produktu leczniczego weterynaryjnego/ paszy leczniczej</p>
             <p style="margin: 2px 0;">** Numer serii produktu leczniczego lub produktu leczniczego weterynaryjnego</p>
@@ -30779,21 +30834,20 @@ function generateKartaObrotuReport(logs, filters) {
                 Dokumentacja Obrotu Detalicznego Produktami Leczniczymi Weterynaryjnymi
             </h2>
             
-            <div style="display: flex; justify-content: space-between; align-items: stretch; gap: 16px; margin-bottom: 20px; flex-wrap: wrap;">
+           <div style="display: flex; justify-content: flex-start; align-items: stretch; gap: 16px; margin-bottom: 20px; flex-wrap: wrap;">
                 <div style="border: 1px dashed #ccc; padding: 15px; width: 260px; text-align: center; color: #777; box-sizing: border-box;">
                     Pieczęć zakładu leczniczego dla zwierząt<br><br>
                     <strong style="color: #000; font-size: 12px;">${currentUserProfile['Nazwa lecznicy'] || '-'}</strong>
                 </div>
-                <div style="border: 1px solid #000; padding: 12px 16px; flex: 1; min-width: 240px; display: flex; flex-direction: column; justify-content: center; box-sizing: border-box;">
+                <div style="border: 1px solid #000; padding: 15px; width: 260px; text-align: center; display: flex; flex-direction: column; justify-content: center; box-sizing: border-box;">
                     <div style="font-size: 11px; color: #333; margin-bottom: 6px; font-weight: bold;">
                         Nr pozwolenia na dopuszczenie do obrotu:
                     </div>
-                    <div style="font-size: 14px; font-weight: bold; color: #000;">
+                    <div style="font-size: 14px; font-weight: bold; color: #000; word-break: break-word;">
                         ${baseProduct.nrPozwolenia || '-'}
                     </div>
                 </div>
             </div>
-
             <table style="width: 100%; border-collapse: collapse; margin-bottom: 15px; font-size: 11px;">
                 <tr>
                     <td style="border: 1px solid #000; padding: 6px; font-weight: bold; width: 40%;">Nazwa produktu leczniczego weterynaryjnego</td>
@@ -40026,6 +40080,69 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('load', () => {
         upgradeAllLeftRowsNow();
         refreshAllDosagePresetSelects();
+    });
+})();
+</script>
+<style>
+    @media print {
+        .no-print-hint { display: none !important; }
+    }
+</style>
+<script>
+// =========================================================================
+// ✅ OBSŁUGA POLA "WYNIKI BADAŃ UZUPEŁNIAJĄCYCH" (KARTA + FORMULARZ + DRUK)
+// =========================================================================
+(function () {
+    function escapeWynikiHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    window.openWynikiBadanEditor = function () {
+        const box = document.getElementById('wynikiBadanBox');
+        const inp = document.getElementById('wynikiBadanInput');
+        if (!box || !inp) return;
+        box.style.display = 'block';
+        if (!inp.disabled) {
+            setTimeout(() => inp.focus(), 30);
+        }
+    };
+
+    window.formatWynikiBadanPrintBlock = function (rawText, mode = 'a4') {
+        const clean = String(rawText || '').trim();
+        if (!clean) return '';
+        const safeHtml = escapeWynikiHtml(clean);
+
+        if (mode === '110mm') {
+            return `
+                <div style="margin-top: 10px; border-top: 1px solid #000; padding-top: 4px; font-size: 7.5pt; text-align: left; word-break: break-word;">
+                    <strong>Wyniki badań uzupełniających:</strong><br>
+                    <div style="white-space: pre-wrap; margin-top: 2px;">${safeHtml}</div>
+                </div>
+            `;
+        }
+        return `<div style="font-size: 8.5pt; white-space: pre-wrap; word-break: break-word; margin-top: 3px; padding: 4px 6px; border: 1px solid #000; background: #fff;">${safeHtml}</div>`;
+    };
+
+    document.addEventListener('DOMContentLoaded', () => {
+        const mainInp = document.getElementById('wynikiBadanInput');
+        const formInp = document.getElementById('formWynikiBadan');
+        const mainBox = document.getElementById('wynikiBadanBox');
+
+        if (mainInp && formInp) {
+            mainInp.addEventListener('input', () => {
+                formInp.value = mainInp.value;
+            });
+            formInp.addEventListener('input', () => {
+                mainInp.value = formInp.value;
+                if (mainBox) {
+                    mainBox.style.display = formInp.value.trim() ? 'block' : 'none';
+                }
+            });
+        }
     });
 })();
 </script>
