@@ -20795,39 +20795,53 @@ function renderMagazynTable() {
         `;
         magazynTableBody.appendChild(tr);
 
-        // --- 2. UKRYTY WIERSZ (Lista Partii / Wirtualne FIFO) ---
+       // --- 2. UKRYTY WIERSZ (Aktywne partie / serie na stanie - FIFO/FEFO) ---
         if (isAdv && aktualnyStan > 0) {
             const activeBatches = calculateActiveBatches(productId, aktualnyStan, magazynLogCache);
-            
+
             if (activeBatches.length > 0) {
                 const trBatches = document.createElement('tr');
                 trBatches.id = `batches-row-${productId}`;
-                trBatches.style.display = 'none'; // Domyślnie schowane
-                trBatches.style.backgroundColor = '#fdfdfd'; // Jasne tło
-                
+                trBatches.style.display = 'none';
+                trBatches.style.backgroundColor = '#fdfdfd';
+
+                const safeNazwaAttr = String(nazwa)
+                    .replace(/\\/g, '\\\\')
+                    .replace(/'/g, "\\'")
+                    .replace(/"/g, '&quot;');
+
                 let batchesHtml = `
                     <td colspan="7" style="padding: 0;">
-                        <div style="margin: 4px 10px 10px 30px; border-left: 3px solid #27ae60; padding-left: 10px; background: #fff; box-shadow: inset 0 0 5px rgba(0,0,0,0.02);">
+                        <div style="margin: 4px 10px 10px 30px; border-left: 3px solid #27ae60; padding: 6px 10px; background: #fff; box-shadow: inset 0 0 5px rgba(0,0,0,0.02);">
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding-bottom: 5px; margin-bottom: 4px; border-bottom: 1px solid #e6ece7; font-size: 11.5px; color: #1b5e20;">
+                                <span><strong>📦 Aktywne serie na stanie</strong> (suma: <b>${aktualnyStan}</b>)</span>
+                                <button type="button" onclick="openProductHistory('${productId}', '${safeNazwaAttr}', 'me')" style="padding: 3px 8px; font-size: 11px; font-weight: 700; border: 1px solid #90caf9; background: #e3f2fd; color: #0d47a1; border-radius: 5px; cursor: pointer;">
+                                    📜 Historia operacji (Stan po)
+                                </button>
+                            </div>
                             <table style="width: 100%; font-size: 12px; border: none; margin: 0;">
                                 <tr style="color: #7f8c8d; border-bottom: 1px solid #eee;">
                                     <th style="border: none; padding: 6px; text-align: left;">Numer Serii</th>
                                     <th style="border: none; padding: 6px; text-align: left;">Data Zakupu</th>
                                     <th style="border: none; padding: 6px; text-align: left;">Data Ważności</th>
-                                    <th style="border: none; padding: 6px; text-align: left;">Pozostało</th>
+                                    <th style="border: none; padding: 6px; text-align: center;">Z dostawy</th>
+                                    <th style="border: none; padding: 6px; text-align: center;">Pozostało z serii</th>
                                 </tr>
                 `;
-                
+
                 activeBatches.forEach(b => {
+                    const origQty = b.iloscOryginalna !== undefined ? b.iloscOryginalna : '-';
                     batchesHtml += `
                         <tr style="border-bottom: 1px dashed #f0f0f0;">
                             <td style="border: none; padding: 6px; font-weight: bold; color: #34495e;">${b.nrSerii}</td>
                             <td style="border: none; padding: 6px;">${b.dataZakupu}</td>
                             <td style="border: none; padding: 6px; color: #e67e22;">${b.dataWaznosci}</td>
-                            <td style="border: none; padding: 6px; font-weight: bold; color: #27ae60; font-size: 14px;">${b.iloscAktualna}</td>
+                            <td style="border: none; padding: 6px; text-align: center; color: #666;">${origQty}</td>
+                            <td style="border: none; padding: 6px; text-align: center; font-weight: bold; color: #27ae60; font-size: 14px;">${b.iloscAktualna}</td>
                         </tr>
                     `;
                 });
-                
+
                 batchesHtml += `</table></div></td>`;
                 trBatches.innerHTML = batchesHtml;
                 magazynTableBody.appendChild(trBatches);
@@ -30865,24 +30879,25 @@ window.toggleBatchesRow = function(productId, spanElement) {
     const row = document.getElementById(`batches-row-${productId}`);
     if (!row) return;
 
-    if (row.style.display === 'none' || row.style.display === '') {
-        // ✅ POPRAWKA: Zdejmujemy sztuczne ukrycie. Przeglądarka sama dobierze układ (flex/block/table-row)
-        row.style.display = ''; 
-        
-        // Zabezpieczenie, jeśli arkusz stylów aplikacji domyślnie chowa wiersze
-        if (window.getComputedStyle(row).display === 'none') {
-            row.style.display = 'table-row';
-        }
-        if (window.getComputedStyle(row).display === 'none') {
-            row.style.display = 'block'; 
-        }
+    const isHidden = (row.style.display === 'none') || (window.getComputedStyle(row).display === 'none');
 
-        spanElement.textContent = '[-]';
-        spanElement.style.color = '#c0392b'; 
+    if (isHidden) {
+        row.style.display = 'table-row';
+        if (window.getComputedStyle(row).display === 'none') {
+            row.style.display = 'block';
+        }
+        if (spanElement) {
+            spanElement.textContent = '[-]';
+            spanElement.style.color = '#c0392b';
+            spanElement.title = 'Zwiń aktywne partie';
+        }
     } else {
         row.style.display = 'none';
-        spanElement.textContent = '[+]';
-        spanElement.style.color = '#27ae60'; 
+        if (spanElement) {
+            spanElement.textContent = '[+]';
+            spanElement.style.color = '#27ae60';
+            spanElement.title = 'Rozwiń aktywne partie (FIFO)';
+        }
     }
 };
     /* ======================================================== */
