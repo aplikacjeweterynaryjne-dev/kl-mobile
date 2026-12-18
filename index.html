@@ -2749,7 +2749,7 @@ tr.filled-row td {
             
 <!-- ✅ NOWA SEKCJA ZAAWANSOWANEGO DOŁADOWANIA -->
            <div id="topUpAdvancedSection" style="display: none; margin-top: 15px; border-top: 1px dashed #ccc; padding-top: 15px;">
-                <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
+               <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
                     <div style="flex: 1; min-width: 120px;">
                         <label style="font-size: 12px; font-weight: bold; color: #2980b9;">Data zakupu *</label>
                         <input type="date" id="topUpDataZakupu" style="width: 100%; padding: 6px; box-sizing: border-box;">
@@ -2757,6 +2757,10 @@ tr.filled-row td {
                     <div style="flex: 1; min-width: 120px;">
                         <label style="font-size: 12px; font-weight: bold; color: #2980b9;">Nr Serii *</label>
                         <input type="text" id="topUpNrSerii" placeholder="Wpisz serię" style="width: 100%; padding: 6px; box-sizing: border-box;">
+                    </div>
+                    <div style="flex: 1; min-width: 140px;">
+                        <label style="font-size: 12px; font-weight: bold; color: #2980b9;">Nr pozwolenia</label>
+                        <input type="text" id="topUpNrPozwolenia" placeholder="Nr pozwolenia..." style="width: 100%; padding: 6px; box-sizing: border-box;">
                     </div>
                 </div>
                 <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
@@ -4337,9 +4341,13 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
                 <label for="productFormKatStosowania">Kategoria stosowania</label>
                 <input type="text" id="productFormKatStosowania" placeholder="Np. Bydło, Trzoda chlewna">
             </div>
-            <div class="form-row">
+<div class="form-row">
                 <label for="productFormKatDostepnosci">Kategoria dostępności</label>
                 <input type="text" id="productFormKatDostepnosci" placeholder="Np. Rp, OTC">
+            </div>
+            <div class="form-row">
+                <label for="productFormNrPozwolenia">Nr pozwolenia na dopuszczenie do obrotu</label>
+                <input type="text" id="productFormNrPozwolenia" placeholder="Np. 1234/01">
             </div>
         </div>
     </details>
@@ -11173,15 +11181,16 @@ if (produktTableBody) {
                 productFormKarencja.value = data.karencja || '';
                 productFormStan.value = data.stanMagazynowy !== undefined ? parseInt(data.stanMagazynowy) : '';
 
-                // Wczytaj nowe pola
+               // Wczytaj nowe pola
                 document.getElementById('productFormPodmiot').value = data.podmiot || '';
                 document.getElementById('productFormPostac').value = data.postac || '';
                 document.getElementById('productFormOpakowanie').value = data.opakowanie || '';
                 document.getElementById('productFormKatStosowania').value = data.katStosowania || '';
                 document.getElementById('productFormKatDostepnosci').value = data.katDostepnosci || '';
+                document.getElementById('productFormNrPozwolenia').value = data.nrPozwolenia || '';
                 
                 // Jeśli którekolwiek z nowych pól ma wartość, automatycznie rozwiń sekcję
-                if (data.podmiot || data.postac || data.opakowanie) {
+                if (data.podmiot || data.postac || data.opakowanie || data.katStosowania || data.katDostepnosci || data.nrPozwolenia) {
                     document.getElementById('productAdvancedDetails').open = true;
                 } else {
                     document.getElementById('productAdvancedDetails').open = false;
@@ -11342,12 +11351,13 @@ if (addNewProductBtn) {
         productFormKarencja.value = '';
         productFormStan.value = '';
         
-        // Wyczyść nowe pola Karty Obrotu
+      // Wyczyść nowe pola Karty Obrotu
         document.getElementById('productFormPodmiot').value = '';
         document.getElementById('productFormPostac').value = '';
         document.getElementById('productFormOpakowanie').value = '';
         document.getElementById('productFormKatStosowania').value = '';
         document.getElementById('productFormKatDostepnosci').value = '';
+        document.getElementById('productFormNrPozwolenia').value = '';
         document.getElementById('productAdvancedDetails').open = false; // Zwiń na start
         
         productFormModal.style.display = 'flex';
@@ -11432,6 +11442,7 @@ saveProductBtn.addEventListener('click', async () => {
         const opakowanie = document.getElementById('productFormOpakowanie').value.trim();
         const katStosowania = document.getElementById('productFormKatStosowania').value.trim();
         const katDostepnosci = document.getElementById('productFormKatDostepnosci').value.trim();
+        const nrPozwolenia = document.getElementById('productFormNrPozwolenia').value.trim();
 
         const docId = productFormDocId.value; 
 
@@ -11460,8 +11471,9 @@ saveProductBtn.addEventListener('click', async () => {
             podmiot: podmiot,
             postac: postac,
             opakowanie: opakowanie,
-            katStosowania: katStosowania,
-            katDostepnosci: katDostepnosci
+     katStosowania: katStosowania,
+            katDostepnosci: katDostepnosci,
+            nrPozwolenia: nrPozwolenia
         };
 
         saveProductBtn.disabled = true;
@@ -19996,6 +20008,8 @@ function openTopUpModal(targetUser) {
             advSection.style.display = 'block';
             document.getElementById('topUpDataZakupu').value = getLocalDateString(); // Dziś
             document.getElementById('topUpNrSerii').value = '';
+            const nrPozwEl = document.getElementById('topUpNrPozwolenia');
+            if (nrPozwEl) nrPozwEl.value = '';
             document.getElementById('topUpDataWaznosci').value = '';
             document.getElementById('topUpDostawca').value = '';
             document.getElementById('topUpLiczbaOpakowan').value = '';
@@ -20026,14 +20040,16 @@ if (topUpProductInput) {
             if (typeof produktyGlowneCache !== 'undefined') {
                 productId = produktyGlowneCache.get(val);
             }
-
-            if (productId && cachedProducts) {
-                // 1. Zaciągnij aktualny numer serii z Głównej Bazy Produktów
+// 1. Zaciągnij aktualny numer serii i numer pozwolenia z Głównej Bazy Produktów
                 const productData = cachedProducts.find(p => p.id === productId);
                 if (productData && productData.nrSerii) {
                     document.getElementById('topUpNrSerii').value = productData.nrSerii;
                 } else {
                     document.getElementById('topUpNrSerii').value = '';
+                }
+                const topUpNrPozwEl = document.getElementById('topUpNrPozwolenia');
+                if (topUpNrPozwEl) {
+                    topUpNrPozwEl.value = (productData && productData.nrPozwolenia) ? productData.nrPozwolenia : '';
                 }
 
                 // 2. Pobierz ostatniego dostawcę i gabaryt z logów (opcjonalne udogodnienie)
@@ -20093,6 +20109,7 @@ if (topUpAddBtn) {
             
             advData.dataZakupu = dataZakupuInput ? dataZakupuInput.value : '';
             advData.nrSerii = nrSeriiInput ? nrSeriiInput.value.trim() : '';
+            advData.nrPozwolenia = document.getElementById('topUpNrPozwolenia')?.value.trim() || '';
             advData.dataWaznosci = document.getElementById('topUpDataWaznosci')?.value || ''; 
             advData.dostawca = document.getElementById('topUpDostawca')?.value.trim() || '';
             advData.liczbaOpakowan = parseFloat(document.getElementById('topUpLiczbaOpakowan')?.value) || null;
@@ -20121,7 +20138,8 @@ if (topUpAddBtn) {
         if (currentUserProfile && currentUserProfile.zaawansowanyMagazyn) {
             const nrSeriiInput = document.getElementById('topUpNrSerii');
             if (nrSeriiInput) nrSeriiInput.value = '';
-            
+            const nrPozwInput = document.getElementById('topUpNrPozwolenia');
+            if (nrPozwInput) nrPozwInput.value = '';
             const dataWaznosciInput = document.getElementById('topUpDataWaznosci');
             if (dataWaznosciInput) dataWaznosciInput.value = '';
             
@@ -20173,8 +20191,9 @@ function renderTopUpList() {
             // ✅ Komórka: Seria i Data (Tylko tryb zaawansowany)
             if (isAdv) {
                 htmlContent += `
-                <td style="padding:8px; border-bottom:1px solid #eee; text-align:center; font-size:12px; color: #555;">
+               <td style="padding:8px; border-bottom:1px solid #eee; text-align:center; font-size:12px; color: #555;">
                     Seria: <b style="color:#2980b9;">${item.nrSerii || '-'}</b><br>
+                    ${item.nrPozwolenia ? `Pozw.: <b>${item.nrPozwolenia}</b><br>` : ''}
                     <span style="color:#888;">Zakup: ${item.dataZakupu || '-'}</span>
                 </td>
                 `;
@@ -20274,20 +20293,30 @@ if (topUpConfirmBtn) {
                     stan_po: stanPo,
                     // Nowe, zaawansowane pola (będą undefined jeśli wyłączone, Firestore to obsłuży jeśli usuniemy, ale dla bezpieczeństwa sprawdzamy)
                     data_zakupu: item.dataZakupu || null,
-                    nr_serii: item.nrSerii || null,
+        nr_serii: item.nrSerii || null,
+                    nr_pozwolenia: item.nrPozwolenia || null,
                     data_waznosci: item.dataWaznosci || null,
                     dostawca: item.dostawca || null,
                     liczba_opakowan: item.liczbaOpakowan || null,
                     pojemnosc_opakowania: item.pojemnoscOpakowania || null
                 });
 
-                // ✅ AUTO-AKTUALIZACJA BAZY PRODUKTÓW (Szablonów)
-                if (currentUserProfile && currentUserProfile.zaawansowanyMagazyn && item.nrSerii) {
+                // ✅ AUTO-AKTUALIZACJA BAZY PRODUKTÓW (Nr Serii i Nr Pozwolenia)
+                if (currentUserProfile && currentUserProfile.zaawansowanyMagazyn && cachedProducts) {
                     const productData = cachedProducts.find(p => p.id === item.id);
-                    // Jeśli wpisana seria jest inna niż ta bazowa -> zaktualizuj globalnie!
-                    if (productData && productData.nrSerii !== item.nrSerii) {
-                        db.collection("leki").doc(item.id).update({ nrSerii: item.nrSerii }).catch(console.error);
-                        productData.nrSerii = item.nrSerii; // Zaktualizuj w pamięci
+                    if (productData) {
+                        const patchLek = {};
+                        if (item.nrSerii && productData.nrSerii !== item.nrSerii) {
+                            patchLek.nrSerii = item.nrSerii;
+                            productData.nrSerii = item.nrSerii;
+                        }
+                        if (item.nrPozwolenia && (productData.nrPozwolenia || '') !== item.nrPozwolenia) {
+                            patchLek.nrPozwolenia = item.nrPozwolenia;
+                            productData.nrPozwolenia = item.nrPozwolenia;
+                        }
+                        if (Object.keys(patchLek).length > 0) {
+                            db.collection("leki").doc(item.id).update(patchLek).catch(console.error);
+                        }
                     }
                 }
             }
@@ -30747,13 +30776,23 @@ function generateKartaObrotuReport(logs, filters) {
     // 💡 TWORZYMY STRUKTURĘ ZGODNĄ Z OFICJALNYM WZOREM
     const reportHTML = `
         <div style="font-family: Arial, sans-serif; font-size: 11px; color: #000; width: 100%; overflow-x: auto; background: #fff; padding: 15px; border-radius: 8px;">
-            <h2 style="text-align: center; font-size: 14px; font-weight: bold; margin-bottom: 20px; text-transform: uppercase;">
-                Wzór<br>Dokumentacja Obrotu Detalicznego Produktami Leczniczymi Weterynaryjnymi
+         <h2 style="text-align: center; font-size: 14px; font-weight: bold; margin-bottom: 20px; text-transform: uppercase;">
+                Dokumentacja Obrotu Detalicznego Produktami Leczniczymi Weterynaryjnymi
             </h2>
             
-            <div style="margin-bottom: 20px; border: 1px dashed #ccc; padding: 15px; width: 250px; text-align: center; color: #777;">
-                Pieczęć zakładu leczniczego dla zwierząt<br><br>
-                <strong style="color: #000; font-size: 12px;">${currentUserProfile['Nazwa lecznicy'] || '-'}</strong>
+            <div style="display: flex; justify-content: space-between; align-items: stretch; gap: 16px; margin-bottom: 20px; flex-wrap: wrap;">
+                <div style="border: 1px dashed #ccc; padding: 15px; width: 260px; text-align: center; color: #777; box-sizing: border-box;">
+                    Pieczęć zakładu leczniczego dla zwierząt<br><br>
+                    <strong style="color: #000; font-size: 12px;">${currentUserProfile['Nazwa lecznicy'] || '-'}</strong>
+                </div>
+                <div style="border: 1px solid #000; padding: 12px 16px; flex: 1; min-width: 240px; display: flex; flex-direction: column; justify-content: center; box-sizing: border-box;">
+                    <div style="font-size: 11px; color: #333; margin-bottom: 6px; font-weight: bold;">
+                        Nr pozwolenia na dopuszczenie do obrotu:
+                    </div>
+                    <div style="font-size: 14px; font-weight: bold; color: #000;">
+                        ${baseProduct.nrPozwolenia || '-'}
+                    </div>
+                </div>
             </div>
 
             <table style="width: 100%; border-collapse: collapse; margin-bottom: 15px; font-size: 11px;">
