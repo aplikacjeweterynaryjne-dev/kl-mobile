@@ -40397,45 +40397,67 @@ document.addEventListener('DOMContentLoaded', () => {
 </script>
 <script>
 // =========================================================================
-// ✅ MODUŁ 5 v2: 3 TRYBY MAGAZYNU + OSOBNY MAGAZYN CENTRALNY + POPRAWIONY
-//    PARSER PDF (CENTROWET KS-HFW & DOWET STREAMSOFT)
+// ✅ MODUŁ 5: MAGAZYN CENTRALNY, PRZESUNIĘCIA, ZASTĘPSTWO NA MAGAZYNIE KOLEGI
+//    ORAZ IMPORTER FAKTUR PDF (CENTROWET / DOWET / FALLBACK)
 // =========================================================================
 (function () {
     const PDFJS_MAIN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
     const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-    const CENTRAL_WAREHOUSE_PREFIX = '__CENTRAL_CLINIC__';
 
     const esc = (v) => String(v ?? '')
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const escAttr = (v) => esc(v).replace(/'/g, '&#39;');
-    const todayISO = () => (typeof getLocalDateString === 'function' ? getLocalDateString() : new Date().toISOString().split('T')[0]);
-    const roundQty = (n) => parseFloat((parseFloat(n) || 0).toFixed(3));
-    const normPL = (s) => String(s || '').toLowerCase()
-        .replace(/ą/g, 'a').replace(/ć/g, 'c').replace(/ę/g, 'e').replace(/ł/g, 'l')
-        .replace(/ń/g, 'n').replace(/ó/g, 'o').replace(/ś/g, 's').replace(/ź/g, 'z').replace(/ż/g, 'z');
-    const normAliasKey = (s) => normPL(s).replace(/#/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
 
-    function parsePlNum(raw) {
-        if (raw === null || raw === undefined) return NaN;
-        const s = String(raw).replace(/[\s\u00a0]+/g, '').replace(',', '.').replace(/[^0-9.\-]/g, '');
-        return s ? parseFloat(s) : NaN;
+    const escAttr = (v) => esc(v).replace(/'/g, '&#39;');
+
+    function todayISO() {
+        return typeof getLocalDateString === 'function'
+            ? getLocalDateString()
+            : new Date().toISOString().split('T')[0];
+    }
+
+    function isoToPL(iso) {
+        if (!iso) return '---';
+        const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        return m ? `${m[3]}.${m[2]}.${m[1]}` : String(iso);
     }
 
     function dmyToIso(str) {
         if (!str) return '';
-        const m = String(str).trim().match(/^(\d{2})[.\-/](\d{2})[.\-/](\d{4})$/);
-        return m ? `${m[3]}-${m[2]}-${m[1]}` : (/^\d{4}-\d{2}-\d{2}$/.test(str) ? str : '');
+        const s = String(str).trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+        const m = s.match(/^(\d{2})[.\-/](\d{2})[.\-/](\d{4})$/);
+        return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
     }
 
-    function getCentralDocId() {
-        const cid = currentUserProfile?.['ID lecznicy'] || 'default';
-        return `${CENTRAL_WAREHOUSE_PREFIX}${cid}`;
+    function parsePlNum(raw) {
+        if (raw === null || raw === undefined) return NaN;
+        const s = String(raw)
+            .replace(/[\s\u00a0]+/g, '')
+            .replace(',', '.')
+            .replace(/[^0-9.\-]/g, '');
+        return s ? parseFloat(s) : NaN;
     }
 
-    function getClinicMode() {
-        const mode = currentUserProfile?.trybMagazynu;
-        if (mode) return mode;
-        return currentUserProfile?.magazynCentralny ? 'solo_own_central' : 'multi_staff';
+    function roundQty(n) {
+        const val = parseFloat(n) || 0;
+        return parseFloat(val.toFixed(3));
+    }
+
+    function normPL(str) {
+        return String(str || '').toLowerCase()
+            .replace(/ą/g, 'a').replace(/ć/g, 'c').replace(/ę/g, 'e')
+            .replace(/ł/g, 'l').replace(/ń/g, 'n').replace(/ó/g, 'o')
+            .replace(/ś/g, 's').replace(/ź/g, 'z').replace(/ż/g, 'z');
+    }
+
+    function normAliasKey(str) {
+        return normPL(str)
+            .replace(/#/g, ' ')
+            .replace(/[^a-z0-9]+/g, ' ')
+            .trim();
     }
 
     function canUserTransferStock() {
@@ -40445,225 +40467,1007 @@ document.addEventListener('DOMContentLoaded', () => {
             || currentUserProfile.mozePrzesuwacMagazyny === true;
     }
 
-    // --- 3 TRYBY MAGAZYNU W KONFIGURACJI ---
-    function ensureClinicModeControlInConfigModal() {
-        const konfigForm = document.getElementById('konfiguracjaFormModal');
-        if (!konfigForm || document.getElementById('konfigFormTrybMagazynu')) return;
-
-        const centralCb = document.getElementById('konfigFormMagazynCentralny');
-        const anchor = centralCb ? centralCb.closest('.form-row') : null;
-        if (!anchor) return;
-
-        const box = document.createElement('div');
-        box.className = 'form-row';
-        box.style.cssText = 'background:#eef6fb; padding:10px; border-radius:6px; margin-top:6px; border:1px solid #90caf9;';
-        box.innerHTML = `
-            <label for="konfigFormTrybMagazynu" style="font-size:15px; font-weight:700; color:#0d47a1; display:block; margin-bottom:4px;">
-                🏢 Model magazynowy lecznicy (3 warianty)
-            </label>
-            <select id="konfigFormTrybMagazynu" style="width:100%; padding:7px; font-size:14px; border-radius:6px; border:1px solid #90caf9; background:#fff;">
-                <option value="solo_own_central">1a. Jednoosobowa — własny magazyn jako centralny</option>
-                <option value="solo_separate_central">1b. Jednoosobowa — oddzielny magazyn centralny</option>
-                <option value="multi_staff">2. Wieloosobowa — z magazynem centralnym lub bez (rozpis na zespół)</option>
-            </select>
-        `;
-        anchor.insertAdjacentElement('beforebegin', box);
-
-        const sel = document.getElementById('konfigFormTrybMagazynu');
-        sel.value = getClinicMode();
-        sel.addEventListener('change', () => {
-            if (centralCb) centralCb.checked = (sel.value === 'solo_own_central');
-        });
-
-        const saveBtn = document.getElementById('saveKonfiguracjaBtn');
-        if (saveBtn && !saveBtn.dataset.modeHooked) {
-            saveBtn.dataset.modeHooked = '1';
-            saveBtn.addEventListener('click', () => {
-                const editId = document.getElementById('konfiguracjaFormDocId')?.value;
-                const chosenMode = sel.value;
-                const isOwnCentral = (chosenMode === 'solo_own_central');
-                if (centralCb) centralCb.checked = isOwnCentral;
-                setTimeout(() => {
-                    if (editId && currentUserProfile) {
-                        db.collection('konfiguracja').doc(editId).set({
-                            trybMagazynu: chosenMode,
-                            magazynCentralny: isOwnCentral
-                        }, { merge: true }).catch(() => {});
-                        if (currentUserProfile.id === editId) {
-                            currentUserProfile.trybMagazynu = chosenMode;
-                            currentUserProfile.magazynCentralny = isOwnCentral;
-                        }
-                    }
-                }, 400);
-            }, true);
-        }
-    }
-
     async function fetchClinicWarehouses() {
         if (!currentUserProfile || !currentUserProfile['ID lecznicy']) return [];
-        const clinicId = currentUserProfile['ID lecznicy'];
-        const mode = getClinicMode();
-        const snap = await db.collection('konfiguracja').where('ID lecznicy', '==', clinicId).get();
+        const snap = await db.collection('konfiguracja')
+            .where('ID lecznicy', '==', currentUserProfile['ID lecznicy'])
+            .get();
         const list = [];
-
-        const hasSeparateCentral = (mode === 'solo_separate_central') || snap.docs.some(d => d.data().oddzielnyMagazynCentralny === true);
-        if (hasSeparateCentral) {
-            list.push({
-                docId: getCentralDocId(),
-                uid: '',
-                name: 'Magazyn Centralny Lecznicy',
-                isCentral: true,
-                isSharedCentral: true
-            });
-        }
-
         snap.forEach(doc => {
             const d = doc.data();
             const role = String(d.Rola || '').toLowerCase();
-            if (role === 'klient' || role === 'hodowca' || !d.uzywaStanowMagazynowych) return;
+            if (role === 'klient' || role === 'hodowca') return;
+            if (!d.uzywaStanowMagazynowych) return;
             list.push({
                 docId: doc.id,
                 uid: d.uid || '',
                 name: `${d.Imie || ''} ${d.Nazwisko || ''}`.trim() || d['Adres email'] || doc.id,
                 isCentral: d.magazynCentralny === true,
-                isSharedCentral: false
+                zaawansowanyMagazyn: d.zaawansowanyMagazyn === true
             });
         });
-
         list.sort((a, b) => (b.isCentral - a.isCentral) || a.name.localeCompare(b.name, 'pl'));
         return list;
     }
 
-    // --- PDF.JS ---
+    // =========================================================================
+    // A. PRACA NA MAGAZYNIE KOLEGI (PROŚBA + ZAKRES DAT + AUTORYZACJA WŁAŚCICIELA)
+    // =========================================================================
+    window._activeSubRequest = null;
+    let subRequestsCache = [];
+    let subModalShownNotif = false;
+
+    function subStorageKey() {
+        return `kl_active_sub_req_${currentUserProfile?.uid || 'none'}`;
+    }
+
+    window.getActiveStockContext = function () {
+        if (!currentUserProfile) return { docId: '', uid: '', ownerName: '', isSubstitute: false, requestId: '' };
+        const req = window._activeSubRequest;
+        const t = todayISO();
+        if (req && req.status === 'zatwierdzone' && t >= req.dataOd && t <= req.dataDo && req.ownerDocId) {
+            return {
+                docId: req.ownerDocId,
+                uid: req.ownerUid || '',
+                ownerName: req.ownerName || 'Kolega',
+                isSubstitute: true,
+                requestId: req.id || '',
+                dataOd: req.dataOd,
+                dataDo: req.dataDo
+            };
+        }
+        return {
+            docId: currentUserProfile.id,
+            uid: currentUserProfile.uid,
+            ownerName: `${currentUserProfile.Imie || ''} ${currentUserProfile.Nazwisko || ''}`.trim(),
+            isSubstitute: false,
+            requestId: ''
+        };
+    };
+
+    window.getActiveStockDocId = function () {
+        return window.getActiveStockContext().docId;
+    };
+
+    window.isSubstituteWarehouseActive = function () {
+        return window.getActiveStockContext().isSubstitute;
+    };
+
+    async function loadSubstituteRequests(showToastAlert = false) {
+        if (!currentUserProfile || !currentUserProfile.uid || !currentUserProfile['ID lecznicy']) return;
+        try {
+            const snap = await db.collection('magazynZastepstwa')
+                .where('id_lecznicy', '==', currentUserProfile['ID lecznicy'])
+                .get();
+
+            subRequestsCache = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            subRequestsCache.sort((a, b) => String(b.dataOd || '').localeCompare(String(a.dataOd || '')));
+
+            const t = todayISO();
+            // Weryfikacja zapamiętanego aktywnego zastępstwa
+            let savedSubId = '';
+            try { savedSubId = localStorage.getItem(subStorageKey()) || ''; } catch (_) {}
+
+            if (savedSubId) {
+                const found = subRequestsCache.find(r =>
+                    r.id === savedSubId &&
+                    r.requesterUid === currentUserProfile.uid &&
+                    r.status === 'zatwierdzone' &&
+                    t >= r.dataOd && t <= r.dataDo
+                );
+                if (found) {
+                    window._activeSubRequest = found;
+                } else {
+                    window._activeSubRequest = null;
+                    try { localStorage.removeItem(subStorageKey()); } catch (_) {}
+                    if (typeof showToast === 'function') showToast('Zastępstwo na magazynie kolegi wygasło lub zostało zakończone — przełączono na Twój magazyn.', 'info', 4000);
+                    if (typeof loadMagazynCache === 'function') await loadMagazynCache(currentUserProfile.uid);
+                }
+            } else {
+                window._activeSubRequest = null;
+            }
+
+            // Powiadomienie na starcie o oczekujących prośbach dla mojego samochodu/magazynu
+            const pendingForMe = subRequestsCache.filter(r => r.ownerUid === currentUserProfile.uid && r.status === 'oczekuje');
+            if (showToastAlert && pendingForMe.length > 0 && !subModalShownNotif) {
+                subModalShownNotif = true;
+                if (typeof showToast === 'function') {
+                    showToast(`🔔 Masz ${pendingForMe.length} oczekującą prośbę o pracę na Twoim magazynie (sprawdź zakładkę Mój Magazyn)!`, 'info', 6000);
+                }
+            }
+
+            renderSubstitutePanelUI();
+            renderCardSubstituteBanner();
+        } catch (err) {
+            console.warn('Błąd ładowania zastępstw magazynowych:', err);
+        }
+    }
+
+    function ensureSubstitutePanelContainer() {
+        const sec = document.getElementById('mojMagazynSection');
+        if (!sec) return null;
+        let panel = document.getElementById('substituteWarehousePanel');
+        if (!panel) {
+            panel = document.createElement('div');
+            panel.id = 'substituteWarehousePanel';
+            panel.style.cssText = 'margin: 10px 0 14px 0; padding: 12px; border-radius: 10px; border: 1.5px solid #ce93d8; background: #faf5ff;';
+            const anchor = document.getElementById('adminMagazynToggle') || document.getElementById('magazynControls');
+            if (anchor && anchor.parentElement === sec) sec.insertBefore(panel, anchor);
+            else sec.prepend(panel);
+        }
+        return panel;
+    }
+
+    function renderSubstitutePanelUI() {
+        const panel = ensureSubstitutePanelContainer();
+        if (!panel || !currentUserProfile) return;
+
+        const t = todayISO();
+        const myUid = currentUserProfile.uid;
+        const incomingPending = subRequestsCache.filter(r => r.ownerUid === myUid && r.status === 'oczekuje');
+        const incomingActive = subRequestsCache.filter(r => r.ownerUid === myUid && r.status === 'zatwierdzone' && r.dataDo >= t);
+        const myApprovedToUse = subRequestsCache.filter(r => r.requesterUid === myUid && r.status === 'zatwierdzone' && t >= r.dataOd && t <= r.dataDo);
+        const myPendingOrFuture = subRequestsCache.filter(r => r.requesterUid === myUid && (r.status === 'oczekuje' || (r.status === 'zatwierdzone' && r.dataOd > t)));
+
+        const ctx = window.getActiveStockContext();
+        let html = `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                <strong style="color:#6a1b9a; font-size:14.5px;">🚗 Praca na magazynie kolegi (Zastępstwo)</strong>
+                <button type="button" class="btn small" onclick="openSubstituteRequestModal()" style="background:#8e44ad; color:#fff; border:none; font-weight:700; padding:6px 11px; font-size:12.5px;">
+                    📤 Wyślij prośbę
+                </button>
+            </div>
+        `;
+
+        if (ctx.isSubstitute) {
+            html += `
+                <div style="margin-top:8px; padding:9px 11px; border-radius:8px; background:#e3f2fd; border:1.5px solid #2196f3; color:#0d47a1; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <span style="font-size:13px;"><b>✅ AKTYWNIE PRACUJESZ NA MAGAZYNIE: ${esc(ctx.ownerName)}</b> (${isoToPL(ctx.dataOd)} – ${isoToPL(ctx.dataDo)})<br><small>Karty Leczenia zdejmują leki i serie z tego samochodu.</small></span>
+                    <button type="button" class="btn small" onclick="deactivateSubstituteWarehouse()" style="background:#fff; color:#0d47a1; border:1px solid #2196f3; font-weight:800;">↩️ Wróć na mój magazyn</button>
+                </div>
+            `;
+        }
+
+        incomingPending.forEach(r => {
+            html += `
+                <div style="margin-top:8px; padding:9px 11px; border-radius:8px; background:#fff8e1; border:1.5px solid #f39c12; color:#7d4200;">
+                    <div style="font-size:13px; margin-bottom:6px;">
+                        🔔 <b>${esc(r.requesterName)}</b> prosi o dostęp do Twojego magazynu w dniach <b>${isoToPL(r.dataOd)} – ${isoToPL(r.dataDo)}</b>
+                        ${r.notatka ? `<br><small>Powód: ${esc(r.notatka)}</small>` : ''}
+                    </div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <button type="button" class="btn small" onclick="decideSubstituteRequest('${r.id}', 'zatwierdzone')" style="background:#2e7d32; color:#fff; border:none; font-weight:700;">✅ Zatwierdź</button>
+                        <button type="button" class="btn warn small" onclick="decideSubstituteRequest('${r.id}', 'odrzucone')">❌ Odrzuć</button>
+                    </div>
+                </div>
+            `;
+        });
+
+        incomingActive.forEach(r => {
+            html += `
+                <div style="margin-top:8px; padding:8px 11px; border-radius:8px; background:#e8f5e9; border:1px solid #81c784; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:12.5px; color:#1b5e20;">
+                    <span>🔑 Zatwierdzono: <b>${esc(r.requesterName)}</b> korzysta z Twojego magazynu (${isoToPL(r.dataOd)} – ${isoToPL(r.dataDo)})</span>
+                    <button type="button" class="btn warn small" onclick="decideSubstituteRequest('${r.id}', 'zakonczone')" style="font-size:11.5px; padding:4px 8px;">🛑 Zakończ wcześniej</button>
+                </div>
+            `;
+        });
+
+        myApprovedToUse.forEach(r => {
+            if (ctx.isSubstitute && ctx.requestId === r.id) return;
+            html += `
+                <div style="margin-top:8px; padding:8px 11px; border-radius:8px; background:#f0fff4; border:1px solid #66bb6a; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:12.5px; color:#1b5e20;">
+                    <span>✅ Masz zgodę na magazyn: <b>${esc(r.ownerName)}</b> (${isoToPL(r.dataOd)} – ${isoToPL(r.dataDo)})</span>
+                    <button type="button" class="btn small" onclick="activateSubstituteWarehouse('${r.id}')" style="background:#2e7d32; color:#fff; border:none; font-weight:700;">🚗 Pracuj na tym magazynie</button>
+                </div>
+            `;
+        });
+
+        myPendingOrFuture.forEach(r => {
+            const label = r.status === 'oczekuje' ? '⏳ Czeka na potwierdzenie' : '📅 Zatwierdzone od ' + isoToPL(r.dataOd);
+            html += `
+                <div style="margin-top:6px; font-size:12px; color:#555; padding:5px 8px; background:#fff; border-radius:6px; border:1px solid #e0e0e0;">
+                    ${label}: <b>${esc(r.ownerName)}</b> (${isoToPL(r.dataOd)} – ${isoToPL(r.dataDo)})
+                </div>
+            `;
+        });
+
+        panel.innerHTML = html;
+    }
+
+    function renderCardSubstituteBanner() {
+        const kartaSec = document.getElementById('kartaLeczeniaSection');
+        if (!kartaSec) return;
+        let banner = document.getElementById('cardSubstituteActiveBanner');
+        const ctx = window.getActiveStockContext();
+
+        if (!ctx.isSubstitute) {
+            if (banner) banner.remove();
+            return;
+        }
+        if (!banner) {
+            banner = document.createElement('div');
+            banner.id = 'cardSubstituteActiveBanner';
+            banner.className = 'no-print-hint';
+            banner.style.cssText = 'margin: 0 0 10px 0; padding: 9px 12px; border-radius: 8px; background: #fff3e0; border: 1.5px solid #f39c12; color: #7d4200; font-size: 13px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;';
+            const tbl = kartaSec.querySelector('.table-container');
+            if (tbl) kartaSec.insertBefore(banner, tbl);
+            else kartaSec.prepend(banner);
+        }
+        banner.innerHTML = `
+            <span>🚗 Karta ściąga leki z magazynu kolegi: <b>${esc(ctx.ownerName)}</b> (ważne do ${isoToPL(ctx.dataDo)})</span>
+            <button type="button" onclick="deactivateSubstituteWarehouse()" style="background:#fff; border:1px solid #f39c12; color:#7d4200; border-radius:6px; padding:4px 9px; font-size:12px; font-weight:800; cursor:pointer;">↩️ Przełącz na mój</button>
+        `;
+    }
+
+    window.activateSubstituteWarehouse = async function (reqId) {
+        const found = subRequestsCache.find(r => r.id === reqId);
+        if (!found) return;
+        window._activeSubRequest = found;
+        try { localStorage.setItem(subStorageKey(), reqId); } catch (_) {}
+        if (typeof loadMagazynCache === 'function') await loadMagazynCache(currentUserProfile.uid);
+        if (typeof loadAndRenderMagazyn === 'function') await loadAndRenderMagazyn();
+        renderSubstitutePanelUI();
+        renderCardSubstituteBanner();
+        if (typeof showToast === 'function') showToast(`🚗 Aktywowano magazyn kolegi: ${found.ownerName}`, 'success');
+    };
+
+    window.deactivateSubstituteWarehouse = async function () {
+        window._activeSubRequest = null;
+        try { localStorage.removeItem(subStorageKey()); } catch (_) {}
+        if (typeof loadMagazynCache === 'function') await loadMagazynCache(currentUserProfile.uid);
+        if (typeof loadAndRenderMagazyn === 'function') await loadAndRenderMagazyn();
+        renderSubstitutePanelUI();
+        renderCardSubstituteBanner();
+        if (typeof showToast === 'function') showToast('↩️ Przełączono z powrotem na Twój magazyn.', 'info');
+    };
+
+    window.decideSubstituteRequest = async function (reqId, newStatus) {
+        const labels = {
+            zatwierdzone: 'zatwierdzić prośbę o dostęp do Twojego magazynu',
+            odrzucone: 'odrzucić tę prośbę',
+            zakonczone: 'zakończyć zastępstwo wcześniej'
+        };
+        if (!confirm(`Czy na pewno chcesz ${labels[newStatus] || 'zmienić status'}?`)) return;
+        try {
+            await db.collection('magazynZastepstwa').doc(reqId).update({
+                status: newStatus,
+                decidedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                decidedBy: `${currentUserProfile.Imie || ''} ${currentUserProfile.Nazwisko || ''}`.trim()
+            });
+            if (typeof showToast === 'function') showToast('Status zastępstwa został zaktualizowany.', 'success');
+            await loadSubstituteRequests(false);
+        } catch (err) {
+            alert('Błąd zapisu decyzji: ' + err.message);
+        }
+    };
+
+    window.openSubstituteRequestModal = async function () {
+        let modal = document.getElementById('substituteRequestModal');
+        if (!modal) {
+            modal = document.createElement('div');
+            modal.id = 'substituteRequestModal';
+            modal.className = 'product-search-modal';
+            modal.style.zIndex = '22200';
+            modal.innerHTML = `
+                <div class="form-card" style="width:94vw; max-width:440px; height:auto;">
+                    <h3 style="margin-top:0; color:#6a1b9a;">📤 Prośba o pracę na magazynie kolegi</h3>
+                    <div class="form-row">
+                        <label style="font-size:14px;">Wybierz kolegę / magazyn:</label>
+                        <select id="subReqOwnerSelect" style="font-size:15px;"></select>
+                    </div>
+                    <div style="display:flex; gap:10px;">
+                        <div class="form-row" style="flex:1;">
+                            <label style="font-size:14px;">Od dnia:</label>
+                            <input type="date" id="subReqDateFrom" style="font-size:15px;">
+                        </div>
+                        <div class="form-row" style="flex:1;">
+                            <label style="font-size:14px;">Do dnia:</label>
+                            <input type="date" id="subReqDateTo" style="font-size:15px;">
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <label style="font-size:14px;">Powód / notatka (opcjonalnie):</label>
+                        <input type="text" id="subReqNote" placeholder="np. Auto w warsztacie, zastępstwo" style="font-size:15px;">
+                    </div>
+                    <div class="form-actions" style="justify-content:space-between; margin-top:14px;">
+                        <button type="button" class="btn ghost" onclick="document.getElementById('substituteRequestModal').style.display='none'">Anuluj</button>
+                        <button type="button" class="btn primary" id="subReqSubmitBtn" style="background:#8e44ad; border-color:#6a1b9a;">📤 Wyślij prośbę</button>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(modal);
+            modal.querySelector('#subReqSubmitBtn').addEventListener('click', async () => {
+                const sel = document.getElementById('subReqOwnerSelect');
+                const opt = sel.options[sel.selectedIndex];
+                const dFrom = document.getElementById('subReqDateFrom').value;
+                const dTo = document.getElementById('subReqDateTo').value;
+                const note = document.getElementById('subReqNote').value.trim();
+
+                if (!sel.value) return alert('Wybierz kolegę z listy.');
+                if (!dFrom || !dTo || dTo < dFrom) return alert('Podaj poprawny zakres dat (Do >= Od).');
+
+                try {
+                    await db.collection('magazynZastepstwa').add({
+                        id_lecznicy: currentUserProfile['ID lecznicy'],
+                        requesterUid: currentUserProfile.uid,
+                        requesterDocId: currentUserProfile.id,
+                        requesterName: `${currentUserProfile.Imie || ''} ${currentUserProfile.Nazwisko || ''}`.trim(),
+                        ownerUid: opt.dataset.uid || '',
+                        ownerDocId: sel.value,
+                        ownerName: opt.dataset.name || opt.textContent,
+                        dataOd: dFrom,
+                        dataDo: dTo,
+                        notatka: note,
+                        status: 'oczekuje',
+                        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                    });
+                    modal.style.display = 'none';
+                    if (typeof showToast === 'function') showToast('Wysłano prośbę — poczekaj na zatwierdzenie kolegi.', 'success');
+                    await loadSubstituteRequests(false);
+                } catch (err) {
+                    alert('Błąd wysyłania prośby: ' + err.message);
+                }
+            });
+        }
+
+        const sel = document.getElementById('subReqOwnerSelect');
+        sel.innerHTML = '<option value="">Ładowanie listy...</option>';
+        document.getElementById('subReqDateFrom').value = todayISO();
+        document.getElementById('subReqDateTo').value = todayISO();
+        document.getElementById('subReqNote').value = '';
+        modal.style.display = 'flex';
+
+        const warehouses = await fetchClinicWarehouses();
+        const others = warehouses.filter(w => w.docId !== currentUserProfile.id);
+        if (others.length === 0) {
+            sel.innerHTML = '<option value="">Brak innych aktywnych magazynów w lecznicy</option>';
+        } else {
+            sel.innerHTML = '<option value="">-- Wybierz kolegę --</option>' + others.map(w =>
+                `<option value="${escAttr(w.docId)}" data-uid="${escAttr(w.uid)}" data-name="${escAttr(w.name)}">${w.isCentral ? '🏢 ' : '🚗 '}${esc(w.name)}</option>`
+            ).join('');
+        }
+    };
+
+    // Podpięcie odświeżania zastępstw do wejścia do Mój Magazyn oraz logowania
+    if (typeof window.onShowMojMagazyn === 'function') {
+        const _origOnShowMag = window.onShowMojMagazyn;
+        window.onShowMojMagazyn = async function () {
+            await loadSubstituteRequests(false);
+            return _origOnShowMag.apply(this, arguments);
+        };
+    }
+
+    if (typeof window.onShowKarta === 'function') {
+        const _origOnShowKarta = window.onShowKarta;
+        window.onShowKarta = async function () {
+            await loadSubstituteRequests(false);
+            return _origOnShowKarta.apply(this, arguments);
+        };
+    }
+
+    auth.onAuthStateChanged(u => {
+        if (!u) {
+            window._activeSubRequest = null;
+            subRequestsCache = [];
+            subModalShownNotif = false;
+            renderCardSubstituteBanner();
+        } else {
+            setTimeout(() => loadSubstituteRequests(true), 2000);
+        }
+    });
+
+    // =========================================================================
+    // B. PRZESUNIĘCIA MIĘDZYMAGAZYNOWE WEWNĄTRZ #topUpModal
+    // =========================================================================
+    window._topUpMode = 'delivery'; // 'delivery' | 'transfer'
+    let transferBasket = [];
+    let transferSourceDocId = '';
+    let transferSourceName = '';
+    let transferSourceStockMap = new Map();
+    let transferSourceLogs = [];
+
+    function ensureTopUpTransferUI() {
+        const subtitle = document.getElementById('topUpModalSubtitle');
+        if (!subtitle || document.getElementById('topUpModeSwitcherBox')) return;
+
+        const switcher = document.createElement('div');
+        switcher.id = 'topUpModeSwitcherBox';
+        switcher.style.cssText = 'display:none; gap:6px; margin-bottom:10px; background:#e8ecef; padding:4px; border-radius:8px;';
+        switcher.innerHTML = `
+            <button type="button" id="topUpModeDeliveryBtn" style="flex:1; padding:7px; border:none; border-radius:6px; font-weight:700; font-size:12.5px; cursor:pointer; background:#2e7d32; color:#fff;">📥 Dostawa z zewnątrz</button>
+            <button type="button" id="topUpModeTransferBtn" style="flex:1; padding:7px; border:none; border-radius:6px; font-weight:700; font-size:12.5px; cursor:pointer; background:transparent; color:#444;">🔄 Przesunięcie z innego magazynu</button>
+        `;
+        subtitle.insertAdjacentElement('afterend', switcher);
+
+        const transferBox = document.createElement('div');
+        transferBox.id = 'topUpTransferSourceBox';
+        transferBox.style.cssText = 'display:none; margin-bottom:12px; padding:10px; background:#f3e5f5; border:1px solid #ce93d8; border-radius:8px; font-size:13px;';
+        transferBox.innerHTML = `
+            <label style="font-weight:700; color:#6a1b9a; display:block; margin-bottom:4px;">Skąd pobieramy towar (magazyn źródłowy):</label>
+            <select id="topUpTransferSourceSelect" style="width:100%; padding:8px; font-size:14px; border:1px solid #ab47bc; border-radius:6px; background:#fff;"></select>
+            <div id="topUpTransferSourceInfo" style="margin-top:6px; font-size:12px; color:#4a148c; font-weight:700;"></div>
+            <div id="topUpTransferBatchPickerWrap" style="display:none; margin-top:8px;">
+                <label style="font-weight:700; color:#4a148c; font-size:12px; display:block; margin-bottom:3px;">Wybierz serię z magazynu źródłowego (FEFO):</label>
+                <select id="topUpTransferBatchSelect" style="width:100%; padding:7px; font-size:13px; border:1px solid #ab47bc; border-radius:6px; background:#fff;"></select>
+            </div>
+        `;
+        switcher.insertAdjacentElement('afterend', transferBox);
+
+        document.getElementById('topUpModeDeliveryBtn').addEventListener('click', () => setTopUpMode('delivery'));
+        document.getElementById('topUpModeTransferBtn').addEventListener('click', () => setTopUpMode('transfer'));
+
+        document.getElementById('topUpTransferSourceSelect').addEventListener('change', async function () {
+            transferSourceDocId = this.value;
+            const opt = this.options[this.selectedIndex];
+            transferSourceName = opt ? (opt.dataset.name || opt.textContent) : '';
+            transferBasket = [];
+            await loadTransferSourceData(transferSourceDocId);
+            renderTransferBasketUI();
+            refreshTransferBatchOptionsForSelectedProduct();
+        });
+
+        document.getElementById('topUpTransferBatchSelect').addEventListener('change', function () {
+            const opt = this.options[this.selectedIndex];
+            if (!opt || !opt.value) return;
+            const serEl = document.getElementById('topUpNrSerii');
+            const expEl = document.getElementById('topUpDataWaznosci');
+            if (serEl) serEl.value = opt.dataset.seria || '';
+            if (expEl && /^\d{4}-\d{2}-\d{2}$/.test(opt.dataset.exp || '')) expEl.value = opt.dataset.exp;
+        });
+
+        document.getElementById('topUpProductInput')?.addEventListener('input', () => {
+            if (window._topUpMode === 'transfer') {
+                setTimeout(refreshTransferBatchOptionsForSelectedProduct, 30);
+            }
+        });
+    }
+
+    async function loadTransferSourceData(sourceDocId) {
+        transferSourceStockMap.clear();
+        transferSourceLogs = [];
+        const infoEl = document.getElementById('topUpTransferSourceInfo');
+        if (!sourceDocId) {
+            if (infoEl) infoEl.textContent = '';
+            return;
+        }
+        if (infoEl) infoEl.textContent = '⏳ Pobieranie stanów źródła...';
+        try {
+            const [sSnap, lSnap] = await Promise.all([
+                db.collection('konfiguracja').doc(sourceDocId).collection('magazynOsobisty').get(),
+                db.collection('konfiguracja').doc(sourceDocId).collection('magazynOsobistyLog').orderBy('data', 'desc').get()
+            ]);
+            sSnap.forEach(d => transferSourceStockMap.set(d.id, parseFloat(d.data().stan) || 0));
+            transferSourceLogs = lSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+            if (infoEl) infoEl.textContent = `Załadowano stany (${transferSourceStockMap.size} pozycji). Wybierz produkt poniżej.`;
+        } catch (err) {
+            if (infoEl) infoEl.textContent = '❌ Błąd pobierania stanów źródła.';
+        }
+    }
+
+    function refreshTransferBatchOptionsForSelectedProduct() {
+        const infoEl = document.getElementById('topUpTransferSourceInfo');
+        const wrap = document.getElementById('topUpTransferBatchPickerWrap');
+        const sel = document.getElementById('topUpTransferBatchSelect');
+        if (window._topUpMode !== 'transfer' || !wrap || !sel) return;
+
+        const name = (document.getElementById('topUpProductInput')?.value || '').trim();
+        const pid = name && typeof produktyGlowneCache !== 'undefined' ? produktyGlowneCache.get(name) : null;
+        if (!pid || !transferSourceDocId) {
+            wrap.style.display = 'none';
+            return;
+        }
+
+        const avail = transferSourceStockMap.get(pid) || 0;
+        const alreadyInBasket = transferBasket
+            .filter(it => it.id === pid)
+            .reduce((acc, it) => acc + (parseFloat(it.ilosc) || 0), 0);
+        const netAvail = roundQty(avail - alreadyInBasket);
+
+        if (infoEl) {
+            infoEl.innerHTML = `Dostępne w „${esc(transferSourceName)}”: <b style="color:${netAvail > 0 ? '#1b5e20' : '#c0392b'};">${netAvail}</b>${alreadyInBasket > 0 ? ` (już w koszyku: ${alreadyInBasket})` : ''}`;
+        }
+
+        if (currentUserProfile?.zaawansowanyMagazyn && typeof calculateActiveBatches === 'function' && avail > 0) {
+            const batches = calculateActiveBatches(pid, avail, transferSourceLogs);
+            if (batches.length > 0) {
+                wrap.style.display = 'block';
+                sel.innerHTML = batches.map(b => {
+                    const expLabel = b.dataWaznosci && b.dataWaznosci !== 'Brak' ? ` | ważn.: ${b.dataWaznosci}` : '';
+                    return `<option value="${escAttr(b.nrSerii)}" data-seria="${escAttr(b.nrSerii)}" data-exp="${escAttr(b.dataWaznosci || '')}" data-avail="${b.iloscAktualna}">Seria: ${esc(b.nrSerii)} — dostępne: ${b.iloscAktualna}${esc(expLabel)}</option>`;
+                }).join('');
+                sel.dispatchEvent(new Event('change'));
+                return;
+            }
+        }
+        wrap.style.display = 'none';
+    }
+
+    async function setTopUpMode(mode) {
+        window._topUpMode = mode;
+        const delBtn = document.getElementById('topUpModeDeliveryBtn');
+        const trBtn = document.getElementById('topUpModeTransferBtn');
+        const trBox = document.getElementById('topUpTransferSourceBox');
+        const confirmBtn = document.getElementById('topUpConfirmBtn');
+
+        if (mode === 'transfer') {
+            if (delBtn) { delBtn.style.background = 'transparent'; delBtn.style.color = '#444'; }
+            if (trBtn) { trBtn.style.background = '#8e44ad'; trBtn.style.color = '#fff'; }
+            if (trBox) trBox.style.display = 'block';
+            if (confirmBtn) confirmBtn.textContent = '🔄 WYKONAJ PRZESUNIĘCIE';
+
+            const srcSel = document.getElementById('topUpTransferSourceSelect');
+            if (srcSel) {
+                srcSel.innerHTML = '<option value="">Ładowanie magazynów...</option>';
+                const list = await fetchClinicWarehouses();
+                const targetId = topUpTargetUser ? topUpTargetUser.docId : '';
+                const candidates = list.filter(w => w.docId !== targetId);
+                srcSel.innerHTML = '<option value="">-- Wybierz magazyn źródłowy --</option>' + candidates.map(w =>
+                    `<option value="${escAttr(w.docId)}" data-name="${escAttr(w.name)}">${w.isCentral ? '🏢 [CENTRALNY] ' : '🚗 '}${esc(w.name)}</option>`
+                ).join('');
+                if (candidates.length > 0 && candidates[0].isCentral) {
+                    srcSel.value = candidates[0].docId;
+                    transferSourceDocId = candidates[0].docId;
+                    transferSourceName = candidates[0].name;
+                    await loadTransferSourceData(transferSourceDocId);
+                } else {
+                    transferSourceDocId = '';
+                    transferSourceName = '';
+                }
+            }
+            renderTransferBasketUI();
+        } else {
+            if (delBtn) { delBtn.style.background = '#2e7d32'; delBtn.style.color = '#fff'; }
+            if (trBtn) { trBtn.style.background = 'transparent'; trBtn.style.color = '#444'; }
+            if (trBox) trBox.style.display = 'none';
+            if (confirmBtn) confirmBtn.textContent = '✅ DOŁADUJ STANY';
+            if (typeof renderTopUpList === 'function') renderTopUpList();
+        }
+    }
+
+    function renderTransferBasketUI() {
+        const tbody = document.getElementById('topUpListBody');
+        const empty = document.getElementById('topUpEmptyMsg');
+        const confirmBtn = document.getElementById('topUpConfirmBtn');
+        const thSerie = document.getElementById('thTopUpSerie');
+        const isAdv = Boolean(currentUserProfile?.zaawansowanyMagazyn);
+
+        if (thSerie) thSerie.style.display = isAdv ? 'table-cell' : 'none';
+        if (!tbody) return;
+        tbody.innerHTML = '';
+
+        if (transferBasket.length === 0) {
+            if (empty) empty.style.display = 'block';
+            if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.style.opacity = '0.5'; }
+            return;
+        }
+        if (empty) empty.style.display = 'none';
+        if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.style.opacity = '1'; }
+
+        transferBasket.forEach((it, i) => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td style="padding:8px; border-bottom:1px solid #eee;"><strong>${esc(it.nazwa)}</strong><br><small style="color:#6a1b9a;">Z: ${esc(transferSourceName)}</small></td>
+                ${isAdv ? `<td style="padding:8px; border-bottom:1px solid #eee; text-align:center; font-size:12px;">Seria: <b>${esc(it.nrSerii || '-')}</b>${it.dataWaznosci ? `<br><span style="color:#d35400;">Ważn.: ${esc(it.dataWaznosci)}</span>` : ''}</td>` : ''}
+                <td style="padding:8px; border-bottom:1px solid #eee; text-align:center; font-size:16px; font-weight:bold; color:#6a1b9a;">${it.ilosc}</td>
+                <td style="padding:8px; border-bottom:1px solid #eee; text-align:center;"><button type="button" class="btn warn small" onclick="removeTransferBasketItem(${i})" style="padding:2px 6px;">🗑</button></td>
+            `;
+            tbody.appendChild(tr);
+        });
+    }
+
+    window.removeTransferBasketItem = function (idx) {
+        transferBasket.splice(idx, 1);
+        renderTransferBasketUI();
+        refreshTransferBatchOptionsForSelectedProduct();
+    };
+
+    if (typeof window.openTopUpModal === 'function') {
+        const _origOpenTopUp = window.openTopUpModal;
+        window.openTopUpModal = function (targetUser) {
+            ensureTopUpTransferUI();
+            transferBasket = [];
+            transferSourceDocId = '';
+            const res = _origOpenTopUp.apply(this, arguments);
+            const sw = document.getElementById('topUpModeSwitcherBox');
+            if (sw) sw.style.display = canUserTransferStock() ? 'flex' : 'none';
+            setTopUpMode('delivery');
+            return res;
+        };
+    }
+
+    // Przechwycenie dodawania do listy w trybie Przesunięcia (nie ingeruje w zwykłą dostawę)
+    document.getElementById('topUpAddBtn')?.addEventListener('click', (e) => {
+        if (window._topUpMode !== 'transfer') return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+
+        if (!transferSourceDocId) return alert('Wybierz najpierw magazyn źródłowy!');
+        const name = (document.getElementById('topUpProductInput')?.value || '').trim();
+        const qty = parseFloat(document.getElementById('topUpQuantityInput')?.value);
+        if (!name) return alert('Wybierz produkt z listy!');
+        if (!qty || qty <= 0) return alert('Podaj poprawną ilość!');
+
+        const pid = typeof produktyGlowneCache !== 'undefined' ? produktyGlowneCache.get(name) : null;
+        if (!pid) return alert('Nie znaleziono produktu w bazie głównej.');
+
+        const avail = transferSourceStockMap.get(pid) || 0;
+        const already = transferBasket.filter(x => x.id === pid).reduce((a, b) => a + b.ilosc, 0);
+        if (qty + already > avail + 0.0001) {
+            return alert(`Za mały stan w magazynie źródłowym (${transferSourceName})!\nDostępne: ${roundQty(avail - already)}`);
+        }
+
+        const isAdv = Boolean(currentUserProfile?.zaawansowanyMagazyn);
+        const nrSerii = isAdv ? (document.getElementById('topUpNrSerii')?.value.trim() || '') : '';
+        if (isAdv && !nrSerii) return alert('Wybierz lub wpisz numer serii do przesunięcia.');
+
+        transferBasket.push({
+            id: pid,
+            nazwa: name,
+            ilosc: roundQty(qty),
+            nrSerii,
+            nrPozwolenia: document.getElementById('topUpNrPozwolenia')?.value.trim() || '',
+            dataWaznosci: document.getElementById('topUpDataWaznosci')?.value || '',
+            dataZakupu: document.getElementById('topUpDataZakupu')?.value || todayISO(),
+            dostawca: document.getElementById('topUpDostawca')?.value.trim() || '',
+            liczbaOpakowan: parseFloat(document.getElementById('topUpLiczbaOpakowan')?.value) || null,
+            pojemnoscOpakowania: parseFloat(document.getElementById('topUpPojemnoscOpakowania')?.value) || null
+        });
+
+        document.getElementById('topUpProductInput').value = '';
+        document.getElementById('topUpQuantityInput').value = '';
+        document.getElementById('topUpNrSerii').value = '';
+        document.getElementById('topUpTransferBatchPickerWrap').style.display = 'none';
+        renderTransferBasketUI();
+    }, true);
+
+    // Atomowy zapis przesunięcia (zdejmuje ze źródła, dodaje do docelowego)
+    document.getElementById('topUpConfirmBtn')?.addEventListener('click', async (e) => {
+        if (window._topUpMode !== 'transfer') return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+
+        if (!transferSourceDocId || !topUpTargetUser || !topUpTargetUser.docId) return alert('Brak magazynu źródłowego lub docelowego.');
+        if (transferBasket.length === 0) return alert('Lista przesunięcia jest pusta.');
+        if (!confirm(`Przesunąć ${transferBasket.length} pozycji z „${transferSourceName}” do „${topUpTargetUser.nazwa}”?`)) return;
+
+        const btn = document.getElementById('topUpConfirmBtn');
+        btn.disabled = true;
+        btn.textContent = '⏳ Przesuwanie...';
+
+        try {
+            const uniquePids = Array.from(new Set(transferBasket.map(it => it.id)));
+            const srcStock = new Map();
+            const dstStock = new Map();
+
+            await Promise.all(uniquePids.map(async (pid) => {
+                const [sDoc, tDoc] = await Promise.all([
+                    db.collection('konfiguracja').doc(transferSourceDocId).collection('magazynOsobisty').doc(pid).get(),
+                    db.collection('konfiguracja').doc(topUpTargetUser.docId).collection('magazynOsobisty').doc(pid).get()
+                ]);
+                srcStock.set(pid, sDoc.exists ? (parseFloat(sDoc.data().stan) || 0) : 0);
+                dstStock.set(pid, tDoc.exists ? (parseFloat(tDoc.data().stan) || 0) : 0);
+            }));
+
+            // Sprawdzenie świeżych stanów źródła przed zapisem
+            const totalNeeded = new Map();
+            transferBasket.forEach(it => totalNeeded.set(it.id, roundQty((totalNeeded.get(it.id) || 0) + it.ilosc)));
+            for (const [pid, need] of totalNeeded.entries()) {
+                const cur = srcStock.get(pid) || 0;
+                if (need > cur + 0.0001) {
+                    const pName = transferBasket.find(x => x.id === pid)?.nazwa || pid;
+                    throw new Error(`Za mały stan w źródle dla "${pName}" (dostępne: ${cur}, wymagane: ${need}).`);
+                }
+            }
+
+            const batch = db.batch();
+            const srcRunning = new Map(srcStock);
+            const dstRunning = new Map(dstStock);
+            const srcLogChanges = [];
+            const dstLogChanges = [];
+            const finalNames = new Map();
+
+            transferBasket.forEach(it => {
+                finalNames.set(it.id, it.nazwa);
+                const sBefore = srcRunning.get(it.id) || 0;
+                const sAfter = roundQty(sBefore - it.ilosc);
+                srcRunning.set(it.id, sAfter);
+
+                const dBefore = dstRunning.get(it.id) || 0;
+                const dAfter = roundQty(dBefore + it.ilosc);
+                dstRunning.set(it.id, dAfter);
+
+                const meta = {};
+                if (it.nrSerii) meta.nr_serii = it.nrSerii;
+                if (it.nrPozwolenia) meta.nr_pozwolenia = it.nrPozwolenia;
+                if (it.dataWaznosci) meta.data_waznosci = it.dataWaznosci;
+                if (it.dataZakupu) meta.data_zakupu = it.dataZakupu;
+                if (it.dostawca) meta.dostawca = it.dostawca;
+                if (it.liczbaOpakowan) meta.liczba_opakowan = it.liczbaOpakowan;
+                if (it.pojemnoscOpakowania) meta.pojemnosc_opakowania = it.pojemnoscOpakowania;
+
+                srcLogChanges.push({ id_produktu: it.id, nazwa_produktu: it.nazwa, ilosc: -it.ilosc, stan_przed: sBefore, stan_po: sAfter, ...meta });
+                dstLogChanges.push({ id_produktu: it.id, nazwa_produktu: it.nazwa, ilosc: it.ilosc, stan_przed: dBefore, stan_po: dAfter, ...meta });
+            });
+
+            uniquePids.forEach(pid => {
+                const nm = finalNames.get(pid);
+                batch.set(db.collection('konfiguracja').doc(transferSourceDocId).collection('magazynOsobisty').doc(pid), { stan: srcRunning.get(pid), produkt_nazwa: nm }, { merge: true });
+                batch.set(db.collection('konfiguracja').doc(topUpTargetUser.docId).collection('magazynOsobisty').doc(pid), { stan: dstRunning.get(pid), produkt_nazwa: nm }, { merge: true });
+            });
+
+            const transferId = 'tr_' + Date.now();
+            const who = `${currentUserProfile.Imie || ''} ${currentUserProfile.Nazwisko || ''}`.trim();
+
+            batch.set(db.collection('konfiguracja').doc(transferSourceDocId).collection('magazynOsobistyLog').doc(), {
+                typ: 'przesunięcie_wydanie',
+                data: firebase.firestore.FieldValue.serverTimestamp(),
+                kto_uid: currentUserProfile.uid,
+                kto_nazwa: who,
+                kierunek_nazwa: topUpTargetUser.nazwa,
+                transfer_id: transferId,
+                wycofany: false,
+                zmiany: srcLogChanges
+            });
+
+            batch.set(db.collection('konfiguracja').doc(topUpTargetUser.docId).collection('magazynOsobistyLog').doc(), {
+                typ: 'przesunięcie_przyjęcie',
+                data: firebase.firestore.FieldValue.serverTimestamp(),
+                kto_uid: currentUserProfile.uid,
+                kto_nazwa: who,
+                kierunek_nazwa: transferSourceName,
+                transfer_id: transferId,
+                wycofany: false,
+                zmiany: dstLogChanges
+            });
+
+            await batch.commit();
+            document.getElementById('topUpModal').style.display = 'none';
+            if (typeof showToast === 'function') showToast(`✅ Przesunięto ${transferBasket.length} poz. z „${transferSourceName}”.`, 'success');
+
+            if (topUpTargetUser.docId === window.getActiveStockDocId() && typeof loadMagazynCache === 'function') {
+                await loadMagazynCache(currentUserProfile.uid);
+            }
+            if (typeof loadAndRenderMagazyn === 'function' && document.getElementById('mojMagazynSection')?.style.display !== 'none') {
+                await loadAndRenderMagazyn();
+            }
+            if (typeof loadAndRenderWybranyMagazyn === 'function' && document.getElementById('zarzadzanieMagazynamiSection')?.style.display !== 'none') {
+                await loadAndRenderWybranyMagazyn();
+            }
+        } catch (err) {
+            alert('❌ Błąd przesunięcia: ' + err.message);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = '🔄 WYKONAJ PRZESUNIĘCIE';
+        }
+    }, true);
+
+    // =========================================================================
+    // C. IMPORTER FAKTUR PDF (CENTROWET KS-HFW / DOWET STREAMSOFT / FALLBACK)
+    // =========================================================================
+    let pdfInvState = {
+        fileName: '',
+        supplier: '',
+        invoiceNo: '',
+        issueDate: '',
+        items: [],
+        warehouses: [],
+        centralWarehouse: null,
+        aliasesMap: new Map(), // aliasNorm -> { docId, produktId, produktNazwa, przelicznik }
+        defaultTargetDocId: '',
+        duplicateInfo: null,
+        pickerRowIdx: -1
+    };
+
     async function ensurePdfJsLoaded() {
         if (typeof window.pdfjsLib === 'undefined') {
             await new Promise((resolve, reject) => {
                 const s = document.createElement('script');
                 s.src = PDFJS_MAIN;
                 s.onload = resolve;
-                s.onerror = () => reject(new Error('Nie udało się pobrać PDF.js.'));
+                s.onerror = () => reject(new Error('Nie udało się pobrać biblioteki PDF.js (sprawdź internet).'));
                 document.head.appendChild(s);
             });
         }
-        if (window.pdfjsLib?.GlobalWorkerOptions) {
+        if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
             window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
         }
     }
 
     function normalizePdfItems(rawItems) {
-        const items = (rawItems || [])
-            .map(it => ({ str: String(it.str || '').trim(), x: it.transform[4], y: it.transform[5], w: it.width || 0 }))
-            .filter(it => it.str.length > 0);
-        items.sort((a, b) => (Math.abs(b.y - a.y) > 2.5) ? (b.y - a.y) : (a.x - b.x));
+        const clean = [];
+        for (const it of rawItems || []) {
+            const s = String(it.str || '').trim();
+            if (!s) continue;
+            clean.push({ str: s, x: it.transform[4], y: it.transform[5], w: it.width || 0 });
+        }
+        clean.sort((a, b) => (Math.abs(b.y - a.y) > 2.2) ? (b.y - a.y) : (a.x - b.x));
+
         const merged = [];
-        for (const it of items) {
+        for (const it of clean) {
             const prev = merged[merged.length - 1];
-            if (prev && Math.abs(prev.y - it.y) <= 2.2 && (it.x - (prev.x + prev.w)) >= -2.5 && (it.x - (prev.x + prev.w)) <= 3.5) {
-                prev.str += it.str;
-                prev.w = (it.x + it.w) - prev.x;
-            } else {
-                merged.push({ ...it });
+            if (prev && Math.abs(prev.y - it.y) <= 2.0) {
+                const gap = it.x - (prev.x + prev.w);
+                if (gap >= -1.8 && gap <= 2.2) {
+                    prev.str += it.str;
+                    prev.w = (it.x + it.w) - prev.x;
+                    continue;
+                }
             }
+            merged.push({ ...it });
         }
         return merged;
     }
 
-    function groupLines(items, tol = 4.5) {
+    function groupToLines(items, yTol = 4.0) {
         const lines = [];
-        for (const it of [...items].sort((a, b) => b.y - a.y || a.x - b.x)) {
-            const line = lines.find(l => Math.abs(l.y - it.y) <= tol);
+        const sorted = [...items].sort((a, b) => (Math.abs(b.y - a.y) > yTol) ? (b.y - a.y) : (a.x - b.x));
+        for (const it of sorted) {
+            let line = null;
+            for (let i = lines.length - 1; i >= 0; i--) {
+                if (Math.abs(lines[i].y - it.y) <= yTol) { line = lines[i]; break; }
+            }
             if (line) line.items.push(it);
             else lines.push({ y: it.y, items: [it] });
         }
         lines.forEach(l => {
             l.items.sort((a, b) => a.x - b.x);
-            l.text = l.items.map(x => x.str).join(' ').replace(/\s+/g, ' ').trim();
+            l.text = l.items.map(x => x.str).join(' ');
         });
         return lines;
     }
 
-    function cleanProductName(raw) {
-        return String(raw || '')
+    function fixSoftHyphenBreaks(name) {
+        return String(name || '')
             .replace(/([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])-\s+([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])/g, '$1$2')
             .replace(/\s+/g, ' ')
             .trim();
     }
 
-    function extractPackHint(name) {
-        const up = String(name || '').toUpperCase();
-        const mFiol = up.match(/(\d+)\s*FIOL\.?\s*A\s*(\d+(?:[.,]\d+)?)\s*ML/);
-        if (mFiol) return { hint: roundQty(parsePlNum(mFiol[1]) * parsePlNum(mFiol[2])), label: 'ml' };
-        const mLit = up.match(/(\d+(?:[.,]\d+)?)\s*(?:LITR[ÓO]?W?|L)\b/);
-        if (mLit) return { hint: roundQty(parsePlNum(mLit[1]) * 1000), label: 'ml' };
-        const mMl = up.match(/(\d+(?:[.,]\d+)?)\s*ML\b/);
-        if (mMl) return { hint: roundQty(parsePlNum(mMl[1])), label: 'ml' };
+    function extractPackCapacityHint(name) {
+        const s = String(name || '').toUpperCase();
+        // np. "5 FIOL.A 20ML" albo "5 x 20 ML"
+        const multiMl = s.match(/(\d+)\s*(?:FIOL\.?\s*A|X|×)\s*(\d+(?:[.,]\d+)?)\s*ML\b/);
+        if (multiMl) {
+            const total = parsePlNum(multiMl[1]) * parsePlNum(multiMl[2]);
+            if (total > 0) return { hint: roundQty(total), label: `${total} ml (${multiMl[1]}×${multiMl[2]})` };
+        }
+        const literM = s.match(/(\d+(?:[.,]\d+)?)\s*(?:LITR[ÓO]?W?|L)\b/);
+        if (literM) {
+            const ml = roundQty(parsePlNum(literM[1]) * 1000);
+            if (ml > 0) return { hint: ml, label: `${ml} ml` };
+        }
+        const mlM = s.match(/(\d+(?:[.,]\d+)?)\s*ML\b/);
+        if (mlM) {
+            const ml = roundQty(parsePlNum(mlM[1]));
+            if (ml > 0) return { hint: ml, label: `${ml} ml` };
+        }
+        const sztM = s.match(/\b(\d+)\s*SZT\b/);
+        if (sztM) {
+            const cnt = parseInt(sztM[1], 10);
+            if (cnt > 1) return { hint: cnt, label: `${cnt} szt.` };
+        }
         return null;
     }
 
-    // --- POPRAWIONY PARSER: CENTROWET (KS-HFW) ---
+    // --- Parser 1: CENTROWET (System KS-HFW) ---
     function parseCentrowetPdf(pagesData) {
-        const allText = pagesData.map(p => p.lines.map(l => l.text).join('\n')).join('\n');
-        const invNo = (allText.match(/SPECYFIKACJA\s+DOSTAWY\s+NR\s*[:.]?\s*([0-9A-Za-z\/\-]+)/i) || [])[1] || '';
-        const issueDate = dmyToIso((allText.match(/Data\s+wystawienia\s*[:.]?\s*(\d{2}-\d{2}-\d{4})/i) || [])[1] || '') || todayISO();
-        const items = [];
+        const fullText = pagesData.map(p => p.lines.map(l => l.text).join('\n')).join('\n');
+        const invMatch = fullText.match(/SPECYFIKACJA\s+DOSTAWY\s+NR\s*[:.]?\s*([0-9A-Za-z\/\-]+)/i)
+            || fullText.match(/\b(\d+\/FV\/[A-Za-z0-9\/]+)\b/i);
+        const dateMatch = fullText.match(/Data\s+wystawienia\s*[:.]?\s*(\d{2}-\d{2}-\d{4})/i);
+
+        let supplier = 'Centrowet Sp. z o.o.';
+        if (/BIA[ŁL]YSTOK/i.test(fullText) && /ZWYCI[ĘE]STWA/i.test(fullText)) {
+            supplier = 'Centrowet Sp. z o.o., 15-703 Białystok, ul. Zwycięstwa 26D';
+        }
+
+        const parsedItems = [];
 
         for (const p of pagesData) {
-            const footerY = (p.lines.find(l => /System\s+KS-HFW|PROTOK[ÓO][ŁL]\s+WYDANIA|RAZEM:|Stawka\s+VAT/i.test(l.text))?.y) ?? 0;
-            const headerY = (p.lines.find(l => /Nazwa\s+towaru/i.test(l.text))?.y) ?? 9999;
+            const W = p.width || 595.28;
+            const hdrLine = p.lines.find(l => /Nazwa\s+towaru/i.test(l.text) || (/Nazwa/i.test(l.text) && /Data\s+wa/i.test(l.text)));
+            if (!hdrLine) continue;
 
-            // Szukamy wszystkich dat ważności RRRR-MM-DD w obszarze tabeli (każda pozycja Centrowetu ma swoją datę ważności)
-            const expItems = p.items
-                .filter(it => it.y < headerY - 8 && it.y > footerY + 6 && /\b\d{4}-\d{2}-\d{2}\b/.test(it.str))
+            // Dynamiczne wykrycie początków kolumn X
+            const findColX = (rx, fallbackRatio) => {
+                const hit = hdrLine.items.find(it => rx.test(it.str));
+                return hit ? hit.x : W * fallbackRatio;
+            };
+
+            const xNazwa = findColX(/Nazwa/i, 0.08);
+            const xIlosc = findColX(/Ilo/i, 0.48);
+            const xExp = findColX(/Data|wa[żz]n|Seria/i, 0.56);
+            const xNetto = findColX(/Cena|Netto/i, 0.69);
+            const xVat = findColX(/VAT/i, 0.79);
+            const xBrutto = findColX(/Brutto/i, 0.87);
+
+            const col = {
+                lpMax: xNazwa - 4,
+                nazwaMin: xNazwa - 4, nazwaMax: xIlosc - 6,
+                iloscMin: xIlosc - 6, iloscMax: xExp - 6,
+                expMin: xExp - 6, expMax: xNetto - 6,
+                nettoMin: xNetto - 6, nettoMax: xVat - 5,
+                vatMin: xVat - 5, vatMax: xBrutto - 5,
+                bruttoMin: xBrutto - 5
+            };
+
+            // Granica końca tabeli na danej stronie
+            const stopLine = p.lines.find(l => l.y < hdrLine.y - 10 && /Stawka\s+VAT|RAZEM:|PROTOK[ÓO][ŁL]\s+WYDANIA|System\s+KS-HFW/i.test(l.text));
+            const minY = stopLine ? stopLine.y + 4 : 30;
+            const tableItems = p.items.filter(it => it.y < hdrLine.y - 12 && it.y > minY && !/DATA\s+WZ|Temperatura|NR\s+WZ|Wart\.?\s*Netto|Wart\.?\s*VAT|Wart\.?\s*Brutto/i.test(it.str));
+
+            // Kotwice wierszy = daty ważności RRRR-MM-DD w kolumnie Data ważności / Seria
+            const expAnchors = tableItems
+                .filter(it => it.x >= col.expMin && it.x < col.expMax && /\b\d{4}-\d{2}-\d{2}\b/.test(it.str))
                 .sort((a, b) => b.y - a.y);
 
-            for (let i = 0; i < expItems.length; i++) {
-                const exp = expItems[i];
-                const nextExp = expItems[i + 1];
-                const prevExp = expItems[i - 1];
+            if (expAnchors.length === 0) continue;
 
-                const topY = prevExp ? ((prevExp.y + exp.y) / 2) : (headerY - 8);
-                const botY = nextExp ? ((exp.y + nextExp.y) / 2) : (footerY + 6);
+            for (let i = 0; i < expAnchors.length; i++) {
+                const expIt = expAnchors[i];
+                const prevExp = i > 0 ? expAnchors[i - 1] : null;
+                const nextExp = i + 1 < expAnchors.length ? expAnchors[i + 1] : null;
 
-                const rowItems = p.items.filter(it => it.y <= topY && it.y > botY && it.y > footerY + 4);
-                const dataWaznosci = (exp.str.match(/\b(\d{4}-\d{2}-\d{2})\b/) || [])[1] || '';
+                // Znajdujemy serię tuż pod datą ważności (żeby wyznaczyć dokładną dolną granicę poprzedniego wiersza)
+                const lowerOf = (anchor, nextAnchor) => {
+                    const below = tableItems.filter(it =>
+                        it.x >= col.expMin && it.x < col.expMax &&
+                        it.y < anchor.y - 1 && it.y > anchor.y - 28 &&
+                        (!nextAnchor || it.y > nextAnchor.y + 4)
+                    );
+                    return below.length > 0 ? Math.min(...below.map(x => x.y)) : (anchor.y - 12);
+                };
 
-                // Numer serii: tekst w pobliżu X daty ważności (lub lekko poniżej) niebędący datą ani WZ
-                const seriaCandidates = rowItems
-                    .filter(it => Math.abs(it.x - exp.x) < 95 && it !== exp && !/\d{4}-\d{2}-\d{2}/.test(it.str) && !/OBIG[ŁL]|WZ|°C|Poniżej|od\s*\d/i.test(it.str))
-                    .map(it => it.str.trim());
-                const nrSerii = seriaCandidates.join(' ').trim();
+                const prevBot = prevExp ? lowerOf(prevExp, expIt) : null;
+                const thisBot = lowerOf(expIt, nextExp);
 
-                // Ilość i j.m. (w Centrowecie SZT. / OPAK. znajduje się na lewo od daty ważności)
-                const leftOfExp = rowItems.filter(it => it.x < exp.x - 10 && it.x > 45);
+                const topY = prevExp ? ((prevBot + expIt.y) / 2) : (hdrLine.y - 10);
+                const botY = nextExp ? ((thisBot + nextExp.y) / 2) : minY;
+
+                const rowItems = tableItems.filter(it => it.y <= topY && it.y > botY);
+
+                const expDateMatch = expIt.str.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+                const dataWaznosci = expDateMatch ? expDateMatch[1] : '';
+
+                const seriaTokens = rowItems
+                    .filter(it => it.x >= col.expMin && it.x < col.expMax && it !== expIt && !/\d{4}-\d{2}-\d{2}/.test(it.str))
+                    .sort((a, b) => b.y - a.y)
+                    .map(it => it.str.trim())
+                    .filter(Boolean);
+                const nrSerii = seriaTokens.join(' ').trim();
+
+                const iloscItems = rowItems.filter(it => it.x >= col.iloscMin && it.x < col.iloscMax).sort((a, b) => b.y - a.y);
+                let qtyPack = NaN;
                 let unit = 'szt.';
-                const unitHit = leftOfExp.find(it => /^(SZT\.?|OPAK\.?|FIOL\.?|BUT\.?)$/i.test(it.str.trim()));
-                if (unitHit) unit = unitHit.str.trim();
+                iloscItems.forEach(it => {
+                    const n = parsePlNum(it.str);
+                    if (isNaN(qtyPack) && !isNaN(n) && n > 0 && /^\d+(?:[.,]\d+)?$/.test(it.str.trim())) qtyPack = n;
+                    else if (/[A-Za-z]/.test(it.str)) unit = it.str.trim();
+                });
 
-                const numHits = leftOfExp
-                    .filter(it => /^\d+(?:[.,]\d+)?$/.test(it.str.trim()) && it.x > 220)
-                    .sort((a, b) => Math.abs(a.y - exp.y) - Math.abs(b.y - exp.y));
-                const qtyPack = numHits.length > 0 ? parsePlNum(numHits[0].str) : NaN;
+                const nettoItems = rowItems.filter(it => it.x >= col.nettoMin && it.x < col.nettoMax).sort((a, b) => b.y - a.y);
+                const cenaNetto = nettoItems.length > 0 ? parsePlNum(nettoItems[0].str) : NaN;
 
-                // Ceny po prawej stronie daty ważności
-                const rightOfExp = rowItems.filter(it => it.x > exp.x + 25).sort((a, b) => a.x - b.x);
-                const priceNums = rightOfExp
-                    .map(it => ({ x: it.x, val: parsePlNum(it.str), raw: it.str }))
-                    .filter(pNum => !isNaN(pNum.val) && /\d+[.,]\d{2}/.test(pNum.raw));
-                const cenaNetto = priceNums.length >= 1 ? priceNums[0].val : null;
-                const cenaBrutto = priceNums.length >= 4 ? priceNums[3].val : (cenaNetto !== null ? roundQty(cenaNetto * 1.08) : null);
+                const vatItems = rowItems.filter(it => it.x >= col.vatMin && it.x < col.vatMax).sort((a, b) => b.y - a.y);
+                const vatRate = vatItems.length > 0 ? (parsePlNum(vatItems[0].str) || 8) : 8;
 
-                // Nazwa towaru: wszystkie linie w pasie wiersza po lewej stronie ilości
-                const qtyX = numHits.length > 0 ? numHits[0].x - 6 : exp.x - 15;
-                const nameLines = groupLines(rowItems.filter(it => it.x < qtyX && it.x > 28), 4.2)
-                    .map(l => l.text)
-                    .filter(t => !/^(?:\d{1,2}|od\s*\d+\s*°?\s*C|poniżej\s*\d+|powyżej\s*\d+|°C|\$2\^|DATA\s+WZ|NR\s+WZ|Temperatura)$/i.test(t))
-                    .filter(t => !/^\d{2}-\d{2}-\d{4}$/.test(t))
-                    .filter(t => !/OBIG[ŁL]/i.test(t));
+                const bruttoItems = rowItems.filter(it => it.x >= col.bruttoMin).sort((a, b) => b.y - a.y);
+                let cenaBrutto = bruttoItems.length > 0 ? parsePlNum(bruttoItems[0].str) : NaN;
+                if (isNaN(cenaBrutto) && !isNaN(cenaNetto)) cenaBrutto = roundQty(cenaNetto * (1 + vatRate / 100));
 
-                const rawName = cleanProductName(nameLines.join(' '));
+                const nameLines = groupToLines(rowItems.filter(it => it.x >= col.nazwaMin && it.x < col.nazwaMax), 3.5)
+                    .map(l => l.text.trim())
+                    .filter(txt => {
+                        if (!txt) return false;
+                        if (/^(?:od\s*)?\d+\s*°?\s*C|poniżej\s*\d+|powyżej\s*\d+|°C$|\$2\^/i.test(txt)) return false;
+                        if (/\d+\/[A-ZĄĆĘŁŃÓŚŹŻ]+\//i.test(txt)) return false;
+                        if (/^\d{2}-\d{2}-\d{4}$/.test(txt)) return false;
+                        return true;
+                    });
+                const rawName = fixSoftHyphenBreaks(nameLines.join(' '));
                 if (!rawName || isNaN(qtyPack) || qtyPack <= 0) continue;
 
-                items.push({
+                parsedItems.push({
                     selected: true,
                     rawName,
                     isPromo: rawName.includes('#'),
@@ -40671,105 +41475,113 @@ document.addEventListener('DOMContentLoaded', () => {
                     unit,
                     nrSerii,
                     dataWaznosci,
-                    cenaNetto,
-                    cenaBrutto,
-                    vatRate: 8
+                    cenaNetto: isNaN(cenaNetto) ? null : roundQty(cenaNetto),
+                    cenaBrutto: isNaN(cenaBrutto) ? null : roundQty(cenaBrutto),
+                    vatRate
                 });
             }
         }
 
-        return { format: 'CENTROWET', supplier: 'Centrowet Sp. z o.o.', invoiceNo: invNo, issueDate, items };
+        return {
+            format: 'CENTROWET',
+            supplier,
+            invoiceNo: invMatch ? invMatch[1].trim() : '',
+            issueDate: dateMatch ? dmyToIso(dateMatch[1]) : todayISO(),
+            items: parsedItems
+        };
     }
 
-    // --- POPRAWIONY PARSER: DOWET (Streamsoft Prestiż) ---
+    // --- Parser 2: DOWET (Streamsoft Prestiż) ---
     function parseDowetPdf(pagesData) {
-        const allText = pagesData.map(p => p.lines.map(l => l.text).join('\n')).join('\n');
-        const invNo = (allText.match(/FAKTURA\s+VAT\s+([0-9A-Za-z\/\-]+)/i) || [])[1] || '';
-        const issueDate = (allText.match(/Data\s+wystawienia[^\d]{0,20}(\d{4}-\d{2}-\d{2})/i) || [])[1] || todayISO();
-        const items = [];
+        const fullText = pagesData.map(p => p.lines.map(l => l.text).join('\n')).join('\n');
+        const invMatch = fullText.match(/FAKTURA\s+VAT\s+([0-9A-Za-z\/\-]+)/i);
+        let issueDate = '';
+        const dateInline = fullText.match(/Data\s+wystawienia[^\d]{0,15}(\d{4}-\d{2}-\d{2})/i);
+        if (dateInline) {
+            issueDate = dateInline[1];
+        } else {
+            const p1 = pagesData[0];
+            if (p1) {
+                const dLbl = p1.items.find(it => /Data\s+wystawienia/i.test(it.str));
+                if (dLbl) {
+                    const near = p1.items.find(it => /\b\d{4}-\d{2}-\d{2}\b/.test(it.str) && Math.abs(it.y - dLbl.y) < 28 && it.x >= dLbl.x - 20);
+                    if (near) issueDate = near.str.match(/\b(\d{4}-\d{2}-\d{2})\b/)[1];
+                }
+            }
+        }
+
+        const supplier = /DOWET/i.test(fullText)
+            ? 'Hurtownia Leków i Sprzętu Weterynaryjnego DOWET, 19-300 Ełk, ul. Suwalska 46D'
+            : 'Hurtownia DOWET';
+
+        const parsedItems = [];
 
         for (const p of pagesData) {
-            const headerLine = p.lines.find(l => /Nazwa\s+pe[łl]na/i.test(l.text) || (/Kod/i.test(l.text) && /Ilo/i.test(l.text)));
-            const headerY = headerLine ? headerLine.y : 9999;
-            const stopLine = p.lines.find(l => l.y < headerY - 12 && /Zestawienie\s+podatku|RAZEM\s*\(|SUMA\s+OG/i.test(l.text));
-            const minY = stopLine ? stopLine.y + 4 : 0;
+            const W = p.width || 595.28;
+            const hdrLine = p.lines.find(l => /Kod/i.test(l.text) && /Nazwa/i.test(l.text) && /Ilo/i.test(l.text));
+            if (!hdrLine) continue;
 
-            // W DOWET każda pozycja ma 2 wiersze z tą samą liczbą (np. "1,00" w głównym wierszu i "1,00" w wierszu z partią/datą)
-            // Zbieramy wszystkie linie tabeli z podziałem na bloki po numerze Lp. (1..50) w skrajnie lewej kolumnie
-            const lpHits = p.items
-                .filter(it => it.y < headerY - 14 && it.y > minY && it.x < 75 && /^(?:[1-9]|[1-4][0-9]|50)$/.test(it.str.trim()))
+            const xKod = (hdrLine.items.find(it => /^Kod/i.test(it.str))?.x) ?? W * 0.05;
+            const xNazwa = (hdrLine.items.find(it => /Nazwa/i.test(it.str))?.x) ?? W * 0.14;
+            const xIlosc = (hdrLine.items.find(it => /Ilo/i.test(it.str))?.x) ?? W * 0.45;
+            const xJm = (hdrLine.items.find(it => /^Jm$/i.test(it.str))?.x) ?? W * 0.51;
+            const xPrzedBonif = (hdrLine.items.find(it => /przed/i.test(it.str))?.x) ?? W * 0.55;
+            const xBonif = (hdrLine.items.find(it => /bonif/i.test(it.str))?.x) ?? W * 0.62;
+            const xCenaNetto = hdrLine.items.find(it => /NETTO/i.test(it.str) && it.x > xBonif)?.x ?? W * 0.69;
+            const xWartNetto = hdrLine.items.find(it => /NETTO/i.test(it.str) && it.x > xCenaNetto + 15)?.x ?? W * 0.76;
+            const xVatSt = (hdrLine.items.find(it => /Sta/i.test(it.str) || /VAT/i.test(it.str))?.x) ?? W * 0.83;
+            const xWartBrutto = (hdrLine.items.find(it => /BRUTTO/i.test(it.str))?.x) ?? W * 0.92;
+
+            const stopLine = p.lines.find(l => l.y < hdrLine.y - 10 && /Zestawienie\s+podatku|RAZEM\s*\(|SUMA\s+OG/i.test(l.text));
+            const minY = stopLine ? stopLine.y + 4 : 30;
+            const tableItems = p.items.filter(it => it.y < hdrLine.y - 18 && it.y > minY && !/Nr\s+dostawy\/partii/i.test(it.str));
+
+            const lpAnchors = tableItems
+                .filter(it => it.x < xKod - 2 && /^\d{1,3}$/.test(it.str.trim()))
                 .sort((a, b) => b.y - a.y);
 
-            // Deduplikacja Lp. po Y (gdyby ten sam numer był podwójnie)
-            const uniqueLp = [];
-            for (const h of lpHits) {
-                if (!uniqueLp.some(u => Math.abs(u.y - h.y) < 12 && u.str === h.str)) uniqueLp.push(h);
-            }
+            for (let i = 0; i < lpAnchors.length; i++) {
+                const topY = lpAnchors[i].y + 5;
+                const botY = (i + 1 < lpAnchors.length) ? (lpAnchors[i + 1].y + 5) : minY;
+                const rowItems = tableItems.filter(it => it.y <= topY && it.y > botY);
 
-            for (let i = 0; i < uniqueLp.length; i++) {
-                const topY = uniqueLp[i].y + 8;
-                const botY = (i + 1 < uniqueLp.length) ? (uniqueLp[i + 1].y + 8) : minY;
-                const blockItems = p.items.filter(it => it.y <= topY && it.y > botY && it.y > minY);
-                const lines = groupLines(blockItems, 4.5);
+                const iloscItems = rowItems.filter(it => it.x >= xIlosc - 4 && it.x < xJm - 2).sort((a, b) => b.y - a.y);
+                const qtyPack = iloscItems.length > 0 ? parsePlNum(iloscItems[0].str) : NaN;
 
-                // Szukamy linii z serią i datą ważności (np. "021125, 2028-10-31," lub "260005, 2028-01-31,")
+                const jmItems = rowItems.filter(it => it.x >= xJm - 2 && it.x < xPrzedBonif - 2).sort((a, b) => b.y - a.y);
+                const unit = jmItems.length > 0 ? jmItems[0].str.trim() : 'szt.';
+
+                const cenaNettoItems = rowItems.filter(it => it.x >= xCenaNetto - 5 && it.x < xWartNetto - 4).sort((a, b) => b.y - a.y);
+                const cenaNetto = cenaNettoItems.length > 0 ? parsePlNum(cenaNettoItems[0].str) : NaN;
+
+                const vatItems = rowItems.filter(it => it.x >= xVatSt - 4 && it.x < xWartBrutto - 35).sort((a, b) => b.y - a.y);
+                const vatRate = vatItems.length > 0 ? (parsePlNum(vatItems[0].str) || 8) : 8;
+
+                const bruttoItems = rowItems.filter(it => it.x >= xWartBrutto - 8).sort((a, b) => b.y - a.y);
+                const wartBrutto = bruttoItems.length > 0 ? parsePlNum(bruttoItems[0].str) : NaN;
+                const cenaBrutto = (!isNaN(wartBrutto) && qtyPack > 0)
+                    ? roundQty(wartBrutto / qtyPack)
+                    : (!isNaN(cenaNetto) ? roundQty(cenaNetto * (1 + vatRate / 100)) : NaN);
+
+                const nameLines = groupToLines(rowItems.filter(it => it.x >= xNazwa - 4 && it.x < xIlosc - 5), 3.8).map(l => l.text.trim());
                 let nrSerii = '';
                 let dataWaznosci = '';
-                const nameParts = [];
+                const cleanNameParts = [];
 
-                for (const l of lines) {
-                    const batchMatch = l.text.match(/\b([A-Za-z0-9\-]{2,25})\s*,\s*(\d{4}-\d{2}-\d{2})\b/);
-                    if (batchMatch) {
-                        nrSerii = batchMatch[1].trim();
-                        dataWaznosci = batchMatch[2].trim();
-                        continue;
+                nameLines.forEach(ln => {
+                    const batchM = ln.match(/^([A-Za-z0-9\-\/]{2,30})\s*[,\s]\s*(\d{4}-\d{2}-\d{2})\s*,?$/);
+                    if (batchM && !nrSerii) {
+                        nrSerii = batchM[1].trim();
+                        dataWaznosci = batchM[2].trim();
+                    } else {
+                        cleanNameParts.push(ln);
                     }
-                    // Odcinamy linie z kodami CN/PKWiU, samymi liczbami i podsumowaniami
-                    const textNoLp = l.text.replace(/^\d{1,2}\s+/, '');
-                    const cleaned = textNoLp
-                        .replace(/\b\d{2}\.\d{2}\.\d{2,4}(?:\.\d+)?\b/g, '')
-                        .replace(/\b3004\s*49\s*00\b/g, '')
-                        .replace(/\b(?:op|tub|fl|but|fio|szt)\b/gi, ' ')
-                        .replace(/\b\d{1,3}[.,]\d{2}\b/g, ' ')
-                        .replace(/\b(?:8%|23%|5%|0%)\b/g, ' ')
-                        .replace(/\s+/g, ' ')
-                        .trim();
+                });
 
-                    // Zostawiamy tylko fragmenty z lewej/środkowej części tabeli (nazwa pełna)
-                    const leftParts = l.items
-                        .filter(it => it.x > 65 && it.x < 395)
-                        .map(it => it.str.trim())
-                        .filter(s => !/^(?:21\.20\.|32\.50\.|3004|op|tub|fl|but|fio|8%|23%)$/i.test(s))
-                        .filter(s => !/^\d{1,3}[.,]\d{2}$/.test(s))
-                        .filter(s => !/^\d{4}-\d{2}-\d{2},?$/.test(s))
-                        .filter(s => !/^[A-Za-z0-9\-]{2,20},?$/.test(s) || /[A-Za-z]{4,}/.test(s));
-
-                    if (leftParts.length > 0) {
-                        nameParts.push(leftParts.join(' '));
-                    } else if (cleaned && /[A-Za-z]{3,}/.test(cleaned) && !/^\d+$/.test(cleaned)) {
-                        nameParts.push(cleaned);
-                    }
-                }
-
-                const rawName = cleanProductName(nameParts.join(' '));
-
-                // Ilość i jednostka z kolumny Ilość/Jm
-                const qtyHit = blockItems.find(it => it.x > 260 && it.x < 375 && /^\d+[.,]\d{2}$/.test(it.str.trim()));
-                const qtyPack = qtyHit ? parsePlNum(qtyHit.str) : NaN;
-                const unitHit = blockItems.find(it => it.x > 315 && it.x < 405 && /^(op|tub|fl|but|fio|szt)$/i.test(it.str.trim()));
-                const unit = unitHit ? unitHit.str.trim() : 'szt.';
-
-                // Ceny netto i brutto
-                const priceHits = blockItems
-                    .filter(it => it.x > 350 && /^\d[\d\s]*[.,]\d{2}$/.test(it.str.trim()))
-                    .sort((a, b) => a.x - b.x);
-                const cenaNetto = priceHits.length >= 3 ? parsePlNum(priceHits[2].str) : (priceHits[0] ? parsePlNum(priceHits[0].str) : null);
-                const wartBrutto = priceHits.length > 0 ? parsePlNum(priceHits[priceHits.length - 1].str) : NaN;
-                const cenaBrutto = (!isNaN(wartBrutto) && qtyPack > 0) ? roundQty(wartBrutto / qtyPack) : null;
-
+                const rawName = fixSoftHyphenBreaks(cleanNameParts.join(' '));
                 if (!rawName || isNaN(qtyPack) || qtyPack <= 0) continue;
 
-                items.push({
+                parsedItems.push({
                     selected: true,
                     rawName,
                     isPromo: false,
@@ -40777,88 +41589,193 @@ document.addEventListener('DOMContentLoaded', () => {
                     unit,
                     nrSerii,
                     dataWaznosci,
-                    cenaNetto,
-                    cenaBrutto,
-                    vatRate: /23%/.test(lines.map(x => x.text).join(' ')) ? 23 : 8
+                    cenaNetto: isNaN(cenaNetto) ? null : roundQty(cenaNetto),
+                    cenaBrutto: isNaN(cenaBrutto) ? null : roundQty(cenaBrutto),
+                    vatRate
                 });
             }
         }
 
-        return { format: 'DOWET', supplier: 'DOWET Ełk', invoiceNo: invNo, issueDate, items };
+        return {
+            format: 'DOWET',
+            supplier,
+            invoiceNo: invMatch ? invMatch[1].trim() : '',
+            issueDate: issueDate || todayISO(),
+            items: parsedItems
+        };
+    }
+
+    // --- Parser 3: Ogólny fallback dla innych hurtowni ---
+    function parseGenericInvoicePdf(pagesData) {
+        const fullText = pagesData.map(p => p.lines.map(l => l.text).join('\n')).join('\n');
+        const invMatch = fullText.match(/(?:FAKTURA\s+VAT|FV|NR\s*[:.])\s*([0-9]+\/[0-9A-Za-z\/\-]+)/i);
+        const dateMatch = fullText.match(/\b(\d{4}-\d{2}-\d{2})\b/) || fullText.match(/\b(\d{2}-\d{2}-\d{4})\b/);
+        return {
+            format: 'OGÓLNY',
+            supplier: 'Dostawca (sprawdź nazwę)',
+            invoiceNo: invMatch ? invMatch[1] : '',
+            issueDate: dateMatch ? dmyToIso(dateMatch[1]) : todayISO(),
+            items: []
+        };
     }
 
     async function parseInvoicePdfFile(file) {
         await ensurePdfJsLoaded();
-        const pdf = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+        const buf = await file.arrayBuffer();
+        const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
         const pagesData = [];
+
         for (let i = 1; i <= pdf.numPages; i++) {
             const page = await pdf.getPage(i);
+            const vp = page.getViewport({ scale: 1.0 });
             const content = await page.getTextContent();
             const items = normalizePdfItems(content.items || []);
-            pagesData.push({ items, lines: groupLines(items, 4.5) });
+            pagesData.push({ width: vp.width || 595.28, items, lines: groupToLines(items, 4.0) });
         }
+
         const joined = pagesData.map(p => p.lines.map(l => l.text).join(' ')).join('\n');
         if (/CENTROWET|SPECYFIKACJA\s+DOSTAWY|KS-HFW/i.test(joined)) return parseCentrowetPdf(pagesData);
-        if (/DOWET|Streamsoft|FAKTURA\s+VAT/i.test(joined)) return parseDowetPdf(pagesData);
-        return { format: 'OGÓLNY', supplier: '', invoiceNo: '', issueDate: todayISO(), items: [] };
+        if (/DOWET|Streamsoft|Nr\s+dostawy\/partii/i.test(joined)) return parseDowetPdf(pagesData);
+        return parseGenericInvoicePdf(pagesData);
     }
 
-    // --- DOPASOWYWANIE DO BAZY + ZAPAMIĘTANE POWIĄZANIA ---
-    const NOISE = new Set(['rozt', 'roztw', 'roztwor', 'zaw', 'zawiesina', 'emul', 'plyn', 'do', 'wstrz', 'w', 'na', 'but', 'butelka', 'fl', 'flakon', 'fio', 'op', 'szt', 'tub', 'pl', 'polska', 'francja', 'wlochy', 'ml', 'mg', 'litr']);
-    const tokensOf = (s) => normAliasKey(s).split(' ').filter(w => w.length >= 2 && !NOISE.has(w) && !/^\d+$/.test(w));
+    // --- Inteligentne dopasowanie nazwy faktury do bazy produktów `leki` ---
+    const NOISE_WORDS = new Set([
+        'rozt', 'roztw', 'roztwor', 'zaw', 'zawiesina', 'emul', 'emulsja', 'plyn', 'na', 'skore',
+        'do', 'wstrz', 'wstrzyk', 'wstrzykniec', 'inj', 'pod', 'w', 'wodzie', 'mleku', 'dow', 'dowym',
+        'but', 'butelka', 'fl', 'flakon', 'fio', 'fiol', 'fiolka', 'pet', 'op', 'opak', 'szt', 'tub', 'tuba',
+        'pl', 'polska', 'francja', 'wlochy', 'niemcy', 'belgia', 'hiszpania', 'biowet', 'pulawy', 'ceva',
+        'fatro', 'baxter', 'virbac', 'vet', 'agro', 'bydlo', 'swinie', 'suki', 'kotki', 'ml', 'mg', 'litr', 'dawek'
+    ]);
 
-    function suggestCatalogProduct(rawName) {
-        const prods = (cachedProducts || []).filter(p => p?.id && p?.nazwa);
-        const tInv = tokensOf(rawName);
-        if (!tInv.length) return null;
-        let best = null, bestScore = 0;
-        for (const p of prods) {
-            const tP = tokensOf(p.nazwa);
-            if (!tP.length) continue;
-            const overlap = tInv.filter(w => tP.includes(w) || normAliasKey(p.nazwa).includes(w)).length;
-            const score = (tInv[0] === tP[0] ? 50 : 0) + (overlap / Math.max(1, tInv.length)) * 50;
-            if (score > bestScore) { bestScore = score; best = p; }
+    function extractVolumes(str) {
+        const up = normPL(str).toUpperCase();
+        const vols = new Set();
+        const lMatch = up.match(/\b(\d+)\s*(?:LITR|L)\b/);
+        if (lMatch) vols.add(`${parseInt(lMatch[1], 10) * 1000}ML`);
+        for (const m of up.matchAll(/\b(\d+)\s*ML\b/g)) {
+            vols.add(`${parseInt(m[1], 10)}ML`);
         }
+        return vols;
+    }
+
+    function coreTokens(str) {
+        return normAliasKey(str)
+            .split(' ')
+            .filter(w => w.length >= 2 && !NOISE_WORDS.has(w) && !/^\d+$/.test(w));
+    }
+
+    function findBestCatalogSuggestion(rawName) {
+        const products = (cachedProducts || []).filter(p => p && p.id && p.nazwa);
+        if (products.length === 0) return null;
+
+        const invTokens = coreTokens(rawName);
+        if (invTokens.length === 0) return null;
+        const invVols = extractVolumes(rawName);
+        const invNorm = normAliasKey(rawName);
+
+        let best = null;
+        let bestScore = 0;
+
+        for (const p of products) {
+            const pNorm = normAliasKey(p.nazwa);
+            const pTokens = coreTokens(p.nazwa);
+            if (!pNorm) continue;
+
+            let score = 0;
+            if (pNorm === invNorm) score = 100;
+            else {
+                // Pierwszy mocny człon (marka, np. "vetahepar", "grzeski", "clostrivax", "ubac", "eficur")
+                const invBrand = invTokens[0];
+                const pBrand = pTokens[0] || '';
+
+                if (invBrand && pBrand && (invBrand === pBrand || (invBrand.length >= 4 && pNorm.includes(invBrand)) || (pBrand.length >= 4 && invNorm.includes(pBrand)))) {
+                    score += 55;
+                }
+                const overlap = invTokens.filter(t => pTokens.includes(t) || pNorm.includes(t)).length;
+                score += Math.min(35, (overlap / Math.max(1, Math.min(invTokens.length, pTokens.length))) * 35);
+
+                // Porównanie pojemności (zapobiega pomyłce 100 ml vs 250 ml!)
+                const pVols = extractVolumes(p.nazwa);
+                if (invVols.size > 0 && pVols.size > 0) {
+                    const anyVolMatch = [...invVols].some(v => pVols.has(v));
+                    if (anyVolMatch) score += 20;
+                    else score -= 30;
+                }
+            }
+
+            if (score > bestScore) {
+                bestScore = score;
+                best = p;
+            }
+        }
+
         return bestScore >= 50 ? best : null;
     }
 
-    let pdfState = { fileName: '', supplier: '', invoiceNo: '', issueDate: '', items: [], warehouses: [], aliases: new Map(), defaultWh: '', duplicateInfo: null, pickerIdx: -1 };
-
-    async function loadAliases() {
-        pdfState.aliases.clear();
-        if (!currentUserProfile?.['ID lecznicy']) return;
-        const snap = await db.collection('powiazaniaFaktur').where('id_lecznicy', '==', currentUserProfile['ID lecznicy']).get();
-        snap.forEach(d => { const x = d.data(); if (x.aliasNorm) pdfState.aliases.set(x.aliasNorm, x); });
+    async function loadClinicAliases() {
+        pdfInvState.aliasesMap.clear();
+        if (!currentUserProfile || !currentUserProfile['ID lecznicy']) return;
+        const snap = await db.collection('powiazaniaFaktur')
+            .where('id_lecznicy', '==', currentUserProfile['ID lecznicy'])
+            .get();
+        snap.forEach(doc => {
+            const d = doc.data();
+            if (d.aliasNorm) pdfInvState.aliasesMap.set(d.aliasNorm, { docId: doc.id, ...d });
+        });
     }
 
-    function mapItems(rawItems) {
-        return rawItems.map(it => {
-            const aliasNorm = normAliasKey(it.rawName);
-            const alias = pdfState.aliases.get(aliasNorm);
-            const hint = extractPackHint(it.rawName);
-            let produktId = '', produktNazwa = '', przelicznik = 1, confirmed = false, matchStatus = 'none';
+    function applyMatchingToInvoiceItems(items) {
+        return items.map(it => {
+            const key = normAliasKey(it.rawName);
+            const alias = pdfInvState.aliasesMap.get(key);
+            const packHint = extractPackCapacityHint(it.rawName);
+
+            let matchStatus = 'none'; // 'linked' | 'suggested' | 'none'
+            let produktId = '';
+            let produktNazwa = '';
+            let przelicznik = 1;
+            let confirmed = false;
 
             if (alias && (cachedProducts || []).some(p => p.id === alias.produktId)) {
+                matchStatus = 'linked';
                 produktId = alias.produktId;
                 produktNazwa = (cachedProducts.find(p => p.id === alias.produktId)?.nazwa) || alias.produktNazwa;
                 przelicznik = parseFloat(alias.przelicznik) || 1;
                 confirmed = true;
-                matchStatus = 'linked';
             } else {
-                const sugg = suggestCatalogProduct(it.rawName);
-                if (sugg) { produktId = sugg.id; produktNazwa = sugg.nazwa; matchStatus = 'suggested'; }
+                const sugg = findBestCatalogSuggestion(it.rawName);
+                if (sugg) {
+                    matchStatus = 'suggested';
+                    produktId = sugg.id;
+                    produktNazwa = sugg.nazwa;
+                    confirmed = false;
+                }
             }
 
-            const totalQty = roundQty(it.qtyPack * przelicznik);
-            const allocations = {};
-            if (pdfState.defaultWh) allocations[pdfState.defaultWh] = totalQty;
+            const totalQty = roundQty((parseFloat(it.qtyPack) || 0) * przelicznik);
+            const defaultAlloc = {};
+            if (pdfInvState.defaultTargetDocId) defaultAlloc[pdfInvState.defaultTargetDocId] = totalQty;
 
-            return { ...it, aliasNorm, produktId, produktNazwa, przelicznik, confirmed, matchStatus, packHint: hint, totalQty, allocations };
+            return {
+                ...it,
+                aliasNorm: key,
+                matchStatus,
+                confirmed,
+                produktId,
+                produktNazwa,
+                przelicznik,
+                packHint,
+                totalQty,
+                allocations: defaultAlloc
+            };
         });
     }
 
-    function ensurePdfModal() {
+    // --- Budowa Modala Importera Faktur PDF ---
+    function ensurePdfInvoiceModalInjected() {
         if (document.getElementById('pdfInvoiceImportModal')) return;
+
         const modal = document.createElement('div');
         modal.id = 'pdfInvoiceImportModal';
         modal.className = 'product-search-modal';
@@ -40868,375 +41785,808 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:10px;">
                     <div>
                         <h3 style="margin:0; color:#0d47a1; font-size:19px;">📄 Importer Faktury PDF do Magazynu</h3>
-                        <small style="color:#666;">Pozycje 1:1 z faktury • pełny przelicznik opakowanie → stan • pamięć powiązań nazw</small>
+                        <small style="color:#666;">Obsługuje faktury Centrowet (KS-HFW) oraz DOWET (Streamsoft Prestiż). Pozycje z faktury pozostają oddzielnie 1:1.</small>
                     </div>
                     <button type="button" class="btn ghost small" onclick="document.getElementById('pdfInvoiceImportModal').style.display='none'" style="font-size:20px;">✕</button>
                 </div>
-                <div id="pdfInvDropZone" style="border:2px dashed #42a5f5; background:#e3f2fd; border-radius:10px; padding:12px; text-align:center; cursor:pointer; margin-bottom:10px;">
+
+                <!-- STREFĘ PRZECIĄGNIJ I UPUŚĆ -->
+                <div id="pdfInvDropZone" style="border:2px dashed #42a5f5; background:#e3f2fd; border-radius:10px; padding:14px; text-align:center; cursor:pointer; margin-bottom:10px;">
                     <input type="file" id="pdfInvFileInput" accept=".pdf,application/pdf" style="display:none;">
-                    <div style="font-weight:800; color:#0d47a1;">📥 Przeciągnij plik PDF z fakturą tutaj lub kliknij, aby wybrać</div>
-                    <div id="pdfInvStatusText" style="font-size:12px; color:#555; margin-top:3px;"></div>
+                    <div style="font-weight:800; color:#0d47a1; font-size:14.5px;">📥 Przeciągnij plik PDF z fakturą tutaj lub kliknij, aby wybrać</div>
+                    <div id="pdfInvStatusText" style="font-size:12px; color:#555; margin-top:4px;"></div>
                 </div>
-                <div id="pdfInvInfoBanner" style="display:none; margin-bottom:8px;"></div>
-                <div id="pdfInvMetaBar" style="display:none; gap:8px; flex-wrap:wrap; align-items:flex-end; background:#f8f9fa; border:1px solid #ddd; border-radius:8px; padding:9px; margin-bottom:8px; font-size:12.5px;">
-                    <div style="flex:1; min-width:130px;"><label style="font-size:11px; font-weight:700;">Nr faktury:</label><input type="text" id="pdfInvNoInp" style="width:100%; padding:5px;"></div>
-                    <div style="width:140px;"><label style="font-size:11px; font-weight:700;">Data zakupu:</label><input type="date" id="pdfInvDateInp" style="width:100%; padding:5px;"></div>
-                    <div style="flex:1.4; min-width:180px;"><label style="font-size:11px; font-weight:700;">Dostawca:</label><input type="text" id="pdfInvSupplierInp" style="width:100%; padding:5px;"></div>
-                    <div style="flex:1; min-width:180px;"><label style="font-size:11px; font-weight:700;">Domyślny magazyn:</label><select id="pdfInvDefaultWhSelect" style="width:100%; padding:5px;"></select></div>
-                    <button type="button" class="btn small" onclick="pdfAddManualItem()" style="background:#fff; border:1px solid #1565c0; color:#0d47a1; font-weight:700;">➕ Dodaj pozycję</button>
+
+                <!-- BANER INFORMACYJNY (MAGAZYN CENTRALNY / DUPLIKAT) -->
+                <div id="pdfInvInfoBanner" style="display:none; margin-bottom:10px;"></div>
+
+                <!-- NAGŁÓWEK FAKTURY + DOMYŚLNY MAGAZYN -->
+                <div id="pdfInvMetaBar" style="display:none; gap:8px; flex-wrap:wrap; align-items:flex-end; background:#f8f9fa; border:1px solid #ddd; border-radius:8px; padding:10px; margin-bottom:10px; font-size:12.5px;">
+                    <div style="flex:1; min-width:140px;">
+                        <label style="font-size:11.5px; font-weight:700; display:block;">Nr faktury / specyfikacji:</label>
+                        <input type="text" id="pdfInvNoInp" style="width:100%; padding:5px 7px; font-size:13px; box-sizing:border-box;">
+                    </div>
+                    <div style="width:145px;">
+                        <label style="font-size:11.5px; font-weight:700; display:block;">Data zakupu:</label>
+                        <input type="date" id="pdfInvDateInp" style="width:100%; padding:5px 7px; font-size:13px; box-sizing:border-box;">
+                    </div>
+                    <div style="flex:1.5; min-width:200px;">
+                        <label style="font-size:11.5px; font-weight:700; display:block;">Dostawca:</label>
+                        <input type="text" id="pdfInvSupplierInp" style="width:100%; padding:5px 7px; font-size:13px; box-sizing:border-box;">
+                    </div>
+                    <div id="pdfInvDefaultWhWrap" style="flex:1; min-width:180px;">
+                        <label style="font-size:11.5px; font-weight:700; display:block;">Domyślny magazyn docelowy:</label>
+                        <select id="pdfInvDefaultWhSelect" style="width:100%; padding:5px 7px; font-size:13px;"></select>
+                    </div>
+                    <button type="button" class="btn small" onclick="addManualRowToPdfImport()" style="background:#fff; border:1px solid #1565c0; color:#0d47a1; font-weight:700; padding:6px 10px;">➕ Dodaj pozycję</button>
                 </div>
-                <div id="pdfInvItemsContainer" style="flex:1; min-height:140px; overflow-y:auto; border:1px solid #ddd; border-radius:8px; background:#fff; padding:8px; display:flex; flex-direction:column; gap:8px;"></div>
-                <div class="form-actions" style="margin-top:10px; padding-top:10px; border-top:1px solid #eee; justify-content:space-between; flex-wrap:wrap;">
-                    <span id="pdfInvFooterSummary" style="font-size:13px; font-weight:700;"></span>
+
+                <!-- LISTA POZYCJI -->
+                <div id="pdfInvItemsContainer" style="flex:1; min-height:150px; overflow-y:auto; border:1px solid #ddd; border-radius:8px; background:#fff; padding:8px; display:flex; flex-direction:column; gap:8px;">
+                    <div style="padding:30px; text-align:center; color:#888; font-size:13.5px;">Wybierz plik PDF z fakturą hurtowni, aby podejrzeć i powiązać pozycje.</div>
+                </div>
+
+                <div class="form-actions" style="margin-top:10px; padding-top:10px; border-top:1px solid #eee; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                    <span id="pdfInvFooterSummary" style="font-size:13px; font-weight:700; color:#333;"></span>
                     <div style="display:flex; gap:8px;">
                         <button type="button" class="btn ghost" onclick="document.getElementById('pdfInvoiceImportModal').style.display='none'">Anuluj</button>
-                        <button type="button" id="pdfInvConfirmBtn" class="btn primary" style="display:none; background:#2e7d32; font-weight:800;" onclick="pdfConfirmImport()">✅ Przyjmij zaznaczone</button>
+                        <button type="button" id="pdfInvConfirmBtn" class="btn primary" style="display:none; background:#2e7d32; font-size:15px; padding:10px 20px; font-weight:800;" onclick="confirmPdfInvoiceImport()">✅ Przyjmij zaznaczone na magazyn</button>
                     </div>
                 </div>
             </div>
         `;
         document.body.appendChild(modal);
 
+        // Modal wyszukiwania produktu do powiązania wiersza faktury
         const linkModal = document.createElement('div');
         linkModal.id = 'pdfInvLinkProductModal';
         linkModal.className = 'product-search-modal';
         linkModal.style.zIndex = '22400';
-        linkModal.innerHTML = `<div class="product-search-card"><h3>Powiąż pozycję z bazą</h3><div id="pdfInvLinkAliasLabel" style="font-size:12px; margin-bottom:8px;"></div><input type="search" id="pdfInvLinkSearchInp" placeholder="Szukaj produktu..." style="width:100%; padding:9px; margin-bottom:8px;"><div id="pdfInvLinkSearchList" class="product-search-list" style="flex:1; overflow-y:auto;"></div><div class="form-actions" style="justify-content:flex-end; margin-top:8px;"><button type="button" class="btn ghost" onclick="document.getElementById('pdfInvLinkProductModal').style.display='none'">Anuluj</button></div></div>`;
+        linkModal.innerHTML = `
+            <div class="product-search-card">
+                <h3>Powiąż pozycję z bazą produktów</h3>
+                <div id="pdfInvLinkAliasLabel" style="font-size:12px; color:#555; margin-bottom:8px; background:#f4f7f9; padding:6px 8px; border-radius:6px;"></div>
+                <input type="search" id="pdfInvLinkSearchInp" placeholder="Wpisz nazwę produktu z Twojej bazy..." style="width:100%; padding:10px; font-size:15px; margin-bottom:10px; box-sizing:border-box;">
+                <div id="pdfInvLinkSearchList" class="product-search-list" style="flex:1; overflow-y:auto;"></div>
+                <div class="form-actions" style="justify-content:flex-end; margin-top:10px;">
+                    <button type="button" class="btn ghost" onclick="document.getElementById('pdfInvLinkProductModal').style.display='none'">Anuluj</button>
+                </div>
+            </div>
+        `;
         document.body.appendChild(linkModal);
 
-        const npModal = document.createElement('div');
-        npModal.id = 'pdfInvNewProductModal';
-        npModal.className = 'product-search-modal';
-        npModal.style.zIndex = '22450';
-        npModal.innerHTML = `<div class="form-card" style="width:94vw; max-width:460px; height:auto;"><h3 style="margin-top:0; color:#1b5e20;">➕ Nowa kartoteka produktu</h3><div class="form-row"><label>Nazwa w bazie *</label><input type="text" id="pdfNpName"></div><div style="display:flex; gap:8px;"><div class="form-row" style="flex:1;"><label>Nr serii</label><input type="text" id="pdfNpSeria"></div><div class="form-row" style="flex:1;"><label>J.m.</label><input type="text" id="pdfNpUnit"></div></div><div class="form-row" style="background:#fff8e1; border:1px solid #ffcc80; border-radius:8px; padding:8px;"><label style="color:#b7410e; font-weight:800;">Cena sprzedaży (zł) * — wpisz ręcznie!</label><div id="pdfNpHint" style="font-size:11.5px; color:#555; margin-bottom:4px;"></div><input type="number" id="pdfNpPrice" step="0.01" min="0" placeholder="Wpisz ręcznie..."></div><div style="display:flex; gap:8px;"><div class="form-row" style="flex:1;"><label>Przelicznik</label><input type="number" id="pdfNpMult" step="any" min="0.01" value="1"></div><div class="form-row" style="flex:1;"><label>Nr pozwolenia</label><input type="text" id="pdfNpPozw"></div></div><div class="form-actions" style="justify-content:space-between;"><button type="button" class="btn ghost" onclick="document.getElementById('pdfInvNewProductModal').style.display='none'">Anuluj</button><button type="button" class="btn primary" id="pdfNpSaveBtn">💾 Utwórz i powiąż</button></div></div>`;
-        document.body.appendChild(npModal);
+        // Modal tworzenia nowej kartoteki (z WYMUSZONYM ręcznym wpisaniem ceny!)
+        const newProdModal = document.createElement('div');
+        newProdModal.id = 'pdfInvNewProductModal';
+        newProdModal.className = 'product-search-modal';
+        newProdModal.style.zIndex = '22450';
+        newProdModal.innerHTML = `
+            <div class="form-card" style="width:94vw; max-width:480px; height:auto; max-height:92vh; overflow-y:auto;">
+                <h3 style="margin-top:0; color:#1b5e20;">➕ Nowa kartoteka produktu z faktury</h3>
+                <div class="form-row">
+                    <label style="font-size:13.5px;">Nazwa produktu w bazie *</label>
+                    <input type="text" id="pdfNpName" style="font-size:15px;">
+                </div>
+                <div style="display:flex; gap:10px;">
+                    <div class="form-row" style="flex:1;">
+                        <label style="font-size:13.5px;">Kod PLU (opcj.)</label>
+                        <input type="text" id="pdfNpPlu" style="font-size:15px;">
+                    </div>
+                    <div class="form-row" style="flex:1;">
+                        <label style="font-size:13.5px;">Nr serii (z faktury)</label>
+                        <input type="text" id="pdfNpSeria" style="font-size:15px;">
+                    </div>
+                </div>
+                <div class="form-row" style="background:#fff8e1; border:1px solid #ffcc80; border-radius:8px; padding:9px;">
+                    <label style="font-size:14px; color:#b7410e; font-weight:800;">Cena sprzedaży (zł) * — wpisz ręcznie!</label>
+                    <div id="pdfNpInvoicePriceHint" style="font-size:12px; color:#555; margin-bottom:5px;"></div>
+                    <input type="number" id="pdfNpPrice" step="0.01" min="0" placeholder="Wpisz ręcznie cenę sprzedaży..." style="font-size:16px; font-weight:700; background:#fff;">
+                </div>
+                <div style="display:flex; gap:10px;">
+                    <div class="form-row" style="flex:1;">
+                        <label style="font-size:13.5px;">J.m. / Dawkowanie</label>
+                        <input type="text" id="pdfNpUnit" placeholder="np. ml, szt., tub" style="font-size:15px;">
+                    </div>
+                    <div class="form-row" style="flex:1;">
+                        <label style="font-size:13.5px;">Przelicznik z faktury</label>
+                        <input type="number" id="pdfNpMult" min="0.01" step="any" value="1" style="font-size:15px;">
+                    </div>
+                </div>
+                <div style="display:flex; gap:10px;">
+                    <div class="form-row" style="flex:1;">
+                        <label style="font-size:13.5px;">Karencja (opcj.)</label>
+                        <input type="text" id="pdfNpKar" placeholder="np. Mleko 3 dni" style="font-size:15px;">
+                    </div>
+                    <div class="form-row" style="flex:1;">
+                        <label style="font-size:13.5px;">Nr pozwolenia (opcj.)</label>
+                        <input type="text" id="pdfNpPozw" placeholder="np. 1234/01" style="font-size:15px;">
+                    </div>
+                </div>
+                <div class="form-actions" style="justify-content:space-between; margin-top:12px;">
+                    <button type="button" class="btn ghost" onclick="document.getElementById('pdfInvNewProductModal').style.display='none'">Anuluj</button>
+                    <button type="button" class="btn primary" id="pdfNpSaveBtn" style="font-weight:800;">💾 Utwórz i powiąż</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(newProdModal);
 
-        const dz = document.getElementById('pdfInvDropZone');
-        const fi = document.getElementById('pdfInvFileInput');
-        dz.addEventListener('click', () => { fi.value = ''; fi.click(); });
-        fi.addEventListener('change', (e) => { if (e.target.files?.[0]) handlePdfFile(e.target.files[0]); });
-        dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.style.background = '#bbdefb'; });
-        dz.addEventListener('dragleave', () => { dz.style.background = '#e3f2fd'; });
-        dz.addEventListener('drop', (e) => { e.preventDefault(); dz.style.background = '#e3f2fd'; if (e.dataTransfer?.files?.[0]) handlePdfFile(e.dataTransfer.files[0]); });
+        // Obsługa kliknięcia / przeciągnij i upuść PDF
+        const dropZone = document.getElementById('pdfInvDropZone');
+        const fileInp = document.getElementById('pdfInvFileInput');
+        dropZone.addEventListener('click', () => { fileInp.value = ''; fileInp.click(); });
+        fileInp.addEventListener('change', (e) => { if (e.target.files?.[0]) handlePdfFileSelected(e.target.files[0]); });
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.style.background = '#bbdefb'; });
+        dropZone.addEventListener('dragleave', () => { dropZone.style.background = '#e3f2fd'; });
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.style.background = '#e3f2fd';
+            const f = e.dataTransfer?.files?.[0];
+            if (f) handlePdfFileSelected(f);
+        });
 
         document.getElementById('pdfInvDefaultWhSelect').addEventListener('change', function () {
-            pdfState.defaultWh = this.value;
-            pdfState.items.forEach(it => {
-                if (Object.keys(it.allocations).length <= 1) {
+            const newWh = this.value;
+            pdfInvState.defaultTargetDocId = newWh;
+            pdfInvState.items.forEach(it => {
+                if (Object.keys(it.allocations || {}).length <= 1) {
                     it.allocations = {};
-                    if (this.value) it.allocations[this.value] = it.totalQty;
+                    if (newWh) it.allocations[newWh] = it.totalQty;
                 }
             });
-            renderPdfItems();
+            renderPdfInvItems();
         });
-        document.getElementById('pdfInvLinkSearchInp').addEventListener('input', renderPdfLinkList);
-        document.getElementById('pdfNpSaveBtn').addEventListener('click', savePdfNewProduct);
+
+        document.getElementById('pdfInvLinkSearchInp').addEventListener('input', renderPdfLinkSearchList);
+        document.getElementById('pdfNpSaveBtn').addEventListener('click', saveNewProductFromPdfInvoice);
     }
 
-    async function handlePdfFile(file) {
-        if (!file.name.toLowerCase().endsWith('.pdf')) return alert('Wybierz plik PDF.');
-        document.getElementById('pdfInvStatusText').textContent = `⏳ Analizowanie ${file.name}...`;
-        try {
-            if (!cachedProducts?.length && typeof loadAndCacheProducts === 'function') await loadAndCacheProducts();
-            const parsed = await parseInvoicePdfFile(file);
-            pdfState.invoiceNo = parsed.invoiceNo;
-            pdfState.issueDate = parsed.issueDate;
-            pdfState.supplier = parsed.supplier;
-            pdfState.duplicateInfo = null;
+    async function handlePdfFileSelected(file) {
+        const statusEl = document.getElementById('pdfInvStatusText');
+        if (!file.name.toLowerCase().endsWith('.pdf')) return alert('Wybierz plik w formacie .PDF.');
+        statusEl.textContent = `⏳ Analizowanie pliku ${file.name}...`;
 
+        try {
+            if ((!cachedProducts || cachedProducts.length === 0) && typeof loadAndCacheProducts === 'function') {
+                await loadAndCacheProducts();
+            }
+            const parsed = await parseInvoicePdfFile(file);
+            pdfInvState.fileName = file.name;
+            pdfInvState.supplier = parsed.supplier;
+            pdfInvState.invoiceNo = parsed.invoiceNo;
+            pdfInvState.issueDate = parsed.issueDate;
+
+            // Sprawdzenie duplikatu w bazie zaimportowanych faktur
+            pdfInvState.duplicateInfo = null;
             if (parsed.invoiceNo && currentUserProfile?.['ID lecznicy']) {
-                const dup = await db.collection('zaimportowaneFaktury')
+                const dupKey = normAliasKey(parsed.invoiceNo);
+                const dupSnap = await db.collection('zaimportowaneFaktury')
                     .where('id_lecznicy', '==', currentUserProfile['ID lecznicy'])
-                    .where('nrFakturyNorm', '==', normAliasKey(parsed.invoiceNo)).limit(1).get();
-                if (!dup.empty) pdfState.duplicateInfo = dup.docs[0].data();
+                    .where('nrFakturyNorm', '==', dupKey)
+                    .limit(1).get();
+                if (!dupSnap.empty) {
+                    pdfInvState.duplicateInfo = dupSnap.docs[0].data();
+                }
             }
 
-            pdfState.items = mapItems(parsed.items);
+            pdfInvState.items = applyMatchingToInvoiceItems(parsed.items);
+
             document.getElementById('pdfInvMetaBar').style.display = 'flex';
-            document.getElementById('pdfInvNoInp').value = parsed.invoiceNo;
-            document.getElementById('pdfInvDateInp').value = parsed.issueDate;
-            document.getElementById('pdfInvSupplierInp').value = parsed.supplier;
-            document.getElementById('pdfInvStatusText').textContent = `✅ Format: ${parsed.format} • Pozycji: ${parsed.items.length}`;
-            renderPdfBanners();
-            renderPdfItems();
+            document.getElementById('pdfInvNoInp').value = parsed.invoiceNo || '';
+            document.getElementById('pdfInvDateInp').value = parsed.issueDate || todayISO();
+            document.getElementById('pdfInvSupplierInp').value = parsed.supplier || '';
+
+            statusEl.textContent = `✅ Rozpoznano format: ${parsed.format} • Pozycji na fakturze: ${parsed.items.length}`;
+            renderPdfInvBanners();
+            renderPdfInvItems();
         } catch (err) {
-            alert('Błąd odczytu PDF: ' + err.message);
+            console.error('Błąd importu faktury PDF:', err);
+            statusEl.textContent = '❌ Błąd odczytu pliku PDF.';
+            alert('Błąd czytania faktury PDF: ' + (err.message || err));
         }
     }
 
-    function renderPdfBanners() {
-        const b = document.getElementById('pdfInvInfoBanner');
-        if (!b) return;
-        const mode = getClinicMode();
-        const modeLabel = mode === 'solo_own_central' ? 'Jednoosobowa (własny magazyn centralny)'
-            : mode === 'solo_separate_central' ? 'Jednoosobowa (oddzielny magazyn centralny)'
-            : 'Wieloosobowa (możliwy rozdział na wielu lekarzy)';
-        let html = `<div style="padding:7px 10px; border-radius:7px; background:#e8f5e9; border:1px solid #81c784; color:#1b5e20; font-size:12px; font-weight:700;">Tryb: ${modeLabel}</div>`;
-        if (pdfState.duplicateInfo) {
-            html = `<div style="padding:7px 10px; border-radius:7px; background:#fdecea; border:1.5px solid #e74c3c; color:#922b21; font-size:12px; font-weight:700; margin-bottom:5px;">⚠️ Faktura ${esc(pdfState.invoiceNo)} była już importowana (${esc(pdfState.duplicateInfo.dataImportu || '')}).</div>` + html;
+    function renderPdfInvBanners() {
+        const banner = document.getElementById('pdfInvInfoBanner');
+        if (!banner) return;
+        const parts = [];
+        if (pdfInvState.duplicateInfo) {
+            parts.push(`<div style="padding:8px 11px; border-radius:8px; background:#fdecea; border:1.5px solid #e74c3c; color:#922b21; font-size:12.5px; font-weight:700; margin-bottom:6px;">
+                ⚠️ UWAGA: Faktura nr <b>${esc(pdfInvState.invoiceNo)}</b> była już wcześniej przyjmowana (${esc(pdfInvState.duplicateInfo.dataImportu || '-')}, przez: ${esc(pdfInvState.duplicateInfo.kto || '-')}). Upewnij się, że nie dublujesz dostawy!
+            </div>`);
         }
-        b.innerHTML = html;
-        b.style.display = 'block';
+        if (pdfInvState.centralWarehouse) {
+            parts.push(`<div style="padding:8px 11px; border-radius:8px; background:#e8f5e9; border:1px solid #81c784; color:#1b5e20; font-size:12.5px; font-weight:700;">
+                🏢 Aktywny magazyn centralny / jednoosobowy: <b>${esc(pdfInvState.centralWarehouse.name)}</b> — domyślnie cała faktura trafi na ten magazyn.
+            </div>`);
+        } else {
+            parts.push(`<div style="padding:8px 11px; border-radius:8px; background:#e3f2fd; border:1px solid #90caf9; color:#0d47a1; font-size:12.5px; font-weight:700;">
+                ℹ️ Brak magazynu centralnego — dla każdej pozycji możesz ustawić magazyn docelowy lub rozdzielić ilość między kilku lekarzy.
+            </div>`);
+        }
+        banner.innerHTML = parts.join('');
+        banner.style.display = parts.length ? 'block' : 'none';
     }
 
-    function renderPdfItems() {
+    function renderPdfInvItems() {
         const cont = document.getElementById('pdfInvItemsContainer');
-        const btn = document.getElementById('pdfInvConfirmBtn');
-        const sumEl = document.getElementById('pdfInvFooterSummary');
+        const confirmBtn = document.getElementById('pdfInvConfirmBtn');
+        const summary = document.getElementById('pdfInvFooterSummary');
         if (!cont) return;
 
-        if (!pdfState.items.length) {
-            cont.innerHTML = '<div style="padding:24px; text-align:center; color:#777;">Brak rozpoznanych pozycji. Użyj „➕ Dodaj pozycję”.</div>';
-            btn.style.display = 'none';
+        if (pdfInvState.items.length === 0) {
+            cont.innerHTML = '<div style="padding:26px; text-align:center; color:#777;">Brak rozpoznanych pozycji z PDF. Możesz użyć przycisku „➕ Dodaj pozycję” powyżej.</div>';
+            if (confirmBtn) confirmBtn.style.display = 'none';
+            if (summary) summary.textContent = '';
             return;
         }
 
-        cont.innerHTML = pdfState.items.map((it, idx) => {
-            const col = !it.selected ? '#ddd' : (it.confirmed ? '#66bb6a' : (it.produktId ? '#f39c12' : '#e57373'));
-            const linkUi = it.confirmed
-                ? `<span style="color:#1b5e20; font-weight:800;">✅ ${esc(it.produktNazwa)}</span> <button type="button" class="btn ghost small" onclick="pdfOpenLink(${idx})">Zmień</button>`
-                : (it.produktId
-                    ? `<span style="color:#b76e00; font-weight:800;">🔎 Propozycja: ${esc(it.produktNazwa)}</span> <button type="button" class="btn small" onclick="pdfConfirmSugg(${idx})" style="background:#2e7d32; color:#fff; border:none;">Zatwierdź</button> <button type="button" class="btn small" onclick="pdfOpenLink(${idx})">Inny</button> <button type="button" class="btn small" onclick="pdfOpenNew(${idx})">➕ Nowa</button>`
-                    : `<span style="color:#c0392b; font-weight:800;">⚠️ Nie powiązano</span> <button type="button" class="btn small" onclick="pdfOpenLink(${idx})">🔍 Powiąż</button> <button type="button" class="btn small" onclick="pdfOpenNew(${idx})" style="background:#2e7d32; color:#fff; border:none;">➕ Nowa kartoteka</button>`);
+        cont.innerHTML = pdfInvState.items.map((it, idx) => {
+            const borderCol = !it.selected ? '#ddd' : (it.confirmed ? '#66bb6a' : (it.matchStatus === 'suggested' ? '#f39c12' : '#e57373'));
+            const bgCol = !it.selected ? '#f7f7f7' : (it.confirmed ? '#f9fff9' : (it.matchStatus === 'suggested' ? '#fffdf4' : '#fff8f8'));
 
+            let matchHtml = '';
+            if (it.confirmed && it.produktId) {
+                matchHtml = `<span style="color:#1b5e20; font-weight:800; font-size:12.5px;">✅ Powiązano: ${esc(it.produktNazwa)}</span>
+                    <button type="button" class="btn ghost small" onclick="openPdfLinkProductModal(${idx})" style="padding:2px 7px; font-size:11px;">Zmień</button>`;
+            } else if (it.matchStatus === 'suggested' && it.produktId) {
+                matchHtml = `<span style="color:#b76e00; font-weight:800; font-size:12.5px;">🔎 Propozycja: ${esc(it.produktNazwa)}</span>
+                    <button type="button" class="btn small" onclick="confirmPdfSuggestion(${idx})" style="background:#2e7d32; color:#fff; border:none; padding:3px 8px; font-size:11.5px; font-weight:700;">Zatwierdź</button>
+                    <button type="button" class="btn small" onclick="openPdfLinkProductModal(${idx})" style="padding:3px 8px; font-size:11.5px;">Inny</button>
+                    <button type="button" class="btn small" onclick="openPdfNewProductModal(${idx})" style="background:#e3f2fd; color:#0d47a1; border:1px solid #90caf9; padding:3px 8px; font-size:11.5px;">➕ Nowa</button>`;
+            } else {
+                matchHtml = `<span style="color:#c0392b; font-weight:800; font-size:12.5px;">⚠️ Nie powiązano z bazą</span>
+                    <button type="button" class="btn small" onclick="openPdfLinkProductModal(${idx})" style="background:#fff; border:1px solid #1565c0; color:#0d47a1; padding:3px 8px; font-size:11.5px; font-weight:700;">🔍 Powiąż z bazą</button>
+                    <button type="button" class="btn small" onclick="openPdfNewProductModal(${idx})" style="background:#2e7d32; color:#fff; border:none; padding:3px 8px; font-size:11.5px; font-weight:700;">➕ Nowa kartoteka</button>`;
+            }
+
+            const hintChip = (it.packHint && it.packHint.hint !== it.przelicznik)
+                ? `<button type="button" onclick="setPdfItemMultiplier(${idx}, ${it.packHint.hint})" style="padding:2px 6px; font-size:10.5px; background:#e3f2fd; color:#0d47a1; border:1px solid #90caf9; border-radius:4px; cursor:pointer; font-weight:700;" title="Kliknij, aby ustawić przelicznik z nazwy faktury">Ustaw ×${it.packHint.hint}</button>`
+                : '';
+
+            // Rozdzielnik na magazyny
             const allocEntries = Object.entries(it.allocations || {});
             const allocSum = roundQty(allocEntries.reduce((a, [, v]) => a + (parseFloat(v) || 0), 0));
-            const allocHtml = allocEntries.map(([whId, q]) => {
-                const opts = pdfState.warehouses.map(w => `<option value="${escAttr(w.docId)}" ${w.docId === whId ? 'selected' : ''}>${w.isCentral ? '🏢 ' : '🚗 '}${esc(w.name)}</option>`).join('');
-                return `<div style="display:flex; gap:5px; margin-top:4px;"><select onchange="pdfChgAllocWh(${idx},'${escAttr(whId)}',this.value)" style="padding:3px 6px; font-size:12px;">${opts}</select><input type="number" step="any" min="0" value="${q}" onchange="pdfChgAllocQty(${idx},'${escAttr(whId)}',this.value)" style="width:80px; padding:3px 6px; font-weight:700; text-align:center;">${allocEntries.length > 1 ? `<button type="button" onclick="pdfDelAlloc(${idx},'${escAttr(whId)}')">✕</button>` : ''}</div>`;
+            const allocOk = Math.abs(allocSum - it.totalQty) <= 0.01;
+
+            const allocRowsHtml = allocEntries.map(([docId, val]) => {
+                const options = pdfInvState.warehouses.map(w =>
+                    `<option value="${escAttr(w.docId)}" ${w.docId === docId ? 'selected' : ''}>${w.isCentral ? '🏢 ' : '🚗 '}${esc(w.name)}</option>`
+                ).join('');
+                return `
+                    <div style="display:flex; gap:5px; align-items:center; margin-top:4px;">
+                        <select onchange="changePdfAllocWarehouse(${idx}, '${escAttr(docId)}', this.value)" style="padding:4px 6px; font-size:12px; border:1px solid #ccc; border-radius:4px; max-width:210px;">${options}</select>
+                        <input type="number" min="0" step="any" value="${val}" onchange="changePdfAllocQty(${idx}, '${escAttr(docId)}', this.value)" style="width:82px; padding:4px 6px; font-size:12.5px; font-weight:700; text-align:center; border:1px solid #ccc; border-radius:4px;">
+                        ${allocEntries.length > 1 ? `<button type="button" onclick="removePdfAllocRow(${idx}, '${escAttr(docId)}')" style="border:none; background:none; color:#c0392b; font-weight:900; cursor:pointer;">✕</button>` : ''}
+                    </div>
+                `;
             }).join('');
 
-            return `<div style="border:1.5px solid ${col}; border-radius:8px; padding:9px; opacity:${it.selected ? 1 : 0.6}; background:#fff;">
-                <div style="display:flex; gap:8px; align-items:flex-start;">
-                    <input type="checkbox" ${it.selected ? 'checked' : ''} onchange="pdfStateToggle(${idx},this.checked)" style="width:19px; height:19px; margin-top:2px;">
-                    <div style="flex:1;">
-                        <div style="display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap;">
-                            <b>${idx + 1}. ${esc(it.rawName)}</b>
-                            <span style="font-size:11.5px; color:#555;">${it.cenaNetto != null ? `Netto: ${it.cenaNetto.toFixed(2)} zł` : ''}${it.cenaBrutto != null ? ` | Brutto: ${it.cenaBrutto.toFixed(2)} zł` : ''}</span>
+            return `
+                <div style="border:1.5px solid ${borderCol}; background:${bgCol}; border-radius:8px; padding:9px 11px; opacity:${it.selected ? '1' : '0.6'};">
+                    <div style="display:flex; align-items:flex-start; gap:8px;">
+                        <input type="checkbox" ${it.selected ? 'checked' : ''} onchange="togglePdfItemSelected(${idx}, this.checked)" style="width:20px; height:20px; accent-color:#2e7d32; margin-top:2px; cursor:pointer; flex-shrink:0;">
+                        <div style="flex:1; min-width:0;">
+                            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
+                                <div style="font-weight:800; font-size:13px; color:#222;">
+                                    ${idx + 1}. ${esc(it.rawName)}
+                                    ${it.isPromo ? '<span style="background:#ffe082; color:#7d4200; font-size:10px; padding:1px 5px; border-radius:4px; margin-left:4px;">PROMO #</span>' : ''}
+                                    ${!it.nrSerii ? '<span style="background:#f5b7b1; color:#922b21; font-size:10px; padding:1px 5px; border-radius:4px; margin-left:4px;">Brak serii</span>' : ''}
+                                </div>
+                                <div style="font-size:11.5px; color:#555; white-space:nowrap;">
+                                    ${it.cenaNetto !== null ? `Netto: <b>${it.cenaNetto.toFixed(2)} zł</b>` : ''}${it.cenaBrutto !== null ? ` | Brutto: <b>${it.cenaBrutto.toFixed(2)} zł</b>` : ''}
+                                </div>
+                            </div>
+
+                            <div style="margin-top:5px; display:flex; gap:6px; align-items:center; flex-wrap:wrap;">${matchHtml}</div>
+
+                            <div style="margin-top:7px; padding-top:6px; border-top:1px dashed #dcdcdc; display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:12px;">
+                                <label style="margin:0;">Opak. z fakt.:
+                                    <input type="number" min="0" step="any" value="${it.qtyPack}" onchange="changePdfItemPack(${idx}, this.value)" style="width:62px; padding:3px 5px; font-weight:700; text-align:center;">
+                                    <b>${esc(it.unit)}</b>
+                                </label>
+                                <label style="margin:0;">× Przelicznik:
+                                    <input type="number" min="0.01" step="any" value="${it.przelicznik}" onchange="setPdfItemMultiplier(${idx}, this.value)" style="width:68px; padding:3px 5px; font-weight:700; text-align:center; border:1px solid #1565c0;">
+                                </label>
+                                ${hintChip}
+                                <span style="background:#e8f5e9; color:#1b5e20; padding:3px 8px; border-radius:5px; font-weight:800;">= Przyjmujesz: ${it.totalQty}</span>
+                                <label style="margin:0;">Seria:
+                                    <input type="text" value="${escAttr(it.nrSerii)}" onchange="changePdfItemField(${idx}, 'nrSerii', this.value)" style="width:95px; padding:3px 5px; font-weight:700; color:#1565c0;">
+                                </label>
+                                <label style="margin:0;">Ważn.:
+                                    <input type="date" value="${escAttr(it.dataWaznosci)}" onchange="changePdfItemField(${idx}, 'dataWaznosci', this.value)" style="padding:2px 4px; font-size:11.5px;">
+                                </label>
+                            </div>
+
+                            ${it.selected ? `
+                            <div style="margin-top:7px; padding:6px 8px; background:#f4f7fa; border-radius:6px; border:1px solid ${allocOk ? '#cfd8dc' : '#ef9a9a'}; font-size:11.5px;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+                                    <span style="font-weight:700; color:${allocOk ? '#37474f' : '#c0392b'};">📦 Rozdział na magazyny (${allocSum} / ${it.totalQty}) ${allocOk ? '✓' : '— popraw sumę!'}</span>
+                                    <button type="button" onclick="addPdfAllocRow(${idx})" style="background:#fff; border:1px solid #90caf9; color:#0d47a1; border-radius:4px; padding:2px 7px; font-size:11px; font-weight:700; cursor:pointer;">+ Podziel na kolejny magazyn</button>
+                                </div>
+                                ${allocRowsHtml}
+                            </div>` : ''}
                         </div>
-                        <div style="margin-top:4px; display:flex; gap:6px; flex-wrap:wrap; align-items:center; font-size:12px;">${linkUi}</div>
-                        <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:12px;">
-                            <label>Opak.: <input type="number" step="any" value="${it.qtyPack}" onchange="pdfChgPack(${idx},this.value)" style="width:60px; text-align:center;"> <b>${esc(it.unit)}</b></label>
-                            <label>× Przelicznik: <input type="number" step="any" min="0.01" value="${it.przelicznik}" onchange="pdfChgMult(${idx},this.value)" style="width:68px; text-align:center;"></label>
-                            ${it.packHint && it.packHint.hint !== it.przelicznik ? `<button type="button" onclick="pdfChgMult(${idx},${it.packHint.hint})" style="font-size:11px; background:#e3f2fd; border:1px solid #90caf9; border-radius:4px; cursor:pointer;">Ustaw ×${it.packHint.hint}</button>` : ''}
-                            <span style="background:#e8f5e9; padding:2px 7px; border-radius:4px; font-weight:800;">= ${it.totalQty}</span>
-                            <label>Seria: <input type="text" value="${escAttr(it.nrSerii)}" onchange="pdfState.items[${idx}].nrSerii=this.value.trim()" style="width:92px;"></label>
-                            <label>Ważn.: <input type="date" value="${escAttr(it.dataWaznosci)}" onchange="pdfState.items[${idx}].dataWaznosci=this.value"></label>
-                        </div>
-                        ${it.selected ? `<div style="margin-top:6px; padding:5px 7px; background:#f5f7f9; border-radius:6px; font-size:11.5px;">
-                            <div style="display:flex; justify-content:space-between;"><span>Rozdział (${allocSum} / ${it.totalQty}) ${Math.abs(allocSum - it.totalQty) <= 0.01 ? '✓' : '⚠️'}</span><button type="button" onclick="pdfAddAlloc(${idx})" style="font-size:11px; cursor:pointer;">+ Magazyn</button></div>
-                            ${allocHtml}
-                        </div>` : ''}
                     </div>
                 </div>
-            </div>`;
+            `;
         }).join('');
 
-        const sel = pdfState.items.filter(x => x.selected).length;
-        const ok = pdfState.items.filter(x => x.selected && x.confirmed && x.produktId).length;
-        sumEl.textContent = `Zaznaczone: ${sel}/${pdfState.items.length} • Powiązane: ${ok}`;
-        btn.style.display = sel > 0 ? 'inline-block' : 'none';
+        const selCount = pdfInvState.items.filter(x => x.selected).length;
+        const readyCount = pdfInvState.items.filter(x => x.selected && x.confirmed && x.produktId).length;
+        if (summary) summary.textContent = `Zaznaczone: ${selCount} / ${pdfInvState.items.length} poz. • Gotowe (powiązane): ${readyCount}`;
+        if (confirmBtn) {
+            confirmBtn.style.display = selCount > 0 ? 'inline-block' : 'none';
+            confirmBtn.textContent = `✅ Przyjmij zaznaczone na magazyn (${selCount})`;
+        }
     }
 
-    window.pdfStateToggle = (i, v) => { pdfState.items[i].selected = v; renderPdfItems(); };
-    window.pdfConfirmSugg = (i) => { pdfState.items[i].confirmed = true; renderPdfItems(); };
-    window.pdfChgPack = (i, v) => { const it = pdfState.items[i]; it.qtyPack = Math.max(0, parsePlNum(v) || 0); it.totalQty = roundQty(it.qtyPack * it.przelicznik); if (Object.keys(it.allocations).length === 1) it.allocations[Object.keys(it.allocations)[0]] = it.totalQty; renderPdfItems(); };
-    window.pdfChgMult = (i, v) => { const it = pdfState.items[i]; const m = parsePlNum(v); it.przelicznik = m > 0 ? m : 1; it.totalQty = roundQty(it.qtyPack * it.przelicznik); if (Object.keys(it.allocations).length === 1) it.allocations[Object.keys(it.allocations)[0]] = it.totalQty; renderPdfItems(); };
-    window.pdfAddAlloc = (i) => { const it = pdfState.items[i]; const free = pdfState.warehouses.find(w => !(w.docId in it.allocations)); if (!free) return alert('Brak wolnych magazynów.'); const s = roundQty(Object.values(it.allocations).reduce((a, b) => a + (parseFloat(b) || 0), 0)); it.allocations[free.docId] = Math.max(0, roundQty(it.totalQty - s)); renderPdfItems(); };
-    window.pdfChgAllocWh = (i, oldId, newId) => { const it = pdfState.items[i]; const q = it.allocations[oldId] || 0; delete it.allocations[oldId]; it.allocations[newId] = roundQty((it.allocations[newId] || 0) + q); renderPdfItems(); };
-    window.pdfChgAllocQty = (i, id, v) => { pdfState.items[i].allocations[id] = Math.max(0, parsePlNum(v) || 0); renderPdfItems(); };
-    window.pdfDelAlloc = (i, id) => { delete pdfState.items[i].allocations[id]; renderPdfItems(); };
-    window.pdfAddManualItem = () => { const alloc = {}; if (pdfState.defaultWh) alloc[pdfState.defaultWh] = 1; pdfState.items.push({ selected: true, rawName: 'Nowa pozycja', aliasNorm: '', qtyPack: 1, unit: 'szt.', nrSerii: '', dataWaznosci: '', cenaNetto: null, cenaBrutto: null, przelicznik: 1, totalQty: 1, allocations: alloc, confirmed: false, produktId: '' }); document.getElementById('pdfInvMetaBar').style.display = 'flex'; renderPdfItems(); };
+    function syncSingleAllocIfOnlyOne(it) {
+        const keys = Object.keys(it.allocations || {});
+        if (keys.length === 1) {
+            it.allocations[keys[0]] = it.totalQty;
+        } else if (keys.length === 0 && pdfInvState.defaultTargetDocId) {
+            it.allocations[pdfInvState.defaultTargetDocId] = it.totalQty;
+        }
+    }
 
-    window.pdfOpenLink = (i) => {
-        pdfState.pickerIdx = i;
-        document.getElementById('pdfInvLinkAliasLabel').textContent = `Pozycja: ${pdfState.items[i].rawName}`;
-        document.getElementById('pdfInvLinkSearchInp').value = '';
-        renderPdfLinkList();
-        document.getElementById('pdfInvLinkProductModal').style.display = 'flex';
+    window.togglePdfItemSelected = (idx, checked) => { pdfInvState.items[idx].selected = checked; renderPdfInvItems(); };
+    window.changePdfItemField = (idx, field, val) => { pdfInvState.items[idx][field] = String(val || '').trim(); };
+    window.changePdfItemPack = (idx, val) => {
+        const it = pdfInvState.items[idx];
+        it.qtyPack = Math.max(0, parsePlNum(val) || 0);
+        it.totalQty = roundQty(it.qtyPack * it.przelicznik);
+        syncSingleAllocIfOnlyOne(it);
+        renderPdfInvItems();
+    };
+    window.setPdfItemMultiplier = (idx, val) => {
+        const it = pdfInvState.items[idx];
+        const m = parsePlNum(val);
+        it.przelicznik = (!isNaN(m) && m > 0) ? m : 1;
+        it.totalQty = roundQty(it.qtyPack * it.przelicznik);
+        syncSingleAllocIfOnlyOne(it);
+        renderPdfInvItems();
+    };
+    window.confirmPdfSuggestion = (idx) => {
+        const it = pdfInvState.items[idx];
+        if (!it.produktId) return;
+        it.confirmed = true;
+        it.matchStatus = 'linked';
+        renderPdfInvItems();
+    };
+    window.addPdfAllocRow = (idx) => {
+        const it = pdfInvState.items[idx];
+        const freeWh = pdfInvState.warehouses.find(w => !(w.docId in it.allocations));
+        if (!freeWh) return alert('Wszystkie dostępne magazyny są już dodane do tej pozycji.');
+        const curSum = roundQty(Object.values(it.allocations).reduce((a, b) => a + (parseFloat(b) || 0), 0));
+        it.allocations[freeWh.docId] = Math.max(0, roundQty(it.totalQty - curSum));
+        renderPdfInvItems();
+    };
+    window.changePdfAllocWarehouse = (idx, oldDocId, newDocId) => {
+        const it = pdfInvState.items[idx];
+        if (oldDocId === newDocId) return;
+        const val = it.allocations[oldDocId] || 0;
+        delete it.allocations[oldDocId];
+        it.allocations[newDocId] = roundQty((it.allocations[newDocId] || 0) + val);
+        renderPdfInvItems();
+    };
+    window.changePdfAllocQty = (idx, docId, val) => {
+        const it = pdfInvState.items[idx];
+        it.allocations[docId] = Math.max(0, parsePlNum(val) || 0);
+        renderPdfInvItems();
+    };
+    window.removePdfAllocRow = (idx, docId) => {
+        const it = pdfInvState.items[idx];
+        delete it.allocations[docId];
+        renderPdfInvItems();
+    };
+    window.addManualRowToPdfImport = () => {
+        const def = {};
+        if (pdfInvState.defaultTargetDocId) def[pdfInvState.defaultTargetDocId] = 1;
+        pdfInvState.items.push({
+            selected: true, rawName: 'Nowa pozycja (wpisz lub powiąż)', aliasNorm: '',
+            isPromo: false, qtyPack: 1, unit: 'szt.', nrSerii: '', dataWaznosci: '',
+            cenaNetto: null, cenaBrutto: null, vatRate: 8, matchStatus: 'none',
+            confirmed: false, produktId: '', produktNazwa: '', przelicznik: 1,
+            packHint: null, totalQty: 1, allocations: def
+        });
+        document.getElementById('pdfInvMetaBar').style.display = 'flex';
+        renderPdfInvItems();
     };
 
-    function renderPdfLinkList() {
+    // --- Powiązanie z istniejącym produktem ---
+    window.openPdfLinkProductModal = function (idx) {
+        pdfInvState.pickerRowIdx = idx;
+        const it = pdfInvState.items[idx];
+        document.getElementById('pdfInvLinkAliasLabel').innerHTML = `Pozycja z faktury: <b>${esc(it.rawName)}</b>`;
+        document.getElementById('pdfInvLinkSearchInp').value = '';
+        renderPdfLinkSearchList();
+        document.getElementById('pdfInvLinkProductModal').style.display = 'flex';
+        setTimeout(() => document.getElementById('pdfInvLinkSearchInp').focus(), 40);
+    };
+
+    function renderPdfLinkSearchList() {
         const q = normPL(document.getElementById('pdfInvLinkSearchInp').value).trim();
-        const el = document.getElementById('pdfInvLinkSearchList');
-        el.innerHTML = '';
-        (cachedProducts || []).filter(p => !q || normPL(p.nazwa).includes(q)).slice(0, 120).forEach(p => {
-            const d = document.createElement('div');
-            d.className = 'product-search-item';
-            d.textContent = p.nazwa;
-            d.onclick = () => {
-                const it = pdfState.items[pdfState.pickerIdx];
-                it.produktId = p.id; it.produktNazwa = p.nazwa; it.confirmed = true;
+        const listEl = document.getElementById('pdfInvLinkSearchList');
+        listEl.innerHTML = '';
+        const prods = (cachedProducts || []).filter(p => !q || normPL(p.nazwa).includes(q));
+        prods.sort((a, b) => (a.nazwa || '').localeCompare(b.nazwa || '', 'pl'));
+        prods.slice(0, 120).forEach(p => {
+            const div = document.createElement('div');
+            div.className = 'product-search-item';
+            div.textContent = p.nazwa;
+            div.onclick = () => {
+                const it = pdfInvState.items[pdfInvState.pickerRowIdx];
+                if (it) {
+                    it.produktId = p.id;
+                    it.produktNazwa = p.nazwa;
+                    it.confirmed = true;
+                    it.matchStatus = 'linked';
+                    // Automatyczne powiązanie innych identycznych wierszy z tej samej faktury
+                    pdfInvState.items.forEach(other => {
+                        if (other !== it && it.aliasNorm && other.aliasNorm === it.aliasNorm && !other.confirmed) {
+                            other.produktId = p.id;
+                            other.produktNazwa = p.nazwa;
+                            other.confirmed = true;
+                            other.matchStatus = 'linked';
+                        }
+                    });
+                }
                 document.getElementById('pdfInvLinkProductModal').style.display = 'none';
-                renderPdfItems();
+                renderPdfInvItems();
             };
-            el.appendChild(d);
+            listEl.appendChild(div);
         });
+        if (prods.length === 0) listEl.innerHTML = '<div style="padding:14px; color:#888; text-align:center;">Brak pasujących produktów w bazie.</div>';
     }
 
-    window.pdfOpenNew = (i) => {
-        pdfState.pickerIdx = i;
-        const it = pdfState.items[i];
+    // --- Utworzenie nowej kartoteki (z WYMUSZONYM ręcznym wpisaniem ceny!) ---
+    window.openPdfNewProductModal = function (idx) {
+        pdfInvState.pickerRowIdx = idx;
+        const it = pdfInvState.items[idx];
         document.getElementById('pdfNpName').value = it.rawName.replace(/#/g, '').trim();
+        document.getElementById('pdfNpPlu').value = '';
         document.getElementById('pdfNpSeria').value = it.nrSerii || '';
-        document.getElementById('pdfNpUnit').value = it.packHint ? 'ml' : (it.unit || 'szt.');
-        document.getElementById('pdfNpPrice').value = ''; // Wymuszone ręczne wpisanie ceny!
-        document.getElementById('pdfNpHint').textContent = it.cenaNetto != null ? `Faktura: ${it.cenaNetto.toFixed(2)} zł netto / ${(it.cenaBrutto || 0).toFixed(2)} zł brutto` : '';
+        document.getElementById('pdfNpPrice').value = ''; // Zawsze puste — wymuszenie ręcznego wpisania!
+        document.getElementById('pdfNpInvoicePriceHint').textContent =
+            (it.cenaNetto !== null || it.cenaBrutto !== null)
+                ? `Podgląd ceny zakupu z faktury: ${it.cenaNetto !== null ? it.cenaNetto.toFixed(2) + ' zł netto' : ''}${it.cenaNetto !== null && it.cenaBrutto !== null ? ' / ' : ''}${it.cenaBrutto !== null ? it.cenaBrutto.toFixed(2) + ' zł brutto' : ''}.`
+                : 'Brak ceny na fakturze — wpisz cenę sprzedaży ręcznie.';
+        document.getElementById('pdfNpUnit').value = it.packHint?.label?.includes('ml') ? 'ml' : (it.unit || 'szt.');
         document.getElementById('pdfNpMult').value = it.przelicznik || 1;
+        document.getElementById('pdfNpKar').value = '';
         document.getElementById('pdfNpPozw').value = '';
         document.getElementById('pdfInvNewProductModal').style.display = 'flex';
-        setTimeout(() => document.getElementById('pdfNpPrice').focus(), 50);
+        setTimeout(() => document.getElementById('pdfNpPrice').focus(), 60);
     };
 
-    async function savePdfNewProduct() {
-        const it = pdfState.items[pdfState.pickerIdx];
+    async function saveNewProductFromPdfInvoice() {
+        const it = pdfInvState.items[pdfInvState.pickerRowIdx];
+        if (!it) return;
+
         const nazwa = document.getElementById('pdfNpName').value.trim();
         const priceRaw = document.getElementById('pdfNpPrice').value.trim();
         const cena = parsePlNum(priceRaw);
-        if (!nazwa) return alert('Podaj nazwę produktu.');
-        if (priceRaw === '' || isNaN(cena) || cena < 0) return alert('⚠️ Musisz ręcznie wpisać cenę sprzedaży!');
 
-        const doc = {
-            id_lecznicy: currentUserProfile['ID lecznicy'], nazwa, plu: '',
-            nrSerii: document.getElementById('pdfNpSeria').value.trim(), cena,
-            dawkowanie: document.getElementById('pdfNpUnit').value.trim(),
-            karencja: '', nrPozwolenia: document.getElementById('pdfNpPozw').value.trim(), stanMagazynowy: 0
-        };
-        const ref = await db.collection('leki').add(doc);
-        const full = { id: ref.id, ...doc };
-        cachedProducts = [...(cachedProducts || []), full];
-        if (typeof produktyGlowneCache !== 'undefined') produktyGlowneCache.set(nazwa, ref.id);
-        if (typeof nazwyLekow !== 'undefined' && !nazwyLekow.includes(nazwa)) nazwyLekow.push(nazwa);
-        if (typeof refreshProductDataLists === 'function') refreshProductDataLists();
+        if (!nazwa) return alert('Nazwa produktu jest wymagana.');
+        if (priceRaw === '' || isNaN(cena) || cena < 0) {
+            alert('⚠️ Musisz ręcznie wpisać cenę sprzedaży produktu przed utworzeniem kartoteki!');
+            document.getElementById('pdfNpPrice').focus();
+            return;
+        }
 
-        const mult = parsePlNum(document.getElementById('pdfNpMult').value);
-        it.przelicznik = mult > 0 ? mult : 1;
-        it.totalQty = roundQty(it.qtyPack * it.przelicznik);
-        it.produktId = ref.id; it.produktNazwa = nazwa; it.confirmed = true;
-        if (Object.keys(it.allocations).length === 1) it.allocations[Object.keys(it.allocations)[0]] = it.totalQty;
+        const btn = document.getElementById('pdfNpSaveBtn');
+        btn.disabled = true;
+        btn.textContent = '⏳ Tworzenie...';
 
-        document.getElementById('pdfInvNewProductModal').style.display = 'none';
-        renderPdfItems();
+        try {
+            const newProd = {
+                id_lecznicy: currentUserProfile['ID lecznicy'],
+                nazwa,
+                plu: document.getElementById('pdfNpPlu').value.trim(),
+                nrSerii: document.getElementById('pdfNpSeria').value.trim(),
+                cena,
+                dawkowanie: document.getElementById('pdfNpUnit').value.trim(),
+                karencja: document.getElementById('pdfNpKar').value.trim(),
+                nrPozwolenia: document.getElementById('pdfNpPozw').value.trim(),
+                stanMagazynowy: 0
+            };
+            const docRef = await db.collection('leki').add(newProd);
+            const fullProd = { id: docRef.id, ...newProd };
+
+            // Aktualizacja wszystkich globalnych map w pamięci
+            if (!Array.isArray(cachedProducts)) cachedProducts = [];
+            cachedProducts.push(fullProd);
+            if (typeof produktyGlowneCache !== 'undefined') produktyGlowneCache.set(nazwa, docRef.id);
+            if (typeof productIDtoNameMap !== 'undefined') productIDtoNameMap.set(docRef.id, nazwa);
+            if (typeof nazwyLekow !== 'undefined' && !nazwyLekow.includes(nazwa)) nazwyLekow.push(nazwa);
+            if (typeof mapaSerii !== 'undefined') mapaSerii[nazwa] = newProd.nrSerii;
+            if (typeof mapaIlosci !== 'undefined') mapaIlosci[nazwa] = newProd.dawkowanie;
+            if (typeof mapaKarencji !== 'undefined') mapaKarencji[nazwa] = newProd.karencja;
+            if (typeof mapaCen !== 'undefined') mapaCen[nazwa] = cena;
+            if (typeof refreshProductDataLists === 'function') refreshProductDataLists();
+
+            const mult = parsePlNum(document.getElementById('pdfNpMult').value);
+            it.przelicznik = (!isNaN(mult) && mult > 0) ? mult : 1;
+            it.totalQty = roundQty(it.qtyPack * it.przelicznik);
+            it.produktId = docRef.id;
+            it.produktNazwa = nazwa;
+            it.confirmed = true;
+            it.matchStatus = 'linked';
+            syncSingleAllocIfOnlyOne(it);
+
+            // Zapis powiązania aliasu do bazy natychmiast
+            if (it.aliasNorm) {
+                const aliasDocId = `${currentUserProfile['ID lecznicy']}__${it.aliasNorm.replace(/\s+/g, '_').slice(0, 120)}`;
+                await db.collection('powiazaniaFaktur').doc(aliasDocId).set({
+                    id_lecznicy: currentUserProfile['ID lecznicy'],
+                    aliasRaw: it.rawName,
+                    aliasNorm: it.aliasNorm,
+                    produktId: docRef.id,
+                    produktNazwa: nazwa,
+                    przelicznik: it.przelicznik,
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true });
+                pdfInvState.aliasesMap.set(it.aliasNorm, { aliasNorm: it.aliasNorm, produktId: docRef.id, produktNazwa: nazwa, przelicznik: it.przelicznik });
+            }
+
+            // Automatycznie powiąż bliźniacze wiersze w tej samej fakturze (np. powtórzone poz. 1 & 2)
+            pdfInvState.items.forEach(other => {
+                if (other !== it && it.aliasNorm && other.aliasNorm === it.aliasNorm && !other.confirmed) {
+                    other.produktId = docRef.id;
+                    other.produktNazwa = nazwa;
+                    other.przelicznik = it.przelicznik;
+                    other.totalQty = roundQty(other.qtyPack * other.przelicznik);
+                    other.confirmed = true;
+                    other.matchStatus = 'linked';
+                    syncSingleAllocIfOnlyOne(other);
+                }
+            });
+
+            document.getElementById('pdfInvNewProductModal').style.display = 'none';
+            if (typeof showToast === 'function') showToast(`✅ Utworzono kartotekę „${nazwa}” i powiązano z fakturą!`, 'success');
+            renderPdfInvItems();
+        } catch (err) {
+            alert('Błąd tworzenia produktu: ' + err.message);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = '💾 Utwórz i powiąż';
+        }
     }
 
-    window.pdfConfirmImport = async function () {
-        const sel = pdfState.items.filter(x => x.selected);
-        if (!sel.length) return;
-        for (const it of sel) {
-            if (!it.produktId || !it.confirmed) return alert(`Powiąż i zatwierdź pozycję: "${it.rawName}"`);
-            const sum = roundQty(Object.values(it.allocations || {}).reduce((a, b) => a + (parseFloat(b) || 0), 0));
-            if (Math.abs(sum - it.totalQty) > 0.01) return alert(`Niepoprawny rozdział ilości dla: "${it.rawName}"`);
+    // --- Zatwierdzenie przyjęcia całej faktury PDF na magazyny ---
+    window.confirmPdfInvoiceImport = async function () {
+        const selected = pdfInvState.items.filter(x => x.selected);
+        if (selected.length === 0) return alert('Nie zaznaczono żadnych pozycji do przyjęcia.');
+
+        for (let i = 0; i < selected.length; i++) {
+            const it = selected[i];
+            if (!it.produktId) return alert(`Pozycja „${it.rawName}” nie jest powiązana z żadnym produktem w bazie.`);
+            if (!it.confirmed) return alert(`Zatwierdź propozycję lub zmień produkt przy pozycji „${it.rawName}”.`);
+            if (!it.totalQty || it.totalQty <= 0) return alert(`Niepoprawna ilość przy pozycji „${it.rawName}”.`);
+            const allocEntries = Object.entries(it.allocations || {}).filter(([, v]) => (parseFloat(v) || 0) > 0);
+            const sum = roundQty(allocEntries.reduce((a, [, v]) => a + (parseFloat(v) || 0), 0));
+            if (allocEntries.length === 0 || Math.abs(sum - it.totalQty) > 0.01) {
+                return alert(`Rozdział na magazyny przy „${it.rawName}” nie sumuje się do ${it.totalQty} (obecnie: ${sum}).`);
+            }
         }
 
         const invNo = document.getElementById('pdfInvNoInp').value.trim();
         const invDate = document.getElementById('pdfInvDateInp').value || todayISO();
         const supplier = document.getElementById('pdfInvSupplierInp').value.trim() || 'Dostawca';
-        if (pdfState.duplicateInfo && !confirm('Ta faktura była już importowana. Przyjąć ponownie?')) return;
 
-        const byWh = new Map();
-        sel.forEach(it => Object.entries(it.allocations).forEach(([whId, q]) => {
-            const qty = roundQty(q);
-            if (qty > 0) { if (!byWh.has(whId)) byWh.set(whId, []); byWh.get(whId).push({ it, qty }); }
-        }));
+        if (pdfInvState.duplicateInfo && !confirm(`⚠️ Faktura ${invNo} była już importowana! Czy na pewno przyjąć ją ponownie?`)) return;
+        if (!confirm(`Przyjąć ${selected.length} pozycji z faktury ${invNo || '(bez nr)'} na wybrane magazyny?`)) return;
 
-        const batch = db.batch();
-        const who = `${currentUserProfile.Imie || ''} ${currentUserProfile.Nazwisko || ''}`.trim();
+        const btn = document.getElementById('pdfInvConfirmBtn');
+        btn.disabled = true;
+        btn.textContent = '⏳ Księgowanie dostawy...';
 
-        for (const [whId, rows] of byWh.entries()) {
-            const running = new Map();
-            const changes = [];
-            for (const { it, qty } of rows) {
-                if (!running.has(it.produktId)) {
-                    const sDoc = await db.collection('konfiguracja').doc(whId).collection('magazynOsobisty').doc(it.produktId).get();
-                    running.set(it.produktId, sDoc.exists ? (parseFloat(sDoc.data().stan) || 0) : 0);
+        try {
+            // Grupowanie zmian per magazyn docelowy
+            const changesByWarehouse = new Map();
+            selected.forEach(it => {
+                Object.entries(it.allocations || {}).forEach(([whDocId, rawQty]) => {
+                    const qty = roundQty(parseFloat(rawQty) || 0);
+                    if (qty <= 0) return;
+                    if (!changesByWarehouse.has(whDocId)) changesByWarehouse.set(whDocId, []);
+                    changesByWarehouse.get(whDocId).push({ it, qty });
+                });
+            });
+
+            // Pobranie świeżych stanów dla każdego (magazyn, produkt)
+            const freshStocks = new Map();
+            const pairs = [];
+            changesByWarehouse.forEach((rows, whDocId) => {
+                new Set(rows.map(r => r.it.produktId)).forEach(pid => pairs.push([whDocId, pid]));
+            });
+            await Promise.all(pairs.map(async ([whDocId, pid]) => {
+                const doc = await db.collection('konfiguracja').doc(whDocId).collection('magazynOsobisty').doc(pid).get();
+                freshStocks.set(`${whDocId}__${pid}`, doc.exists ? (parseFloat(doc.data().stan) || 0) : 0);
+            }));
+
+            let batch = db.batch();
+            let ops = 0;
+            const commitIfFull = async () => {
+                if (ops >= 380) {
+                    await batch.commit();
+                    batch = db.batch();
+                    ops = 0;
                 }
-                const before = running.get(it.produktId);
-                const after = roundQty(before + qty);
-                running.set(it.produktId, after);
-                const entry = { id_produktu: it.produktId, nazwa_produktu: it.produktNazwa, ilosc: qty, stan_przed: before, stan_po: after, data_zakupu: invDate, dostawca: invNo ? `${supplier} (FV: ${invNo})` : supplier, liczba_opakowan: roundQty(qty / (it.przelicznik || 1)), pojemnosc_opakowania: it.przelicznik || 1 };
-                if (it.nrSerii) entry.nr_serii = it.nrSerii;
-                if (it.dataWaznosci) entry.data_waznosci = it.dataWaznosci;
-                changes.push(entry);
+            };
+
+            const who = `${currentUserProfile.Imie || ''} ${currentUserProfile.Nazwisko || ''}`.trim();
+            const seriesUpdates = new Map();
+
+            for (const [whDocId, rows] of changesByWarehouse.entries()) {
+                const running = new Map();
+                const finalNames = new Map();
+                const zmianyLog = [];
+
+                rows.forEach(({ it, qty }) => {
+                    const pid = it.produktId;
+                    const key = `${whDocId}__${pid}`;
+                    const before = running.has(pid) ? running.get(pid) : (freshStocks.get(key) || 0);
+                    const after = roundQty(before + qty);
+                    running.set(pid, after);
+                    finalNames.set(pid, it.produktNazwa);
+
+                    const packRatio = it.przelicznik || 1;
+                    const packCount = roundQty(qty / packRatio);
+
+                    const entry = {
+                        id_produktu: pid,
+                        nazwa_produktu: it.produktNazwa,
+                        ilosc: qty,
+                        stan_przed: before,
+                        stan_po: after,
+                        data_zakupu: invDate,
+                        dostawca: invNo ? `${supplier} (FV: ${invNo})` : supplier,
+                        liczba_opakowan: packCount,
+                        pojemnosc_opakowania: packRatio
+                    };
+                    if (it.nrSerii) entry.nr_serii = it.nrSerii;
+                    if (it.dataWaznosci) entry.data_waznosci = it.dataWaznosci;
+                    zmianyLog.push(entry);
+
+                    if (it.nrSerii) seriesUpdates.set(pid, it.nrSerii);
+                });
+
+                for (const [pid, finalStan] of running.entries()) {
+                    const sRef = db.collection('konfiguracja').doc(whDocId).collection('magazynOsobisty').doc(pid);
+                    batch.set(sRef, { stan: finalStan, produkt_nazwa: finalNames.get(pid) }, { merge: true });
+                    ops++;
+                    await commitIfFull();
+                }
+
+                const lRef = db.collection('konfiguracja').doc(whDocId).collection('magazynOsobistyLog').doc();
+                batch.set(lRef, {
+                    typ: 'doładowanie',
+                    data: firebase.firestore.FieldValue.serverTimestamp(),
+                    kto_uid: currentUserProfile.uid,
+                    kto_nazwa: who,
+                    batch_id: 'pdf_' + Date.now() + '_' + whDocId.slice(0, 5),
+                    nr_faktury: invNo || null,
+                    wycofany: false,
+                    zmiany: zmianyLog
+                });
+                ops++;
+                await commitIfFull();
             }
-            for (const [pid, finalStan] of running.entries()) {
-                const nm = rows.find(r => r.it.produktId === pid)?.it.produktNazwa || '';
-                batch.set(db.collection('konfiguracja').doc(whId).collection('magazynOsobisty').doc(pid), { stan: finalStan, produkt_nazwa: nm }, { merge: true });
+
+            // Zapamiętanie wszystkich powiązań nazw + przeliczników w bazie lecznicy
+            const savedAliasKeys = new Set();
+            for (const it of selected) {
+                if (!it.aliasNorm || savedAliasKeys.has(it.aliasNorm)) continue;
+                savedAliasKeys.add(it.aliasNorm);
+                const aliasDocId = `${currentUserProfile['ID lecznicy']}__${it.aliasNorm.replace(/\s+/g, '_').slice(0, 120)}`;
+                batch.set(db.collection('powiazaniaFaktur').doc(aliasDocId), {
+                    id_lecznicy: currentUserProfile['ID lecznicy'],
+                    aliasRaw: it.rawName,
+                    aliasNorm: it.aliasNorm,
+                    produktId: it.produktId,
+                    produktNazwa: it.produktNazwa,
+                    przelicznik: it.przelicznik || 1,
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                    updatedBy: who
+                }, { merge: true });
+                ops++;
+                await commitIfFull();
             }
-            batch.set(db.collection('konfiguracja').doc(whId).collection('magazynOsobistyLog').doc(), {
-                typ: 'doładowanie', data: firebase.firestore.FieldValue.serverTimestamp(),
-                kto_uid: currentUserProfile.uid, kto_nazwa: who, nr_faktury: invNo || null, wycofany: false, zmiany: changes
-            });
-        }
 
-        const seenAlias = new Set();
-        for (const it of sel) {
-            if (!it.aliasNorm || seenAlias.has(it.aliasNorm)) continue;
-            seenAlias.add(it.aliasNorm);
-            batch.set(db.collection('powiazaniaFaktur').doc(`${currentUserProfile['ID lecznicy']}__${it.aliasNorm.replace(/\s+/g, '_').slice(0, 120)}`), {
-                id_lecznicy: currentUserProfile['ID lecznicy'], aliasRaw: it.rawName, aliasNorm: it.aliasNorm,
-                produktId: it.produktId, produktNazwa: it.produktNazwa, przelicznik: it.przelicznik || 1,
-                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-            }, { merge: true });
-        }
+            // Aktualizacja domyślnego Nr Serii w bazie produktów
+            for (const [pid, ser] of seriesUpdates.entries()) {
+                const pObj = (cachedProducts || []).find(p => p.id === pid);
+                if (pObj && pObj.nrSerii !== ser) {
+                    batch.update(db.collection('leki').doc(pid), { nrSerii: ser });
+                    pObj.nrSerii = ser;
+                    ops++;
+                    await commitIfFull();
+                }
+            }
 
-        if (invNo) {
-            batch.set(db.collection('zaimportowaneFaktury').doc(), {
-                id_lecznicy: currentUserProfile['ID lecznicy'], nrFaktury: invNo, nrFakturyNorm: normAliasKey(invNo),
-                dostawca: supplier, dataZakupu: invDate, dataImportu: todayISO(), kto: who, pozycji: sel.length
-            });
-        }
+            // Rejestr zaimportowanej faktury (ochrona przed duplikatem)
+            if (invNo) {
+                batch.set(db.collection('zaimportowaneFaktury').doc(), {
+                    id_lecznicy: currentUserProfile['ID lecznicy'],
+                    nrFaktury: invNo,
+                    nrFakturyNorm: normAliasKey(invNo),
+                    dostawca: supplier,
+                    dataZakupu: invDate,
+                    dataImportu: todayISO(),
+                    kto: who,
+                    pozycji: selected.length,
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+                ops++;
+            }
 
-        await batch.commit();
-        document.getElementById('pdfInvoiceImportModal').style.display = 'none';
-        if (typeof showToast === 'function') showToast(`✅ Przyjęto ${sel.length} poz. z faktury!`, 'success');
-        if (typeof loadMagazynCache === 'function') await loadMagazynCache(currentUserProfile.uid);
-        if (typeof loadAndRenderMagazyn === 'function' && document.getElementById('mojMagazynSection')?.style.display !== 'none') await loadAndRenderMagazyn();
+            if (ops > 0) await batch.commit();
+
+            document.getElementById('pdfInvoiceImportModal').style.display = 'none';
+            if (typeof showToast === 'function') showToast(`✅ Przyjęto fakturę (${selected.length} poz.) na magazyny!`, 'success', 4500);
+
+            if (typeof loadMagazynCache === 'function') await loadMagazynCache(currentUserProfile.uid);
+            if (typeof loadAndRenderMagazyn === 'function' && document.getElementById('mojMagazynSection')?.style.display !== 'none') {
+                await loadAndRenderMagazyn();
+            }
+            if (typeof loadAndRenderWybranyMagazyn === 'function' && document.getElementById('zarzadzanieMagazynamiSection')?.style.display !== 'none') {
+                await loadAndRenderWybranyMagazyn();
+            }
+        } catch (err) {
+            console.error('Błąd księgowania faktury PDF:', err);
+            alert('❌ Błąd zapisu faktury: ' + err.message);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = '✅ Przyjmij zaznaczone na magazyn';
+        }
     };
 
-    window.openPdfInvoiceImportModal = async function (preferredDocId = '') {
-        ensurePdfModal();
-        pdfState.items = [];
+    window.openPdfInvoiceImportModal = async function (preferredTargetDocId = '') {
+        ensurePdfInvoiceModalInjected();
+        pdfInvState.items = [];
+        pdfInvState.invoiceNo = '';
+        pdfInvState.duplicateInfo = null;
         document.getElementById('pdfInvMetaBar').style.display = 'none';
-        document.getElementById('pdfInvItemsContainer').innerHTML = '<div style="padding:24px; text-align:center; color:#888;">Przeciągnij plik PDF z fakturą powyżej lub kliknij, aby wybrać.</div>';
+        document.getElementById('pdfInvStatusText').textContent = '';
+        document.getElementById('pdfInvItemsContainer').innerHTML = '<div style="padding:30px; text-align:center; color:#888; font-size:13.5px;">Przeciągnij plik PDF z fakturą powyżej lub kliknij pole, aby wybrać dokument.</div>';
         document.getElementById('pdfInvConfirmBtn').style.display = 'none';
+        document.getElementById('pdfInvFooterSummary').textContent = '';
+        document.getElementById('pdfInvInfoBanner').style.display = 'none';
+
         document.getElementById('pdfInvoiceImportModal').style.display = 'flex';
 
-        const [whs] = await Promise.all([fetchClinicWarehouses(), loadAliases()]);
-        pdfState.warehouses = whs;
-        const mode = getClinicMode();
-        const central = whs.find(w => w.isCentral);
-        pdfState.defaultWh = (mode === 'solo_separate_central' && central)
-            ? central.docId
-            : (central?.docId || preferredDocId || currentUserProfile?.id || whs[0]?.docId || '');
-        const sel = document.getElementById('pdfInvDefaultWhSelect');
-        sel.innerHTML = whs.map(w => `<option value="${escAttr(w.docId)}">${w.isCentral ? '🏢 ' : '🚗 '}${esc(w.name)}</option>`).join('');
-        sel.value = pdfState.defaultWh;
-        renderPdfBanners();
+        try {
+            const [whList] = await Promise.all([
+                fetchClinicWarehouses(),
+                loadClinicAliases()
+            ]);
+            pdfInvState.warehouses = whList;
+            pdfInvState.centralWarehouse = whList.find(w => w.isCentral) || null;
+            pdfInvState.defaultTargetDocId = pdfInvState.centralWarehouse
+                ? pdfInvState.centralWarehouse.docId
+                : (preferredTargetDocId || currentUserProfile?.id || (whList[0]?.docId || ''));
+
+            const defSel = document.getElementById('pdfInvDefaultWhSelect');
+            if (defSel) {
+                defSel.innerHTML = whList.map(w =>
+                    `<option value="${escAttr(w.docId)}">${w.isCentral ? '🏢 [CENTRALNY] ' : '🚗 '}${esc(w.name)}</option>`
+                ).join('');
+                defSel.value = pdfInvState.defaultTargetDocId;
+            }
+            renderPdfInvBanners();
+        } catch (err) {
+            alert('Błąd ładowania magazynów lub powiązań: ' + err.message);
+        }
     };
 
-    // --- PRZYCISK TWORZENIA OSOBNEGO MAGAZYNU CENTRALNEGO W ZARZĄDZANIU ---
     document.addEventListener('DOMContentLoaded', () => {
-        ensureClinicModeControlInConfigModal();
-        document.getElementById('magazynBtnImportPdfInvoice')?.addEventListener('click', () => window.openPdfInvoiceImportModal(currentUserProfile?.id || ''));
-        document.getElementById('zarzadzanieBtnImportPdfInvoice')?.addEventListener('click', () => window.openPdfInvoiceImportModal(typeof zarzadzanieWybranyUser !== 'undefined' && zarzadzanieWybranyUser ? zarzadzanieWybranyUser.docId : ''));
-
-        const zSec = document.getElementById('zarzadzanieMagazynamiSection');
-        if (zSec && !document.getElementById('btnCreateSeparateCentralWh')) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.id = 'btnCreateSeparateCentralWh';
-            btn.className = 'btn small';
-            btn.style.cssText = 'margin-left:8px; background:#e8f5e9; border-color:#2e7d32; color:#1b5e20; font-weight:700;';
-            btn.textContent = '🏢 Włącz oddzielny Magazyn Centralny';
-            btn.onclick = async () => {
-                if (!currentUserProfile?.id) return;
-                if (!confirm('Utworzyć w lecznicy osobny, nieprzypisany do żadnego lekarza Magazyn Centralny?')) return;
-                await db.collection('konfiguracja').doc(currentUserProfile.id).set({ oddzielnyMagazynCentralny: true }, { merge: true });
-                currentUserProfile.oddzielnyMagazynCentralny = true;
-                if (typeof showToast === 'function') showToast('✅ Aktywowano oddzielny Magazyn Centralny.', 'success');
-            };
-            document.getElementById('zarzadzanieLoadUsersBtn')?.insertAdjacentElement('afterend', btn);
-        }
+        document.getElementById('magazynBtnImportPdfInvoice')?.addEventListener('click', () => {
+            window.openPdfInvoiceImportModal(currentUserProfile?.id || '');
+        });
+        document.getElementById('zarzadzanieBtnImportPdfInvoice')?.addEventListener('click', () => {
+            window.openPdfInvoiceImportModal(typeof zarzadzanieWybranyUser !== 'undefined' && zarzadzanieWybranyUser ? zarzadzanieWybranyUser.docId : '');
+        });
+        ensureTopUpTransferUI();
     });
 })();
 </script>
