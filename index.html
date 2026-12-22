@@ -40397,12 +40397,14 @@ document.addEventListener('DOMContentLoaded', () => {
 </script>
 <script>
 // =========================================================================
-// ✅ MODUŁ 5: MAGAZYN CENTRALNY, PRZESUNIĘCIA, ZASTĘPSTWO NA MAGAZYNIE KOLEGI
-//    ORAZ IMPORTER FAKTUR PDF (CENTROWET / DOWET / FALLBACK)
+// ✅ MODUŁ 5 (PEŁNY v3): 3 TRYBY MAGAZYNU, OSOBNY MAGAZYN CENTRALNY,
+//    ZASTĘPSTWO NA MAGAZYNIE KOLEGI, PRZESUNIĘCIA ORAZ POPRAWIONY
+//    IMPORTER FAKTUR PDF (CENTROWET KS-HFW / DOWET STREAMSOFT / FALLBACK)
 // =========================================================================
 (function () {
     const PDFJS_MAIN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
     const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    const CENTRAL_WAREHOUSE_PREFIX = '__CENTRAL_CLINIC__';
 
     const esc = (v) => String(v ?? '')
         .replace(/&/g, '&amp;')
@@ -40460,6 +40462,18 @@ document.addEventListener('DOMContentLoaded', () => {
             .trim();
     }
 
+    function getCentralDocId() {
+        const cid = currentUserProfile?.['ID lecznicy'] || 'default';
+        return `${CENTRAL_WAREHOUSE_PREFIX}${cid}`;
+    }
+
+    function getClinicMode() {
+        const mode = currentUserProfile?.trybMagazynu;
+        if (mode) return mode;
+        if (currentUserProfile?.oddzielnyMagazynCentralny) return 'solo_separate_central';
+        return currentUserProfile?.magazynCentralny ? 'solo_own_central' : 'multi_staff';
+    }
+
     function canUserTransferStock() {
         if (!currentUserProfile) return false;
         return currentUserProfile.Rola === 'administrator'
@@ -40467,14 +40481,34 @@ document.addEventListener('DOMContentLoaded', () => {
             || currentUserProfile.mozePrzesuwacMagazyny === true;
     }
 
+    async function hasClinicSeparateCentral() {
+        if (!currentUserProfile || !currentUserProfile['ID lecznicy']) return false;
+        if (currentUserProfile.oddzielnyMagazynCentralny === true || getClinicMode() === 'solo_separate_central') return true;
+        try {
+            const snap = await db.collection('konfiguracja')
+                .where('ID lecznicy', '==', currentUserProfile['ID lecznicy'])
+                .where('oddzielnyMagazynCentralny', '==', true)
+                .limit(1).get();
+            return !snap.empty;
+        } catch (_) {
+            return false;
+        }
+    }
+
     async function fetchClinicWarehouses() {
         if (!currentUserProfile || !currentUserProfile['ID lecznicy']) return [];
+        const clinicId = currentUserProfile['ID lecznicy'];
         const snap = await db.collection('konfiguracja')
-            .where('ID lecznicy', '==', currentUserProfile['ID lecznicy'])
+            .where('ID lecznicy', '==', clinicId)
             .get();
         const list = [];
+        let separateCentralActive = (getClinicMode() === 'solo_separate_central') || (currentUserProfile.oddzielnyMagazynCentralny === true);
+
         snap.forEach(doc => {
             const d = doc.data();
+            if (d.oddzielnyMagazynCentralny === true || d.trybMagazynu === 'solo_separate_central') {
+                separateCentralActive = true;
+            }
             const role = String(d.Rola || '').toLowerCase();
             if (role === 'klient' || role === 'hodowca') return;
             if (!d.uzywaStanowMagazynowych) return;
@@ -40483,11 +40517,151 @@ document.addEventListener('DOMContentLoaded', () => {
                 uid: d.uid || '',
                 name: `${d.Imie || ''} ${d.Nazwisko || ''}`.trim() || d['Adres email'] || doc.id,
                 isCentral: d.magazynCentralny === true,
+                isSharedCentral: false,
                 zaawansowanyMagazyn: d.zaawansowanyMagazyn === true
             });
         });
-        list.sort((a, b) => (b.isCentral - a.isCentral) || a.name.localeCompare(b.name, 'pl'));
+
+        if (separateCentralActive) {
+            list.unshift({
+                docId: getCentralDocId(),
+                uid: getCentralDocId(),
+                name: 'Magazyn Centralny Lecznicy',
+                isCentral: true,
+                isSharedCentral: true,
+                zaawansowanyMagazyn: true
+            });
+        }
+
+        list.sort((a, b) => (b.isSharedCentral - a.isSharedCentral) || (b.isCentral - a.isCentral) || a.name.localeCompare(b.name, 'pl'));
         return list;
+    }
+
+    // =========================================================================
+    // 0. 3 TRYBY MAGAZYNU W KONFIGURACJI + OSOBNY MAGAZYN CENTRALNY W
+    //    ZARZĄDZANIU MAGAZYNAMI I KARCIE OBROTU DETALICZNEGO
+    // =========================================================================
+    function ensureClinicModeControlInConfigModal() {
+        const konfigForm = document.getElementById('konfiguracjaFormModal');
+        if (!konfigForm || document.getElementById('konfigFormTrybMagazynu')) return;
+
+        const centralCb = document.getElementById('konfigFormMagazynCentralny');
+        const anchor = centralCb ? centralCb.closest('.form-row') : null;
+        if (!anchor) return;
+
+        const box = document.createElement('div');
+        box.className = 'form-row';
+        box.style.cssText = 'background:#eef6fb; padding:10px; border-radius:6px; margin-top:6px; border:1px solid #90caf9;';
+        box.innerHTML = `
+            <label for="konfigFormTrybMagazynu" style="font-size:15px; font-weight:700; color:#0d47a1; display:block; margin-bottom:4px;">
+                🏢 Model magazynowy lecznicy (3 warianty)
+            </label>
+            <select id="konfigFormTrybMagazynu" style="width:100%; padding:7px; font-size:14px; border-radius:6px; border:1px solid #90caf9; background:#fff;">
+                <option value="solo_own_central">1a. Działalność jednoosobowa — mój magazyn jest centralnym</option>
+                <option value="solo_separate_central">1b. Działalność jednoosobowa — oddzielny Magazyn Centralny Lecznicy</option>
+                <option value="multi_staff">2. Działalność wieloosobowa — z centralą lub bez (rozpis na zespół)</option>
+            </select>
+            <small style="display:block; color:#555; font-size:11.5px; margin-top:4px;">
+                W trybie 1b oraz w trybie 2 (po włączeniu centrali w Zarządzaniu Magazynami) działa osobny, bezosobowy Magazyn Centralny Lecznicy.
+            </small>
+        `;
+        anchor.insertAdjacentElement('beforebegin', box);
+
+        const sel = document.getElementById('konfigFormTrybMagazynu');
+        sel.value = getClinicMode();
+
+        sel.addEventListener('change', () => {
+            if (centralCb) {
+                if (sel.value === 'solo_own_central') centralCb.checked = true;
+                else if (sel.value === 'solo_separate_central') centralCb.checked = false;
+            }
+        });
+
+        const saveBtn = document.getElementById('saveKonfiguracjaBtn');
+        if (saveBtn && !saveBtn.dataset.modeHooked) {
+            saveBtn.dataset.modeHooked = '1';
+            saveBtn.addEventListener('click', () => {
+                const editId = document.getElementById('konfiguracjaFormDocId')?.value;
+                const chosenMode = sel.value;
+                const isOwnCentral = chosenMode === 'solo_own_central' ? true : (chosenMode === 'solo_separate_central' ? false : Boolean(centralCb?.checked));
+                const isSeparate = chosenMode === 'solo_separate_central';
+                if (centralCb) centralCb.checked = isOwnCentral;
+                setTimeout(() => {
+                    if (editId && currentUserProfile) {
+                        const patch = { trybMagazynu: chosenMode, magazynCentralny: isOwnCentral };
+                        if (isSeparate) patch.oddzielnyMagazynCentralny = true;
+                        db.collection('konfiguracja').doc(editId).set(patch, { merge: true }).catch(() => {});
+                        if (currentUserProfile.id === editId) {
+                            currentUserProfile.trybMagazynu = chosenMode;
+                            currentUserProfile.magazynCentralny = isOwnCentral;
+                            if (isSeparate) currentUserProfile.oddzielnyMagazynCentralny = true;
+                        }
+                    }
+                }, 400);
+            }, true);
+        }
+    }
+
+    // Podpięcie osobnego Magazynu Centralnego do "Zarządzanie Magazynami Pracowników"
+    if (typeof window.populateZarzadzanieUsers === 'function') {
+        const _origPopZarz = window.populateZarzadzanieUsers;
+        window.populateZarzadzanieUsers = async function () {
+            if (typeof zarzadzanieUzytkownicyCache !== 'undefined' && Array.isArray(zarzadzanieUzytkownicyCache)) {
+                const sepActive = await hasClinicSeparateCentral();
+                const centralId = getCentralDocId();
+                const exists = zarzadzanieUzytkownicyCache.some(u => u.docId === centralId);
+                if (sepActive && !exists) {
+                    zarzadzanieUzytkownicyCache.unshift({
+                        docId: centralId,
+                        uid: centralId,
+                        nazwa: '🏢 Magazyn Centralny Lecznicy',
+                        uzywaMagazynu: true,
+                        isSharedCentral: true
+                    });
+                } else if (!sepActive && exists) {
+                    const idx = zarzadzanieUzytkownicyCache.findIndex(u => u.docId === centralId);
+                    if (idx !== -1) zarzadzanieUzytkownicyCache.splice(idx, 1);
+                }
+            }
+            return _origPopZarz.apply(this, arguments);
+        };
+    }
+
+    // Podpięcie osobnego Magazynu Centralnego do Raportu "Karta Obrotu Detalicznego"
+    if (typeof window.fetchLogsForKartaObrotu === 'function') {
+        const _origFetchKarta = window.fetchLogsForKartaObrotu;
+        window.fetchLogsForKartaObrotu = async function (dateStart, dateEnd, userId) {
+            if (userId && String(userId).startsWith(CENTRAL_WAREHOUSE_PREFIX)) {
+                const timeStart = new Date(dateStart).setHours(0, 0, 0, 0);
+                const timeEnd = new Date(dateEnd).setHours(23, 59, 59, 999);
+                const snap = await db.collection('konfiguracja').doc(userId).collection('magazynOsobistyLog').orderBy('data', 'asc').get();
+                return snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(l => {
+                    if (!l.data) return false;
+                    const ms = l.data.toMillis();
+                    return ms >= timeStart && ms <= timeEnd;
+                });
+            }
+            return _origFetchKarta.apply(this, arguments);
+        };
+    }
+
+    async function syncCentralOptionInReportUserSelect() {
+        const typeSel = document.getElementById('reportTypeSelect');
+        const userSel = document.getElementById('reportUserSelect');
+        if (!typeSel || !userSel) return;
+        const centralId = getCentralDocId();
+        const existingOpt = Array.from(userSel.options).find(o => o.value === centralId);
+
+        if (typeSel.value === 'karta_obrotu') {
+            const sepActive = await hasClinicSeparateCentral();
+            if (sepActive && !existingOpt) {
+                const opt = new Option('🏢 Magazyn Centralny Lecznicy', centralId);
+                userSel.add(opt, userSel.options.length > 1 ? 1 : 0);
+            }
+        } else if (existingOpt) {
+            if (userSel.value === centralId) userSel.value = currentUserProfile?.uid || '';
+            existingOpt.remove();
+        }
     }
 
     // =========================================================================
@@ -40544,7 +40718,6 @@ document.addEventListener('DOMContentLoaded', () => {
             subRequestsCache.sort((a, b) => String(b.dataOd || '').localeCompare(String(a.dataOd || '')));
 
             const t = todayISO();
-            // Weryfikacja zapamiętanego aktywnego zastępstwa
             let savedSubId = '';
             try { savedSubId = localStorage.getItem(subStorageKey()) || ''; } catch (_) {}
 
@@ -40567,7 +40740,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 window._activeSubRequest = null;
             }
 
-            // Powiadomienie na starcie o oczekujących prośbach dla mojego samochodu/magazynu
             const pendingForMe = subRequestsCache.filter(r => r.ownerUid === currentUserProfile.uid && r.status === 'oczekuje');
             if (showToastAlert && pendingForMe.length > 0 && !subModalShownNotif) {
                 subModalShownNotif = true;
@@ -40818,9 +40990,9 @@ document.addEventListener('DOMContentLoaded', () => {
         modal.style.display = 'flex';
 
         const warehouses = await fetchClinicWarehouses();
-        const others = warehouses.filter(w => w.docId !== currentUserProfile.id);
+        const others = warehouses.filter(w => !w.isSharedCentral && w.docId !== currentUserProfile.id);
         if (others.length === 0) {
-            sel.innerHTML = '<option value="">Brak innych aktywnych magazynów w lecznicy</option>';
+            sel.innerHTML = '<option value="">Brak innych aktywnych magazynów pracowników w lecznicy</option>';
         } else {
             sel.innerHTML = '<option value="">-- Wybierz kolegę --</option>' + others.map(w =>
                 `<option value="${escAttr(w.docId)}" data-uid="${escAttr(w.uid)}" data-name="${escAttr(w.name)}">${w.isCentral ? '🏢 ' : '🚗 '}${esc(w.name)}</option>`
@@ -40828,7 +41000,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    // Podpięcie odświeżania zastępstw do wejścia do Mój Magazyn oraz logowania
     if (typeof window.onShowMojMagazyn === 'function') {
         const _origOnShowMag = window.onShowMojMagazyn;
         window.onShowMojMagazyn = async function () {
@@ -40859,7 +41030,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // =========================================================================
     // B. PRZESUNIĘCIA MIĘDZYMAGAZYNOWE WEWNĄTRZ #topUpModal
     // =========================================================================
-    window._topUpMode = 'delivery'; // 'delivery' | 'transfer'
+    window._topUpMode = 'delivery';
     let transferBasket = [];
     let transferSourceDocId = '';
     let transferSourceName = '';
@@ -41075,7 +41246,6 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     }
 
-    // Przechwycenie dodawania do listy w trybie Przesunięcia (nie ingeruje w zwykłą dostawę)
     document.getElementById('topUpAddBtn')?.addEventListener('click', (e) => {
         if (window._topUpMode !== 'transfer') return;
         e.preventDefault();
@@ -41120,7 +41290,6 @@ document.addEventListener('DOMContentLoaded', () => {
         renderTransferBasketUI();
     }, true);
 
-    // Atomowy zapis przesunięcia (zdejmuje ze źródła, dodaje do docelowego)
     document.getElementById('topUpConfirmBtn')?.addEventListener('click', async (e) => {
         if (window._topUpMode !== 'transfer') return;
         e.preventDefault();
@@ -41148,7 +41317,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 dstStock.set(pid, tDoc.exists ? (parseFloat(tDoc.data().stan) || 0) : 0);
             }));
 
-            // Sprawdzenie świeżych stanów źródła przed zapisem
             const totalNeeded = new Map();
             transferBasket.forEach(it => totalNeeded.set(it.id, roundQty((totalNeeded.get(it.id) || 0) + it.ilosc)));
             for (const [pid, need] of totalNeeded.entries()) {
@@ -41242,7 +41410,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }, true);
 
     // =========================================================================
-    // C. IMPORTER FAKTUR PDF (CENTROWET KS-HFW / DOWET STREAMSOFT / FALLBACK)
+    // C. POPRAWIONY IMPORTER FAKTUR PDF (CENTROWET KS-HFW & DOWET STREAMSOFT)
     // =========================================================================
     let pdfInvState = {
         fileName: '',
@@ -41252,7 +41420,7 @@ document.addEventListener('DOMContentLoaded', () => {
         items: [],
         warehouses: [],
         centralWarehouse: null,
-        aliasesMap: new Map(), // aliasNorm -> { docId, produktId, produktNazwa, przelicznik }
+        aliasesMap: new Map(),
         defaultTargetDocId: '',
         duplicateInfo: null,
         pickerRowIdx: -1
@@ -41287,7 +41455,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const prev = merged[merged.length - 1];
             if (prev && Math.abs(prev.y - it.y) <= 2.0) {
                 const gap = it.x - (prev.x + prev.w);
-                if (gap >= -1.8 && gap <= 2.2) {
+                if (gap >= -1.8 && gap <= 2.4) {
                     prev.str += it.str;
                     prev.w = (it.x + it.w) - prev.x;
                     continue;
@@ -41311,7 +41479,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         lines.forEach(l => {
             l.items.sort((a, b) => a.x - b.x);
-            l.text = l.items.map(x => x.str).join(' ');
+            l.text = l.items.map(x => x.str).join(' ').replace(/\s+/g, ' ').trim();
         });
         return lines;
     }
@@ -41325,7 +41493,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function extractPackCapacityHint(name) {
         const s = String(name || '').toUpperCase();
-        // np. "5 FIOL.A 20ML" albo "5 x 20 ML"
         const multiMl = s.match(/(\d+)\s*(?:FIOL\.?\s*A|X|×)\s*(\d+(?:[.,]\d+)?)\s*ML\b/);
         if (multiMl) {
             const total = parsePlNum(multiMl[1]) * parsePlNum(multiMl[2]);
@@ -41349,7 +41516,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return null;
     }
 
-    // --- Parser 1: CENTROWET (System KS-HFW) ---
+    // --- POPRAWIONY PARSER 1: CENTROWET (System KS-HFW) ---
     function parseCentrowetPdf(pagesData) {
         const fullText = pagesData.map(p => p.lines.map(l => l.text).join('\n')).join('\n');
         const invMatch = fullText.match(/SPECYFIKACJA\s+DOSTAWY\s+NR\s*[:.]?\s*([0-9A-Za-z\/\-]+)/i)
@@ -41365,58 +41532,46 @@ document.addEventListener('DOMContentLoaded', () => {
 
         for (const p of pagesData) {
             const W = p.width || 595.28;
-            const hdrLine = p.lines.find(l => /Nazwa\s+towaru/i.test(l.text) || (/Nazwa/i.test(l.text) && /Data\s+wa/i.test(l.text)));
+            const hdrLine = p.lines.find(l => /Nazwa\s+towaru/i.test(l.text));
             if (!hdrLine) continue;
 
-            // Dynamiczne wykrycie początków kolumn X
-            const findColX = (rx, fallbackRatio) => {
-                const hit = hdrLine.items.find(it => rx.test(it.str));
-                return hit ? hit.x : W * fallbackRatio;
-            };
-
-            const xNazwa = findColX(/Nazwa/i, 0.08);
-            const xIlosc = findColX(/Ilo/i, 0.48);
-            const xExp = findColX(/Data|wa[żz]n|Seria/i, 0.56);
-            const xNetto = findColX(/Cena|Netto/i, 0.69);
-            const xVat = findColX(/VAT/i, 0.79);
-            const xBrutto = findColX(/Brutto/i, 0.87);
-
-            const col = {
-                lpMax: xNazwa - 4,
-                nazwaMin: xNazwa - 4, nazwaMax: xIlosc - 6,
-                iloscMin: xIlosc - 6, iloscMax: xExp - 6,
-                expMin: xExp - 6, expMax: xNetto - 6,
-                nettoMin: xNetto - 6, nettoMax: xVat - 5,
-                vatMin: xVat - 5, vatMax: xBrutto - 5,
-                bruttoMin: xBrutto - 5
-            };
-
-            // Granica końca tabeli na danej stronie
             const stopLine = p.lines.find(l => l.y < hdrLine.y - 10 && /Stawka\s+VAT|RAZEM:|PROTOK[ÓO][ŁL]\s+WYDANIA|System\s+KS-HFW/i.test(l.text));
             const minY = stopLine ? stopLine.y + 4 : 30;
-            const tableItems = p.items.filter(it => it.y < hdrLine.y - 12 && it.y > minY && !/DATA\s+WZ|Temperatura|NR\s+WZ|Wart\.?\s*Netto|Wart\.?\s*VAT|Wart\.?\s*Brutto/i.test(it.str));
+            const tableItems = p.items.filter(it =>
+                it.y < hdrLine.y - 10 &&
+                it.y > minY &&
+                !/^(?:DATA\s+WZ|Temperatura|NR\s+WZ|J\.m\.|Seria|Wart\.?\s*Netto|Wart\.?\s*VAT|Wart\.?\s*Brutto)$/i.test(it.str)
+            );
 
-            // Kotwice wierszy = daty ważności RRRR-MM-DD w kolumnie Data ważności / Seria
+            // Kotwice wierszy: wszystkie daty ważności RRRR-MM-DD w środkowo-prawej strefie strony
             const expAnchors = tableItems
-                .filter(it => it.x >= col.expMin && it.x < col.expMax && /\b\d{4}-\d{2}-\d{2}\b/.test(it.str))
+                .filter(it => it.x > W * 0.42 && it.x < W * 0.78 && /\b\d{4}-\d{2}-\d{2}\b/.test(it.str))
                 .sort((a, b) => b.y - a.y);
 
             if (expAnchors.length === 0) continue;
+
+            const xs = expAnchors.map(e => e.x).sort((a, b) => a - b);
+            const expX = xs[Math.floor(xs.length / 2)];
+            const qtyMinX = expX - 78;
+            const qtyMaxX = expX - 5;
+            const nameMinX = W * 0.055;
+            const nameMaxX = qtyMinX - 4;
+            const seriaMinX = expX - 10;
+            const seriaMaxX = expX + 68;
+
+            const lowerOf = (anchor, nextAnchor) => {
+                const below = tableItems.filter(it =>
+                    it.x >= seriaMinX && it.x < seriaMaxX &&
+                    it.y < anchor.y - 1 && it.y > anchor.y - 26 &&
+                    (!nextAnchor || it.y > nextAnchor.y + 4)
+                );
+                return below.length > 0 ? Math.min(...below.map(x => x.y)) : (anchor.y - 12);
+            };
 
             for (let i = 0; i < expAnchors.length; i++) {
                 const expIt = expAnchors[i];
                 const prevExp = i > 0 ? expAnchors[i - 1] : null;
                 const nextExp = i + 1 < expAnchors.length ? expAnchors[i + 1] : null;
-
-                // Znajdujemy serię tuż pod datą ważności (żeby wyznaczyć dokładną dolną granicę poprzedniego wiersza)
-                const lowerOf = (anchor, nextAnchor) => {
-                    const below = tableItems.filter(it =>
-                        it.x >= col.expMin && it.x < col.expMax &&
-                        it.y < anchor.y - 1 && it.y > anchor.y - 28 &&
-                        (!nextAnchor || it.y > nextAnchor.y + 4)
-                    );
-                    return below.length > 0 ? Math.min(...below.map(x => x.y)) : (anchor.y - 12);
-                };
 
                 const prevBot = prevExp ? lowerOf(prevExp, expIt) : null;
                 const thisBot = lowerOf(expIt, nextExp);
@@ -41430,13 +41585,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 const dataWaznosci = expDateMatch ? expDateMatch[1] : '';
 
                 const seriaTokens = rowItems
-                    .filter(it => it.x >= col.expMin && it.x < col.expMax && it !== expIt && !/\d{4}-\d{2}-\d{2}/.test(it.str))
+                    .filter(it => it.x >= seriaMinX && it.x < seriaMaxX && it !== expIt && !/\d{4}-\d{2}-\d{2}/.test(it.str))
                     .sort((a, b) => b.y - a.y)
                     .map(it => it.str.trim())
                     .filter(Boolean);
                 const nrSerii = seriaTokens.join(' ').trim();
 
-                const iloscItems = rowItems.filter(it => it.x >= col.iloscMin && it.x < col.iloscMax).sort((a, b) => b.y - a.y);
+                const iloscItems = rowItems.filter(it => it.x >= qtyMinX && it.x < qtyMaxX).sort((a, b) => b.y - a.y);
                 let qtyPack = NaN;
                 let unit = 'szt.';
                 iloscItems.forEach(it => {
@@ -41445,17 +41600,17 @@ document.addEventListener('DOMContentLoaded', () => {
                     else if (/[A-Za-z]/.test(it.str)) unit = it.str.trim();
                 });
 
-                const nettoItems = rowItems.filter(it => it.x >= col.nettoMin && it.x < col.nettoMax).sort((a, b) => b.y - a.y);
-                const cenaNetto = nettoItems.length > 0 ? parsePlNum(nettoItems[0].str) : NaN;
+                // Ceny jednostkowe leżą w górnej linii wiersza (na poziomie expIt.y)
+                const priceCandidates = rowItems
+                    .filter(it => it.x >= seriaMaxX - 6 && /\d+[.,]\d{2}/.test(it.str))
+                    .sort((a, b) => a.x - b.x);
+                const topPrices = priceCandidates.filter(it => Math.abs(it.y - expIt.y) <= 8);
+                const usePrices = topPrices.length >= 2 ? topPrices : priceCandidates;
 
-                const vatItems = rowItems.filter(it => it.x >= col.vatMin && it.x < col.vatMax).sort((a, b) => b.y - a.y);
-                const vatRate = vatItems.length > 0 ? (parsePlNum(vatItems[0].str) || 8) : 8;
+                const cenaNetto = usePrices.length >= 1 ? parsePlNum(usePrices[0].str) : NaN;
+                const cenaBrutto = usePrices.length >= 2 ? parsePlNum(usePrices[usePrices.length - 1].str) : (!isNaN(cenaNetto) ? roundQty(cenaNetto * 1.08) : NaN);
 
-                const bruttoItems = rowItems.filter(it => it.x >= col.bruttoMin).sort((a, b) => b.y - a.y);
-                let cenaBrutto = bruttoItems.length > 0 ? parsePlNum(bruttoItems[0].str) : NaN;
-                if (isNaN(cenaBrutto) && !isNaN(cenaNetto)) cenaBrutto = roundQty(cenaNetto * (1 + vatRate / 100));
-
-                const nameLines = groupToLines(rowItems.filter(it => it.x >= col.nazwaMin && it.x < col.nazwaMax), 3.5)
+                const nameLines = groupToLines(rowItems.filter(it => it.x >= nameMinX && it.x < nameMaxX), 3.6)
                     .map(l => l.text.trim())
                     .filter(txt => {
                         if (!txt) return false;
@@ -41477,7 +41632,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     dataWaznosci,
                     cenaNetto: isNaN(cenaNetto) ? null : roundQty(cenaNetto),
                     cenaBrutto: isNaN(cenaBrutto) ? null : roundQty(cenaBrutto),
-                    vatRate
+                    vatRate: 8
                 });
             }
         }
@@ -41491,7 +41646,7 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     }
 
-    // --- Parser 2: DOWET (Streamsoft Prestiż) ---
+    // --- POPRAWIONY PARSER 2: DOWET (Streamsoft Prestiż) ---
     function parseDowetPdf(pagesData) {
         const fullText = pagesData.map(p => p.lines.map(l => l.text).join('\n')).join('\n');
         const invMatch = fullText.match(/FAKTURA\s+VAT\s+([0-9A-Za-z\/\-]+)/i);
@@ -41499,14 +41654,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const dateInline = fullText.match(/Data\s+wystawienia[^\d]{0,15}(\d{4}-\d{2}-\d{2})/i);
         if (dateInline) {
             issueDate = dateInline[1];
-        } else {
-            const p1 = pagesData[0];
-            if (p1) {
-                const dLbl = p1.items.find(it => /Data\s+wystawienia/i.test(it.str));
-                if (dLbl) {
-                    const near = p1.items.find(it => /\b\d{4}-\d{2}-\d{2}\b/.test(it.str) && Math.abs(it.y - dLbl.y) < 28 && it.x >= dLbl.x - 20);
-                    if (near) issueDate = near.str.match(/\b(\d{4}-\d{2}-\d{2})\b/)[1];
-                }
+        } else if (pagesData[0]) {
+            const dLbl = pagesData[0].items.find(it => /Data\s+wystawienia/i.test(it.str));
+            if (dLbl) {
+                const near = pagesData[0].items.find(it => /\b\d{4}-\d{2}-\d{2}\b/.test(it.str) && Math.abs(it.y - dLbl.y) < 28);
+                if (near) issueDate = near.str.match(/\b(\d{4}-\d{2}-\d{2})\b/)[1];
             }
         }
 
@@ -41521,55 +41673,65 @@ document.addEventListener('DOMContentLoaded', () => {
             const hdrLine = p.lines.find(l => /Kod/i.test(l.text) && /Nazwa/i.test(l.text) && /Ilo/i.test(l.text));
             if (!hdrLine) continue;
 
-            const xKod = (hdrLine.items.find(it => /^Kod/i.test(it.str))?.x) ?? W * 0.05;
-            const xNazwa = (hdrLine.items.find(it => /Nazwa/i.test(it.str))?.x) ?? W * 0.14;
-            const xIlosc = (hdrLine.items.find(it => /Ilo/i.test(it.str))?.x) ?? W * 0.45;
-            const xJm = (hdrLine.items.find(it => /^Jm$/i.test(it.str))?.x) ?? W * 0.51;
-            const xPrzedBonif = (hdrLine.items.find(it => /przed/i.test(it.str))?.x) ?? W * 0.55;
-            const xBonif = (hdrLine.items.find(it => /bonif/i.test(it.str))?.x) ?? W * 0.62;
-            const xCenaNetto = hdrLine.items.find(it => /NETTO/i.test(it.str) && it.x > xBonif)?.x ?? W * 0.69;
-            const xWartNetto = hdrLine.items.find(it => /NETTO/i.test(it.str) && it.x > xCenaNetto + 15)?.x ?? W * 0.76;
-            const xVatSt = (hdrLine.items.find(it => /Sta/i.test(it.str) || /VAT/i.test(it.str))?.x) ?? W * 0.83;
-            const xWartBrutto = (hdrLine.items.find(it => /BRUTTO/i.test(it.str))?.x) ?? W * 0.92;
-
             const stopLine = p.lines.find(l => l.y < hdrLine.y - 10 && /Zestawienie\s+podatku|RAZEM\s*\(|SUMA\s+OG/i.test(l.text));
             const minY = stopLine ? stopLine.y + 4 : 30;
-            const tableItems = p.items.filter(it => it.y < hdrLine.y - 18 && it.y > minY && !/Nr\s+dostawy\/partii/i.test(it.str));
+            const tableItems = p.items.filter(it => it.y < hdrLine.y - 16 && it.y > minY && !/Nr\s+dostawy\/partii/i.test(it.str));
 
-            const lpAnchors = tableItems
-                .filter(it => it.x < xKod - 2 && /^\d{1,3}$/.test(it.str.trim()))
+            // Kotwice Lp. na skrajnej lewej krawędzi
+            const rawLp = tableItems
+                .filter(it => it.x < W * 0.065 && /^\d{1,3}$/.test(it.str.trim()))
                 .sort((a, b) => b.y - a.y);
+            const lpAnchors = [];
+            for (const lp of rawLp) {
+                if (!lpAnchors.some(u => Math.abs(u.y - lp.y) < 10)) lpAnchors.push(lp);
+            }
+            if (lpAnchors.length === 0) continue;
+
+            // Wykrycie faktycznych krawędzi kolumny Nazwa z danych (nie z wyśrodkowanego nagłówka!)
+            const codeItems = tableItems.filter(it => it.x >= W * 0.045 && it.x < W * 0.16 && /^(?:\d{2}\.\d{2}\.|3004)/.test(it.str.trim()));
+            const xNazwaMin = codeItems.length > 0
+                ? Math.max(...codeItems.map(c => c.x + (c.w || 35))) + 1
+                : W * 0.135;
+
+            const xIloscHdr = (hdrLine.items.find(it => /Ilo/i.test(it.str))?.x) ?? W * 0.45;
+            const qtyCandidates = tableItems.filter(it => it.x >= W * 0.40 && it.x <= W * 0.54 && /^\d+[.,]\d{2}$/.test(it.str.trim()));
+            const xIloscMin = qtyCandidates.length > 0 ? Math.min(...qtyCandidates.map(q => q.x)) - 4 : xIloscHdr - 6;
+            const xNazwaMax = xIloscMin - 3;
+
+            const xJm = (hdrLine.items.find(it => /^Jm$/i.test(it.str))?.x) ?? W * 0.51;
+            const xPrzedBonif = (hdrLine.items.find(it => /przed/i.test(it.str))?.x) ?? W * 0.55;
 
             for (let i = 0; i < lpAnchors.length; i++) {
-                const topY = lpAnchors[i].y + 5;
-                const botY = (i + 1 < lpAnchors.length) ? (lpAnchors[i + 1].y + 5) : minY;
+                const topY = lpAnchors[i].y + 6;
+                const botY = (i + 1 < lpAnchors.length) ? (lpAnchors[i + 1].y + 6) : minY;
                 const rowItems = tableItems.filter(it => it.y <= topY && it.y > botY);
 
-                const iloscItems = rowItems.filter(it => it.x >= xIlosc - 4 && it.x < xJm - 2).sort((a, b) => b.y - a.y);
+                const iloscItems = rowItems.filter(it => it.x >= xIloscMin && it.x < xJm - 2 && /^\d+[.,]\d{2}$/.test(it.str.trim())).sort((a, b) => b.y - a.y);
                 const qtyPack = iloscItems.length > 0 ? parsePlNum(iloscItems[0].str) : NaN;
 
-                const jmItems = rowItems.filter(it => it.x >= xJm - 2 && it.x < xPrzedBonif - 2).sort((a, b) => b.y - a.y);
+                const jmItems = rowItems.filter(it => it.x >= xJm - 4 && it.x < xPrzedBonif - 2 && /^[A-Za-z\.]{1,6}$/.test(it.str.trim())).sort((a, b) => b.y - a.y);
                 const unit = jmItems.length > 0 ? jmItems[0].str.trim() : 'szt.';
 
-                const cenaNettoItems = rowItems.filter(it => it.x >= xCenaNetto - 5 && it.x < xWartNetto - 4).sort((a, b) => b.y - a.y);
-                const cenaNetto = cenaNettoItems.length > 0 ? parsePlNum(cenaNettoItems[0].str) : NaN;
-
-                const vatItems = rowItems.filter(it => it.x >= xVatSt - 4 && it.x < xWartBrutto - 35).sort((a, b) => b.y - a.y);
-                const vatRate = vatItems.length > 0 ? (parsePlNum(vatItems[0].str) || 8) : 8;
-
-                const bruttoItems = rowItems.filter(it => it.x >= xWartBrutto - 8).sort((a, b) => b.y - a.y);
-                const wartBrutto = bruttoItems.length > 0 ? parsePlNum(bruttoItems[0].str) : NaN;
+                // Ceny w górnej linii wiersza (Cena netto przed bonif., % bonif., Cena NETTO, Wartość NETTO, VAT, Wartość VAT, Wartość BRUTTO)
+                const rightPrices = rowItems
+                    .filter(it => it.x >= xPrzedBonif - 6 && Math.abs(it.y - lpAnchors[i].y) <= 8 && /\d+[.,]\d{2}/.test(it.str))
+                    .sort((a, b) => a.x - b.x);
+                const cenaNetto = rightPrices.length >= 3 ? parsePlNum(rightPrices[2].str) : (rightPrices.length >= 1 ? parsePlNum(rightPrices[0].str) : NaN);
+                const wartBrutto = rightPrices.length >= 1 ? parsePlNum(rightPrices[rightPrices.length - 1].str) : NaN;
+                const vatMatch = rowItems.map(x => x.str).join(' ').match(/\b(23|8|5|0)%/);
+                const vatRate = vatMatch ? parseInt(vatMatch[1], 10) : 8;
                 const cenaBrutto = (!isNaN(wartBrutto) && qtyPack > 0)
                     ? roundQty(wartBrutto / qtyPack)
                     : (!isNaN(cenaNetto) ? roundQty(cenaNetto * (1 + vatRate / 100)) : NaN);
 
-                const nameLines = groupToLines(rowItems.filter(it => it.x >= xNazwa - 4 && it.x < xIlosc - 5), 3.8).map(l => l.text.trim());
+                const nameLines = groupToLines(rowItems.filter(it => it.x >= xNazwaMin && it.x < xNazwaMax), 3.8).map(l => l.text.trim());
                 let nrSerii = '';
                 let dataWaznosci = '';
                 const cleanNameParts = [];
 
                 nameLines.forEach(ln => {
-                    const batchM = ln.match(/^([A-Za-z0-9\-\/]{2,30})\s*[,\s]\s*(\d{4}-\d{2}-\d{2})\s*,?$/);
+                    if (!ln || /^[\s,.;\-]+$/.test(ln)) return;
+                    const batchM = ln.match(/^([A-Za-z0-9\-\/]{2,30})\s*,\s*(\d{4}-\d{2}-\d{2})\s*,?$/);
                     if (batchM && !nrSerii) {
                         nrSerii = batchM[1].trim();
                         dataWaznosci = batchM[2].trim();
@@ -41605,7 +41767,7 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     }
 
-    // --- Parser 3: Ogólny fallback dla innych hurtowni ---
+    // --- Parser 3: Ogólny fallback ---
     function parseGenericInvoicePdf(pagesData) {
         const fullText = pagesData.map(p => p.lines.map(l => l.text).join('\n')).join('\n');
         const invMatch = fullText.match(/(?:FAKTURA\s+VAT|FV|NR\s*[:.])\s*([0-9]+\/[0-9A-Za-z\/\-]+)/i);
@@ -41685,7 +41847,6 @@ document.addEventListener('DOMContentLoaded', () => {
             let score = 0;
             if (pNorm === invNorm) score = 100;
             else {
-                // Pierwszy mocny człon (marka, np. "vetahepar", "grzeski", "clostrivax", "ubac", "eficur")
                 const invBrand = invTokens[0];
                 const pBrand = pTokens[0] || '';
 
@@ -41695,7 +41856,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 const overlap = invTokens.filter(t => pTokens.includes(t) || pNorm.includes(t)).length;
                 score += Math.min(35, (overlap / Math.max(1, Math.min(invTokens.length, pTokens.length))) * 35);
 
-                // Porównanie pojemności (zapobiega pomyłce 100 ml vs 250 ml!)
                 const pVols = extractVolumes(p.nazwa);
                 if (invVols.size > 0 && pVols.size > 0) {
                     const anyVolMatch = [...invVols].some(v => pVols.has(v));
@@ -41731,7 +41891,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const alias = pdfInvState.aliasesMap.get(key);
             const packHint = extractPackCapacityHint(it.rawName);
 
-            let matchStatus = 'none'; // 'linked' | 'suggested' | 'none'
+            let matchStatus = 'none';
             let produktId = '';
             let produktNazwa = '';
             let przelicznik = 1;
@@ -41772,7 +41932,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // --- Budowa Modala Importera Faktur PDF ---
     function ensurePdfInvoiceModalInjected() {
         if (document.getElementById('pdfInvoiceImportModal')) return;
 
@@ -41790,17 +41949,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     <button type="button" class="btn ghost small" onclick="document.getElementById('pdfInvoiceImportModal').style.display='none'" style="font-size:20px;">✕</button>
                 </div>
 
-                <!-- STREFĘ PRZECIĄGNIJ I UPUŚĆ -->
                 <div id="pdfInvDropZone" style="border:2px dashed #42a5f5; background:#e3f2fd; border-radius:10px; padding:14px; text-align:center; cursor:pointer; margin-bottom:10px;">
                     <input type="file" id="pdfInvFileInput" accept=".pdf,application/pdf" style="display:none;">
                     <div style="font-weight:800; color:#0d47a1; font-size:14.5px;">📥 Przeciągnij plik PDF z fakturą tutaj lub kliknij, aby wybrać</div>
                     <div id="pdfInvStatusText" style="font-size:12px; color:#555; margin-top:4px;"></div>
                 </div>
 
-                <!-- BANER INFORMACYJNY (MAGAZYN CENTRALNY / DUPLIKAT) -->
                 <div id="pdfInvInfoBanner" style="display:none; margin-bottom:10px;"></div>
 
-                <!-- NAGŁÓWEK FAKTURY + DOMYŚLNY MAGAZYN -->
                 <div id="pdfInvMetaBar" style="display:none; gap:8px; flex-wrap:wrap; align-items:flex-end; background:#f8f9fa; border:1px solid #ddd; border-radius:8px; padding:10px; margin-bottom:10px; font-size:12.5px;">
                     <div style="flex:1; min-width:140px;">
                         <label style="font-size:11.5px; font-weight:700; display:block;">Nr faktury / specyfikacji:</label>
@@ -41821,7 +41977,6 @@ document.addEventListener('DOMContentLoaded', () => {
                     <button type="button" class="btn small" onclick="addManualRowToPdfImport()" style="background:#fff; border:1px solid #1565c0; color:#0d47a1; font-weight:700; padding:6px 10px;">➕ Dodaj pozycję</button>
                 </div>
 
-                <!-- LISTA POZYCJI -->
                 <div id="pdfInvItemsContainer" style="flex:1; min-height:150px; overflow-y:auto; border:1px solid #ddd; border-radius:8px; background:#fff; padding:8px; display:flex; flex-direction:column; gap:8px;">
                     <div style="padding:30px; text-align:center; color:#888; font-size:13.5px;">Wybierz plik PDF z fakturą hurtowni, aby podejrzeć i powiązać pozycje.</div>
                 </div>
@@ -41837,7 +41992,6 @@ document.addEventListener('DOMContentLoaded', () => {
         `;
         document.body.appendChild(modal);
 
-        // Modal wyszukiwania produktu do powiązania wiersza faktury
         const linkModal = document.createElement('div');
         linkModal.id = 'pdfInvLinkProductModal';
         linkModal.className = 'product-search-modal';
@@ -41855,7 +42009,6 @@ document.addEventListener('DOMContentLoaded', () => {
         `;
         document.body.appendChild(linkModal);
 
-        // Modal tworzenia nowej kartoteki (z WYMUSZONYM ręcznym wpisaniem ceny!)
         const newProdModal = document.createElement('div');
         newProdModal.id = 'pdfInvNewProductModal';
         newProdModal.className = 'product-search-modal';
@@ -41910,7 +42063,6 @@ document.addEventListener('DOMContentLoaded', () => {
         `;
         document.body.appendChild(newProdModal);
 
-        // Obsługa kliknięcia / przeciągnij i upuść PDF
         const dropZone = document.getElementById('pdfInvDropZone');
         const fileInp = document.getElementById('pdfInvFileInput');
         dropZone.addEventListener('click', () => { fileInp.value = ''; fileInp.click(); });
@@ -41955,7 +42107,6 @@ document.addEventListener('DOMContentLoaded', () => {
             pdfInvState.invoiceNo = parsed.invoiceNo;
             pdfInvState.issueDate = parsed.issueDate;
 
-            // Sprawdzenie duplikatu w bazie zaimportowanych faktur
             pdfInvState.duplicateInfo = null;
             if (parsed.invoiceNo && currentUserProfile?.['ID lecznicy']) {
                 const dupKey = normAliasKey(parsed.invoiceNo);
@@ -41996,11 +42147,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (pdfInvState.centralWarehouse) {
             parts.push(`<div style="padding:8px 11px; border-radius:8px; background:#e8f5e9; border:1px solid #81c784; color:#1b5e20; font-size:12.5px; font-weight:700;">
-                🏢 Aktywny magazyn centralny / jednoosobowy: <b>${esc(pdfInvState.centralWarehouse.name)}</b> — domyślnie cała faktura trafi na ten magazyn.
+                🏢 Aktywny magazyn centralny: <b>${esc(pdfInvState.centralWarehouse.name)}</b> — domyślnie cała faktura trafi na ten magazyn (możesz też rozdzielić na inne magazyny).
             </div>`);
         } else {
             parts.push(`<div style="padding:8px 11px; border-radius:8px; background:#e3f2fd; border:1px solid #90caf9; color:#0d47a1; font-size:12.5px; font-weight:700;">
-                ℹ️ Brak magazynu centralnego — dla każdej pozycji możesz ustawić magazyn docelowy lub rozdzielić ilość między kilku lekarzy.
+                ℹ️ Brak magazynu centralnego — dla każdej pozycji możesz ustawić magazyn docelowy lub rozdzielić ilość między kilku pracowników.
             </div>`);
         }
         banner.innerHTML = parts.join('');
@@ -42043,7 +42194,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? `<button type="button" onclick="setPdfItemMultiplier(${idx}, ${it.packHint.hint})" style="padding:2px 6px; font-size:10.5px; background:#e3f2fd; color:#0d47a1; border:1px solid #90caf9; border-radius:4px; cursor:pointer; font-weight:700;" title="Kliknij, aby ustawić przelicznik z nazwy faktury">Ustaw ×${it.packHint.hint}</button>`
                 : '';
 
-            // Rozdzielnik na magazyny
             const allocEntries = Object.entries(it.allocations || {});
             const allocSum = roundQty(allocEntries.reduce((a, [, v]) => a + (parseFloat(v) || 0), 0));
             const allocOk = Math.abs(allocSum - it.totalQty) <= 0.01;
@@ -42193,7 +42343,6 @@ document.addEventListener('DOMContentLoaded', () => {
         renderPdfInvItems();
     };
 
-    // --- Powiązanie z istniejącym produktem ---
     window.openPdfLinkProductModal = function (idx) {
         pdfInvState.pickerRowIdx = idx;
         const it = pdfInvState.items[idx];
@@ -42221,7 +42370,6 @@ document.addEventListener('DOMContentLoaded', () => {
                     it.produktNazwa = p.nazwa;
                     it.confirmed = true;
                     it.matchStatus = 'linked';
-                    // Automatyczne powiązanie innych identycznych wierszy z tej samej faktury
                     pdfInvState.items.forEach(other => {
                         if (other !== it && it.aliasNorm && other.aliasNorm === it.aliasNorm && !other.confirmed) {
                             other.produktId = p.id;
@@ -42239,14 +42387,13 @@ document.addEventListener('DOMContentLoaded', () => {
         if (prods.length === 0) listEl.innerHTML = '<div style="padding:14px; color:#888; text-align:center;">Brak pasujących produktów w bazie.</div>';
     }
 
-    // --- Utworzenie nowej kartoteki (z WYMUSZONYM ręcznym wpisaniem ceny!) ---
     window.openPdfNewProductModal = function (idx) {
         pdfInvState.pickerRowIdx = idx;
         const it = pdfInvState.items[idx];
         document.getElementById('pdfNpName').value = it.rawName.replace(/#/g, '').trim();
         document.getElementById('pdfNpPlu').value = '';
         document.getElementById('pdfNpSeria').value = it.nrSerii || '';
-        document.getElementById('pdfNpPrice').value = ''; // Zawsze puste — wymuszenie ręcznego wpisania!
+        document.getElementById('pdfNpPrice').value = '';
         document.getElementById('pdfNpInvoicePriceHint').textContent =
             (it.cenaNetto !== null || it.cenaBrutto !== null)
                 ? `Podgląd ceny zakupu z faktury: ${it.cenaNetto !== null ? it.cenaNetto.toFixed(2) + ' zł netto' : ''}${it.cenaNetto !== null && it.cenaBrutto !== null ? ' / ' : ''}${it.cenaBrutto !== null ? it.cenaBrutto.toFixed(2) + ' zł brutto' : ''}.`
@@ -42293,7 +42440,6 @@ document.addEventListener('DOMContentLoaded', () => {
             const docRef = await db.collection('leki').add(newProd);
             const fullProd = { id: docRef.id, ...newProd };
 
-            // Aktualizacja wszystkich globalnych map w pamięci
             if (!Array.isArray(cachedProducts)) cachedProducts = [];
             cachedProducts.push(fullProd);
             if (typeof produktyGlowneCache !== 'undefined') produktyGlowneCache.set(nazwa, docRef.id);
@@ -42314,7 +42460,6 @@ document.addEventListener('DOMContentLoaded', () => {
             it.matchStatus = 'linked';
             syncSingleAllocIfOnlyOne(it);
 
-            // Zapis powiązania aliasu do bazy natychmiast
             if (it.aliasNorm) {
                 const aliasDocId = `${currentUserProfile['ID lecznicy']}__${it.aliasNorm.replace(/\s+/g, '_').slice(0, 120)}`;
                 await db.collection('powiazaniaFaktur').doc(aliasDocId).set({
@@ -42329,7 +42474,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 pdfInvState.aliasesMap.set(it.aliasNorm, { aliasNorm: it.aliasNorm, produktId: docRef.id, produktNazwa: nazwa, przelicznik: it.przelicznik });
             }
 
-            // Automatycznie powiąż bliźniacze wiersze w tej samej fakturze (np. powtórzone poz. 1 & 2)
             pdfInvState.items.forEach(other => {
                 if (other !== it && it.aliasNorm && other.aliasNorm === it.aliasNorm && !other.confirmed) {
                     other.produktId = docRef.id;
@@ -42353,7 +42497,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // --- Zatwierdzenie przyjęcia całej faktury PDF na magazyny ---
     window.confirmPdfInvoiceImport = async function () {
         const selected = pdfInvState.items.filter(x => x.selected);
         if (selected.length === 0) return alert('Nie zaznaczono żadnych pozycji do przyjęcia.');
@@ -42382,7 +42525,6 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.textContent = '⏳ Księgowanie dostawy...';
 
         try {
-            // Grupowanie zmian per magazyn docelowy
             const changesByWarehouse = new Map();
             selected.forEach(it => {
                 Object.entries(it.allocations || {}).forEach(([whDocId, rawQty]) => {
@@ -42393,7 +42535,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
             });
 
-            // Pobranie świeżych stanów dla każdego (magazyn, produkt)
             const freshStocks = new Map();
             const pairs = [];
             changesByWarehouse.forEach((rows, whDocId) => {
@@ -42473,7 +42614,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 await commitIfFull();
             }
 
-            // Zapamiętanie wszystkich powiązań nazw + przeliczników w bazie lecznicy
             const savedAliasKeys = new Set();
             for (const it of selected) {
                 if (!it.aliasNorm || savedAliasKeys.has(it.aliasNorm)) continue;
@@ -42493,7 +42633,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 await commitIfFull();
             }
 
-            // Aktualizacja domyślnego Nr Serii w bazie produktów
             for (const [pid, ser] of seriesUpdates.entries()) {
                 const pObj = (cachedProducts || []).find(p => p.id === pid);
                 if (pObj && pObj.nrSerii !== ser) {
@@ -42504,7 +42643,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
 
-            // Rejestr zaimportowanej faktury (ochrona przed duplikatem)
             if (invNo) {
                 batch.set(db.collection('zaimportowaneFaktury').doc(), {
                     id_lecznicy: currentUserProfile['ID lecznicy'],
@@ -42580,13 +42718,41 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     document.addEventListener('DOMContentLoaded', () => {
+        ensureClinicModeControlInConfigModal();
+        ensureTopUpTransferUI();
+
         document.getElementById('magazynBtnImportPdfInvoice')?.addEventListener('click', () => {
             window.openPdfInvoiceImportModal(currentUserProfile?.id || '');
         });
         document.getElementById('zarzadzanieBtnImportPdfInvoice')?.addEventListener('click', () => {
             window.openPdfInvoiceImportModal(typeof zarzadzanieWybranyUser !== 'undefined' && zarzadzanieWybranyUser ? zarzadzanieWybranyUser.docId : '');
         });
-        ensureTopUpTransferUI();
+        document.getElementById('reportTypeSelect')?.addEventListener('change', syncCentralOptionInReportUserSelect);
+
+        // Przycisk włączania/wyłączania oddzielnego Magazynu Centralnego Lecznicy w Zarządzaniu Magazynami
+        const loadBtn = document.getElementById('zarzadzanieLoadUsersBtn');
+        if (loadBtn && !document.getElementById('btnToggleSeparateCentralWh')) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.id = 'btnToggleSeparateCentralWh';
+            btn.className = 'btn small';
+            btn.style.cssText = 'margin-left:8px; margin-top:10px; background:#e8f5e9; border-color:#2e7d32; color:#1b5e20; font-weight:700;';
+            btn.textContent = '🏢 Włącz / Wyłącz oddzielny Magazyn Centralny';
+            btn.onclick = async () => {
+                if (!currentUserProfile?.id) return;
+                const currentlyOn = await hasClinicSeparateCentral();
+                const nextVal = !currentlyOn;
+                const msg = nextVal
+                    ? 'Włączyć osobny, bezosobowy Magazyn Centralny Lecznicy?\n\nPojawi się on w Zarządzaniu Magazynami, Importerze PDF, Przesunięciach oraz w Karcie Obrotu Detalicznego (nie pojawi się w Kalendarzu ani Grafiku).'
+                    : 'Wyłączyć oddzielny Magazyn Centralny Lecznicy? (Zapisane stany pozostaną w bazie, ale magazyn zniknie z list wyboru).';
+                if (!confirm(msg)) return;
+                await db.collection('konfiguracja').doc(currentUserProfile.id).set({ oddzielnyMagazynCentralny: nextVal }, { merge: true });
+                currentUserProfile.oddzielnyMagazynCentralny = nextVal;
+                if (typeof populateZarzadzanieUsers === 'function') await populateZarzadzanieUsers();
+                if (typeof showToast === 'function') showToast(nextVal ? '✅ Włączono oddzielny Magazyn Centralny Lecznicy.' : 'Wyłączono oddzielny Magazyn Centralny.', 'success');
+            };
+            loadBtn.insertAdjacentElement('afterend', btn);
+        }
     });
 })();
 </script>
