@@ -40755,17 +40755,15 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function ensureSubstitutePanelContainer() {
+function ensureSubstitutePanelContainer() {
         const sec = document.getElementById('mojMagazynSection');
         if (!sec) return null;
         let panel = document.getElementById('substituteWarehousePanel');
         if (!panel) {
             panel = document.createElement('div');
             panel.id = 'substituteWarehousePanel';
-            panel.style.cssText = 'margin: 10px 0 14px 0; padding: 12px; border-radius: 10px; border: 1.5px solid #ce93d8; background: #faf5ff;';
-            const anchor = document.getElementById('adminMagazynToggle') || document.getElementById('magazynControls');
-            if (anchor && anchor.parentElement === sec) sec.insertBefore(panel, anchor);
-            else sec.prepend(panel);
+            panel.style.cssText = 'margin: 18px 0 6px 0;';
+            sec.appendChild(panel);
         }
         return panel;
     }
@@ -40782,17 +40780,33 @@ document.addEventListener('DOMContentLoaded', () => {
         const myPendingOrFuture = subRequestsCache.filter(r => r.requesterUid === myUid && (r.status === 'oczekuje' || (r.status === 'zatwierdzone' && r.dataOd > t)));
 
         const ctx = window.getActiveStockContext();
-        let html = `
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-                <strong style="color:#6a1b9a; font-size:14.5px;">🚗 Praca na magazynie kolegi (Zastępstwo)</strong>
-                <button type="button" class="btn small" onclick="openSubstituteRequestModal()" style="background:#8e44ad; color:#fff; border:none; font-weight:700; padding:6px 11px; font-size:12.5px;">
-                    📤 Wyślij prośbę
+        const hasAttention = ctx.isSubstitute || incomingPending.length > 0 || myApprovedToUse.length > 0;
+
+        // Gdy coś wymaga uwagi (aktywne zastępstwo lub prośba), pokaż wyżej; w przeciwnym razie trzymaj dyskretnie na dole
+        const sec = document.getElementById('mojMagazynSection');
+        if (sec) {
+            const topAnchor = document.getElementById('adminMagazynToggle') || document.getElementById('magazynControls');
+            if (hasAttention && topAnchor && topAnchor.parentElement === sec) {
+                sec.insertBefore(panel, topAnchor);
+            } else {
+                sec.appendChild(panel);
+            }
+        }
+
+        const badge = incomingPending.length > 0
+            ? ` <span style="background:#f39c12; color:#fff; border-radius:10px; padding:1px 7px; font-size:11px; margin-left:6px;">${incomingPending.length} do decyzji</span>`
+            : (ctx.isSubstitute ? ` <span style="background:#1976d2; color:#fff; border-radius:10px; padding:1px 7px; font-size:11px; margin-left:6px;">Aktywne</span>` : '');
+
+        let innerHtml = `
+            <div style="display:flex; justify-content:flex-end; margin-top:8px;">
+                <button type="button" class="btn small" onclick="openSubstituteRequestModal()" style="background:#6c757d; color:#fff; border:none; font-weight:700; padding:6px 11px; font-size:12px;">
+                    📤 Wyślij prośbę o magazyn kolegi
                 </button>
             </div>
         `;
 
         if (ctx.isSubstitute) {
-            html += `
+            innerHtml += `
                 <div style="margin-top:8px; padding:9px 11px; border-radius:8px; background:#e3f2fd; border:1.5px solid #2196f3; color:#0d47a1; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
                     <span style="font-size:13px;"><b>✅ AKTYWNIE PRACUJESZ NA MAGAZYNIE: ${esc(ctx.ownerName)}</b> (${isoToPL(ctx.dataOd)} – ${isoToPL(ctx.dataDo)})<br><small>Karty Leczenia zdejmują leki i serie z tego samochodu.</small></span>
                     <button type="button" class="btn small" onclick="deactivateSubstituteWarehouse()" style="background:#fff; color:#0d47a1; border:1px solid #2196f3; font-weight:800;">↩️ Wróć na mój magazyn</button>
@@ -40801,7 +40815,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         incomingPending.forEach(r => {
-            html += `
+            innerHtml += `
                 <div style="margin-top:8px; padding:9px 11px; border-radius:8px; background:#fff8e1; border:1.5px solid #f39c12; color:#7d4200;">
                     <div style="font-size:13px; margin-bottom:6px;">
                         🔔 <b>${esc(r.requesterName)}</b> prosi o dostęp do Twojego magazynu w dniach <b>${isoToPL(r.dataOd)} – ${isoToPL(r.dataDo)}</b>
@@ -40816,7 +40830,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         incomingActive.forEach(r => {
-            html += `
+            innerHtml += `
                 <div style="margin-top:8px; padding:8px 11px; border-radius:8px; background:#e8f5e9; border:1px solid #81c784; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:12.5px; color:#1b5e20;">
                     <span>🔑 Zatwierdzono: <b>${esc(r.requesterName)}</b> korzysta z Twojego magazynu (${isoToPL(r.dataOd)} – ${isoToPL(r.dataDo)})</span>
                     <button type="button" class="btn warn small" onclick="decideSubstituteRequest('${r.id}', 'zakonczone')" style="font-size:11.5px; padding:4px 8px;">🛑 Zakończ wcześniej</button>
@@ -40826,7 +40840,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         myApprovedToUse.forEach(r => {
             if (ctx.isSubstitute && ctx.requestId === r.id) return;
-            html += `
+            innerHtml += `
                 <div style="margin-top:8px; padding:8px 11px; border-radius:8px; background:#f0fff4; border:1px solid #66bb6a; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:12.5px; color:#1b5e20;">
                     <span>✅ Masz zgodę na magazyn: <b>${esc(r.ownerName)}</b> (${isoToPL(r.dataOd)} – ${isoToPL(r.dataDo)})</span>
                     <button type="button" class="btn small" onclick="activateSubstituteWarehouse('${r.id}')" style="background:#2e7d32; color:#fff; border:none; font-weight:700;">🚗 Pracuj na tym magazynie</button>
@@ -40836,14 +40850,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
         myPendingOrFuture.forEach(r => {
             const label = r.status === 'oczekuje' ? '⏳ Czeka na potwierdzenie' : '📅 Zatwierdzone od ' + isoToPL(r.dataOd);
-            html += `
+            innerHtml += `
                 <div style="margin-top:6px; font-size:12px; color:#555; padding:5px 8px; background:#fff; border-radius:6px; border:1px solid #e0e0e0;">
                     ${label}: <b>${esc(r.ownerName)}</b> (${isoToPL(r.dataOd)} – ${isoToPL(r.dataDo)})
                 </div>
             `;
         });
 
-        panel.innerHTML = html;
+        const borderCol = hasAttention ? '#f39c12' : '#d5dce0';
+        const bgCol = hasAttention ? '#fffdf5' : '#f7f9fa';
+
+        panel.innerHTML = `
+            <details ${hasAttention ? 'open' : ''} style="border:1px solid ${borderCol}; background:${bgCol}; border-radius:8px; padding:8px 12px;">
+                <summary style="cursor:pointer; font-size:13px; font-weight:700; color:#555; list-style:none; display:flex; align-items:center; justify-content:space-between;">
+                    <span>🚗 Zastępstwo — praca na magazynie kolegi${badge}</span>
+                    <span style="font-size:11px; color:#888; font-weight:600;">(rozwiń / zwiń)</span>
+                </summary>
+                ${innerHtml}
+            </details>
+        `;
     }
 
     function renderCardSubstituteBanner() {
@@ -42790,5 +42815,225 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 }
 </style>
+    <script>
+// =========================================================================
+// ✅ DRUKOWANIE STANU MAGAZYNU (CHECKLISTA A4 DO ODZNACZANIA)
+// =========================================================================
+(function () {
+    const escHtml = (v) => String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    function getUnitFromDosing(nazwa) {
+        if (typeof mapaIlosci === 'undefined' || !mapaIlosci[nazwa]) return '';
+        const first = String(mapaIlosci[nazwa]).trim().split(/[\s/]+/)[0] || '';
+        return /^[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ.]+$/.test(first) ? first : '';
+    }
+
+    window.printWarehouseStockList = function (mode = 'me') {
+        if (!Array.isArray(cachedProducts) || cachedProducts.length === 0) {
+            alert('Brak wczytanej bazy produktów. Wejdź najpierw do magazynu.');
+            return;
+        }
+
+        let ownerLabel = 'Mój Magazyn';
+        let stockMap = new Map();
+        let logsArr = [];
+
+        if (mode === 'admin') {
+            if (typeof zarzadzanieWybranyUser === 'undefined' || !zarzadzanieWybranyUser) {
+                alert('Najpierw wybierz pracownika lub Magazyn Centralny z listy.');
+                return;
+            }
+            ownerLabel = zarzadzanieWybranyUser.nazwa || 'Magazyn';
+            stockMap = (typeof zarzadzanieMagazynCache !== 'undefined' && zarzadzanieMagazynCache) ? zarzadzanieMagazynCache : new Map();
+            logsArr = (typeof zarzadzanieMagazynLogCache !== 'undefined' && zarzadzanieMagazynLogCache) ? zarzadzanieMagazynLogCache : [];
+        } else {
+            const ctx = (typeof getActiveStockContext === 'function') ? getActiveStockContext() : null;
+            ownerLabel = ctx?.ownerName
+                ? (ctx.isSubstitute ? `${ctx.ownerName} (Zastępstwo)` : ctx.ownerName)
+                : (`${currentUserProfile?.Imie || ''} ${currentUserProfile?.Nazwisko || ''}`.trim() || 'Mój Magazyn');
+            stockMap = (typeof magazynCache !== 'undefined' && magazynCache) ? magazynCache : new Map();
+            logsArr = (typeof magazynLogCache !== 'undefined' && magazynLogCache) ? magazynLogCache : [];
+        }
+
+        const myClinicId = currentUserProfile?.['ID lecznicy'] || '';
+        const isAdv = Boolean(currentUserProfile?.zaawansowanyMagazyn);
+
+        let products = [...cachedProducts];
+        if (myClinicId) {
+            products = products.filter(p => !p.id_lecznicy || p.id_lecznicy === myClinicId);
+        }
+        products.sort((a, b) => (a.nazwa || '').localeCompare(b.nazwa || '', 'pl'));
+
+        const nowStr = new Date().toLocaleString('pl-PL', {
+            day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
+        });
+
+        let positiveCount = 0;
+        const rowsHtml = products.map((p) => {
+            const entry = stockMap.get(p.id);
+            const stan = entry ? (parseFloat(entry.stan) || 0) : 0;
+            const isZero = stan <= 0;
+            if (!isZero) positiveCount++;
+
+            const unit = getUnitFromDosing(p.nazwa);
+            const stanText = `${Number.isInteger(stan) ? stan : parseFloat(stan.toFixed(2))}${unit ? ' ' + unit : ''}`;
+
+            let batchesText = '';
+            if (isAdv && stan > 0 && typeof calculateActiveBatches === 'function') {
+                const batches = calculateActiveBatches(p.id, stan, logsArr);
+                if (batches.length > 0) {
+                    batchesText = batches.map(b =>
+                        `${escHtml(b.nrSerii)} (${b.iloscAktualna}${b.dataWaznosci && b.dataWaznosci !== 'Brak' ? ', ważn. ' + escHtml(b.dataWaznosci) : ''})`
+                    ).join('<br>');
+                }
+            }
+
+            return `
+                <tr class="${isZero ? 'zero-stock-row' : 'pos-stock-row'}">
+                    <td class="col-lp"></td>
+                    <td class="col-name">${escHtml(p.nazwa || 'Brak nazwy')}</td>
+                    <td class="col-stan"><strong>${escHtml(stanText)}</strong></td>
+                    ${isAdv ? `<td class="col-batches">${batchesText || '-'}</td>` : ''}
+                    <td class="col-real"></td>
+                    <td class="col-check"><span class="chk-box"></span></td>
+                </tr>
+            `;
+        }).join('');
+
+        const printWin = window.open('', '_blank', 'width=920,height=780,scrollbars=yes,resizable=yes');
+        if (!printWin) {
+            alert('Przeglądarka zablokowała okno wydruku. Zezwól na wyskakujące okienka.');
+            return;
+        }
+
+        printWin.document.write(`
+            <!DOCTYPE html>
+            <html lang="pl">
+            <head>
+                <meta charset="utf-8">
+                <title>Stan Magazynu — ${escHtml(ownerLabel)}</title>
+                <style>
+                    body { font-family: Arial, Helvetica, sans-serif; margin: 0; padding: 0; background: #525659; color: #000; }
+                    .print-controls {
+                        position: sticky; top: 0; z-index: 100; background: #333; color: #fff;
+                        padding: 10px 14px; display: flex; justify-content: center; align-items: center;
+                        gap: 14px; flex-wrap: wrap; font-size: 13.5px;
+                    }
+                    .print-controls button {
+                        padding: 8px 16px; border: none; border-radius: 6px; font-weight: bold;
+                        cursor: pointer; font-size: 14px; color: #fff;
+                    }
+                    .btn-print { background: #2e7d32; }
+                    .btn-close { background: #c0392b; }
+                    .print-controls label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+                    .sheet {
+                        background: #fff; width: 210mm; min-height: 297mm; margin: 18px auto;
+                        padding: 12mm; box-sizing: border-box; box-shadow: 0 4px 20px rgba(0,0,0,0.35);
+                    }
+                    h2 { margin: 0 0 4px 0; font-size: 15pt; text-transform: uppercase; text-align: center; }
+                    .meta { text-align: center; font-size: 9.5pt; color: #333; margin-bottom: 12px; }
+                    table { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
+                    th, td { border: 1px solid #000; padding: 5px 6px; vertical-align: middle; }
+                    th { background: #ebf5e6; text-align: center; font-size: 9pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+                    .col-lp { width: 28px; text-align: center; }
+                    .col-name { font-weight: 600; }
+                    .col-stan { width: 85px; text-align: center; white-space: nowrap; }
+                    .col-batches { width: 170px; font-size: 8pt; color: #222; }
+                    .col-real { width: 85px; }
+                    .col-check { width: 34px; text-align: center; }
+                    .chk-box { display: inline-block; width: 15px; height: 15px; border: 1.5px solid #000; border-radius: 2px; }
+                    body:not(.show-zero) tr.zero-stock-row { display: none; }
+                    body.hide-batches .col-batches { display: none; }
+                    @media print {
+                        body { background: #fff !important; }
+                        .print-controls { display: none !important; }
+                        .sheet { width: 100%; min-height: auto; margin: 0; padding: 0; box-shadow: none; }
+                        @page { size: A4 portrait; margin: 1cm; }
+                    }
+                </style>
+            </head>
+            <body>
+                <div class="print-controls">
+                    <button class="btn-print" onclick="window.print()">🖨️ Drukuj / Zapisz PDF</button>
+                    <label><input type="checkbox" id="cbShowZero"> Pokaż też produkty ze stanem 0</label>
+                    ${isAdv ? '<label><input type="checkbox" id="cbHideBatches"> Ukryj kolumnę z seriami</label>' : ''}
+                    <button class="btn-close" onclick="window.close()">Zamknij</button>
+                </div>
+                <div class="sheet">
+                    <h2>Stan Magazynu</h2>
+                    <div class="meta">
+                        <strong>${escHtml(ownerLabel)}</strong> &nbsp;|&nbsp; Data wydruku: ${escHtml(nowStr)} &nbsp;|&nbsp;
+                        Pozycji ze stanem &gt; 0: <strong id="visibleCount">${positiveCount}</strong>
+                    </div>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th class="col-lp">Lp.</th>
+                                <th>Nazwa produktu</th>
+                                <th class="col-stan">Stan w apl.</th>
+                                ${isAdv ? '<th class="col-batches">Aktywne serie</th>' : ''}
+                                <th class="col-real">Stan fakt.</th>
+                                <th class="col-check">✓</th>
+                            </tr>
+                        </thead>
+                        <tbody id="stockPrintBody">${rowsHtml}</tbody>
+                    </table>
+                </div>
+                <script>
+                    function renumberRows() {
+                        var showZero = document.body.classList.contains('show-zero');
+                        var rows = document.querySelectorAll('#stockPrintBody tr');
+                        var idx = 0;
+                        rows.forEach(function (r) {
+                            if (!showZero && r.classList.contains('zero-stock-row')) return;
+                            idx++;
+                            var lp = r.querySelector('.col-lp');
+                            if (lp) lp.textContent = idx + '.';
+                        });
+                        var cnt = document.getElementById('visibleCount');
+                        if (cnt) cnt.textContent = idx;
+                    }
+                    document.getElementById('cbShowZero').addEventListener('change', function () {
+                        document.body.classList.toggle('show-zero', this.checked);
+                        renumberRows();
+                    });
+                    var cbBat = document.getElementById('cbHideBatches');
+                    if (cbBat) {
+                        cbBat.addEventListener('change', function () {
+                            document.body.classList.toggle('hide-batches', this.checked);
+                        });
+                    }
+                    renumberRows();
+                <\/script>
+            </body>
+            </html>
+        `);
+        printWin.document.close();
+        printWin.focus();
+    };
+
+    document.addEventListener('DOMContentLoaded', () => {
+        const addPrintBtn = (containerId, btnId, mode) => {
+            const box = document.getElementById(containerId);
+            if (!box || document.getElementById(btnId)) return;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.id = btnId;
+            btn.className = 'btn small';
+            btn.style.cssText = 'background-color: #34495e; color: white; border-color: #2c3e50; font-weight: 700;';
+            btn.textContent = '🖨️ Drukuj stan';
+            btn.addEventListener('click', () => window.printWarehouseStockList(mode));
+            box.appendChild(btn);
+        };
+
+        addPrintBtn('magazynActionButtons', 'magazynBtnDrukujStan', 'me');
+        addPrintBtn('zarzadzanieActionButtons', 'zarzadzanieBtnDrukujStan', 'admin');
+    });
+})();
+</script>
 </body>
 </html>
