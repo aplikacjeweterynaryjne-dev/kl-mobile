@@ -41646,7 +41646,7 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     }
 
-    // --- POPRAWIONY PARSER 2: DOWET (Streamsoft Prestiż) ---
+// --- POPRAWIONY PARSER 2: DOWET (Streamsoft Prestiż) ---
     function parseDowetPdf(pagesData) {
         const fullText = pagesData.map(p => p.lines.map(l => l.text).join('\n')).join('\n');
         const invMatch = fullText.match(/FAKTURA\s+VAT\s+([0-9A-Za-z\/\-]+)/i);
@@ -41670,51 +41670,55 @@ document.addEventListener('DOMContentLoaded', () => {
 
         for (const p of pagesData) {
             const W = p.width || 595.28;
-            const hdrLine = p.lines.find(l => /Kod/i.test(l.text) && /Nazwa/i.test(l.text) && /Ilo/i.test(l.text));
+            // Szukamy nagłówka tabeli niezależnie od tego, czy "Kod" jest na tej samej linii Y
+            const hdrLine = p.lines.find(l => /Nazwa/i.test(l.text) && (/Ilo/i.test(l.text) || /\bJm\b/i.test(l.text) || /NETTO/i.test(l.text)))
+                || p.lines.find(l => /Nr\s+dostawy\/partii/i.test(l.text));
             if (!hdrLine) continue;
 
             const stopLine = p.lines.find(l => l.y < hdrLine.y - 10 && /Zestawienie\s+podatku|RAZEM\s*\(|SUMA\s+OG/i.test(l.text));
             const minY = stopLine ? stopLine.y + 4 : 30;
-            const tableItems = p.items.filter(it => it.y < hdrLine.y - 16 && it.y > minY && !/Nr\s+dostawy\/partii/i.test(it.str));
+            const tableItems = p.items.filter(it =>
+                it.y < hdrLine.y - 10 &&
+                it.y > minY &&
+                !/^(?:Nr\s+dostawy\/partii|Data\s+wa|Jm|Ilo|CN\/PKWIU)$/i.test(it.str)
+            );
 
-            // Kotwice Lp. na skrajnej lewej krawędzi
-            const rawLp = tableItems
-                .filter(it => it.x < W * 0.065 && /^\d{1,3}$/.test(it.str.trim()))
+            // Kotwice wierszy = jednostki miary (op, tub, fl, but, fio, szt) w środkowej kolumnie Jm
+            const jmAnchors = tableItems
+                .filter(it => it.x > W * 0.42 && it.x < W * 0.62 && /^(op|tub|fl|but|fio|szt|opak)\.?$/i.test(it.str.trim()))
                 .sort((a, b) => b.y - a.y);
-            const lpAnchors = [];
-            for (const lp of rawLp) {
-                if (!lpAnchors.some(u => Math.abs(u.y - lp.y) < 10)) lpAnchors.push(lp);
-            }
-            if (lpAnchors.length === 0) continue;
 
-            // Wykrycie faktycznych krawędzi kolumny Nazwa z danych (nie z wyśrodkowanego nagłówka!)
-            const codeItems = tableItems.filter(it => it.x >= W * 0.045 && it.x < W * 0.16 && /^(?:\d{2}\.\d{2}\.|3004)/.test(it.str.trim()));
+            if (jmAnchors.length === 0) continue;
+
+            const jmXs = jmAnchors.map(j => j.x).sort((a, b) => a - b);
+            const jmX = jmXs[Math.floor(jmXs.length / 2)];
+            const qtyMinX = jmX - 62;
+            const qtyMaxX = jmX - 2;
+
+            // Lewa granica kolumny "Nazwa pełna" wyznaczona z faktycznych kodów PKWiU / CN
+            const codeItems = tableItems.filter(it => it.x < W * 0.17 && /^(?:\d{2}\.\d{2}\.|3004)/.test(it.str.trim()));
             const xNazwaMin = codeItems.length > 0
-                ? Math.max(...codeItems.map(c => c.x + (c.w || 35))) + 1
-                : W * 0.135;
+                ? Math.max(...codeItems.map(c => c.x + (c.w || 34))) + 1
+                : W * 0.125;
+            const xNazwaMax = qtyMinX - 3;
 
-            const xIloscHdr = (hdrLine.items.find(it => /Ilo/i.test(it.str))?.x) ?? W * 0.45;
-            const qtyCandidates = tableItems.filter(it => it.x >= W * 0.40 && it.x <= W * 0.54 && /^\d+[.,]\d{2}$/.test(it.str.trim()));
-            const xIloscMin = qtyCandidates.length > 0 ? Math.min(...qtyCandidates.map(q => q.x)) - 4 : xIloscHdr - 6;
-            const xNazwaMax = xIloscMin - 3;
-
-            const xJm = (hdrLine.items.find(it => /^Jm$/i.test(it.str))?.x) ?? W * 0.51;
-            const xPrzedBonif = (hdrLine.items.find(it => /przed/i.test(it.str))?.x) ?? W * 0.55;
-
-            for (let i = 0; i < lpAnchors.length; i++) {
-                const topY = lpAnchors[i].y + 6;
-                const botY = (i + 1 < lpAnchors.length) ? (lpAnchors[i + 1].y + 6) : minY;
+            for (let i = 0; i < jmAnchors.length; i++) {
+                const jmIt = jmAnchors[i];
+                const topY = jmIt.y + 6;
+                const botY = (i + 1 < jmAnchors.length) ? (jmAnchors[i + 1].y + 6) : minY;
                 const rowItems = tableItems.filter(it => it.y <= topY && it.y > botY);
 
-                const iloscItems = rowItems.filter(it => it.x >= xIloscMin && it.x < xJm - 2 && /^\d+[.,]\d{2}$/.test(it.str.trim())).sort((a, b) => b.y - a.y);
+                const unit = jmIt.str.trim();
+
+                // Ilość na poziomie jednostki miary (po lewej od Jm)
+                const iloscItems = rowItems
+                    .filter(it => it.x >= qtyMinX && it.x < qtyMaxX && /^\d+[.,]\d{2}$/.test(it.str.trim()))
+                    .sort((a, b) => Math.abs(a.y - jmIt.y) - Math.abs(b.y - jmIt.y));
                 const qtyPack = iloscItems.length > 0 ? parsePlNum(iloscItems[0].str) : NaN;
 
-                const jmItems = rowItems.filter(it => it.x >= xJm - 4 && it.x < xPrzedBonif - 2 && /^[A-Za-z\.]{1,6}$/.test(it.str.trim())).sort((a, b) => b.y - a.y);
-                const unit = jmItems.length > 0 ? jmItems[0].str.trim() : 'szt.';
-
-                // Ceny w górnej linii wiersza (Cena netto przed bonif., % bonif., Cena NETTO, Wartość NETTO, VAT, Wartość VAT, Wartość BRUTTO)
+                // Ceny po prawej od Jm na poziomie głównego wiersza
                 const rightPrices = rowItems
-                    .filter(it => it.x >= xPrzedBonif - 6 && Math.abs(it.y - lpAnchors[i].y) <= 8 && /\d+[.,]\d{2}/.test(it.str))
+                    .filter(it => it.x > jmIt.x + 8 && Math.abs(it.y - jmIt.y) <= 8 && /\d+[.,]\d{2}/.test(it.str))
                     .sort((a, b) => a.x - b.x);
                 const cenaNetto = rightPrices.length >= 3 ? parsePlNum(rightPrices[2].str) : (rightPrices.length >= 1 ? parsePlNum(rightPrices[0].str) : NaN);
                 const wartBrutto = rightPrices.length >= 1 ? parsePlNum(rightPrices[rightPrices.length - 1].str) : NaN;
@@ -41724,7 +41728,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     ? roundQty(wartBrutto / qtyPack)
                     : (!isNaN(cenaNetto) ? roundQty(cenaNetto * (1 + vatRate / 100)) : NaN);
 
-                const nameLines = groupToLines(rowItems.filter(it => it.x >= xNazwaMin && it.x < xNazwaMax), 3.8).map(l => l.text.trim());
+                // Nazwa pełna + linia z serią i datą ważności
+                const nameLines = groupToLines(rowItems.filter(it => it.x >= xNazwaMin && it.x < xNazwaMax), 3.8)
+                    .map(l => l.text.trim());
                 let nrSerii = '';
                 let dataWaznosci = '';
                 const cleanNameParts = [];
@@ -41766,7 +41772,6 @@ document.addEventListener('DOMContentLoaded', () => {
             items: parsedItems
         };
     }
-
     // --- Parser 3: Ogólny fallback ---
     function parseGenericInvoicePdf(pagesData) {
         const fullText = pagesData.map(p => p.lines.map(l => l.text).join('\n')).join('\n');
@@ -41939,6 +41944,7 @@ document.addEventListener('DOMContentLoaded', () => {
         modal.id = 'pdfInvoiceImportModal';
         modal.className = 'product-search-modal';
         modal.style.zIndex = '22300';
+        modal.style.display = 'none';
         modal.innerHTML = `
             <div class="form-card" style="width:97vw; max-width:980px; height:94vh; max-height:94vh; display:flex; flex-direction:column; padding:16px;">
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:10px;">
@@ -41996,6 +42002,7 @@ document.addEventListener('DOMContentLoaded', () => {
         linkModal.id = 'pdfInvLinkProductModal';
         linkModal.className = 'product-search-modal';
         linkModal.style.zIndex = '22400';
+        linkModal.style.display = 'none';
         linkModal.innerHTML = `
             <div class="product-search-card">
                 <h3>Powiąż pozycję z bazą produktów</h3>
@@ -42013,6 +42020,7 @@ document.addEventListener('DOMContentLoaded', () => {
         newProdModal.id = 'pdfInvNewProductModal';
         newProdModal.className = 'product-search-modal';
         newProdModal.style.zIndex = '22450';
+        newProdModal.style.display = 'none';
         newProdModal.innerHTML = `
             <div class="form-card" style="width:94vw; max-width:480px; height:auto; max-height:92vh; overflow-y:auto;">
                 <h3 style="margin-top:0; color:#1b5e20;">➕ Nowa kartoteka produktu z faktury</h3>
@@ -42756,5 +42764,31 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 })();
 </script>
+    <style>
+@media (max-width: 768px) {
+    #magazynControls,
+    #zarzadzanieMagazynControls {
+        grid-template-columns: 1fr !important;
+        gap: 10px !important;
+    }
+    #magazynActionButtons,
+    #zarzadzanieActionButtons {
+        display: grid !important;
+        grid-template-columns: 1fr 1fr !important;
+        gap: 8px !important;
+        width: 100% !important;
+    }
+    #magazynActionButtons button,
+    #zarzadzanieActionButtons button {
+        width: 100% !important;
+        margin: 0 !important;
+        padding: 10px 6px !important;
+        font-size: 13px !important;
+        text-align: center !important;
+        white-space: normal !important;
+        line-height: 1.25 !important;
+    }
+}
+</style>
 </body>
 </html>
