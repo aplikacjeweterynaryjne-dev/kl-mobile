@@ -20998,18 +20998,7 @@ if (magazynSearchInput) {
 }
 document.getElementById('adminMagazynClinicSelect')?.addEventListener('change', renderMagazynTable);
 
-// Sortowanie (podpinamy się pod obie tabele naraz)
-document.querySelectorAll('#mojMagazynSection .sortable-table th[data-sort-key]').forEach(th => {
-    th.addEventListener('click', () => {
-        const table = th.closest('.sortable-table');
-        // Używamy funkcji 'sortTable', którą już masz (dla Archiwum)
-        if (typeof sortTable === 'function') {
-            sortTable(table, th);
-        } else {
-            console.error("Błąd: Funkcja sortTable() nie znaleziona.");
-        }
-    });
-});
+
 /* ======================================================== */
 /* ✅ KONIEC: MODUŁ 4 - Logika "Mój Magazyn" */
 /* ======================================================== */
@@ -21397,10 +21386,11 @@ async function loadZarzadzanieUsers() {
             // ✅ BLOKADA: Pomijamy klientów i hodowców
             if (data.Rola === 'klient' || data.Rola === 'hodowca') return;
             
-            zarzadzanieUzytkownicyCache.push({
+zarzadzanieUzytkownicyCache.push({
                 docId: doc.id, // ID dokumentu w konfiguracja (KLUCZOWE!)
                 uid: data.uid, // ID z autentykacji (jeśli połączone)
                 nazwa: `${data.Imie} ${data.Nazwisko}`,
+                idLecznicy: data['ID lecznicy'] || '',
                 uzywaMagazynu: data.uzywaStanowMagazynowych || false
             });
         });
@@ -21533,7 +21523,16 @@ function renderZarzadzanieMagazynTable() {
     const filterText = zarzadzanieSearchInput.value.toLowerCase().trim();
     const threeDaysAgo = new Date().getTime() - (3 * 24 * 60 * 60 * 1000);
 
-    let productsToRender = [...cachedProducts];
+ let productsToRender = [...cachedProducts];
+    if (zarzadzanieWybranyUser) {
+        let targetClinicId = zarzadzanieWybranyUser.idLecznicy || '';
+        if (!targetClinicId && zarzadzanieWybranyUser.docId && String(zarzadzanieWybranyUser.docId).startsWith('__CENTRAL_CLINIC__')) {
+            targetClinicId = String(zarzadzanieWybranyUser.docId).replace('__CENTRAL_CLINIC__', '');
+        }
+        if (targetClinicId) {
+            productsToRender = productsToRender.filter(p => p.id_lecznicy === targetClinicId);
+        }
+    }
     productsToRender.sort((a, b) => (a.nazwa || '').localeCompare(b.nazwa || '', 'pl'));
 
     productsToRender.forEach(product => {
@@ -23797,31 +23796,25 @@ function populateInventorySearchList() {
             
             itemDiv.textContent = lekName;
 
-            // --- ✅ NOWOŚĆ: Wyświetlanie stanu na zielono ---
-            if (currentUserProfile && currentUserProfile.uzywaStanowMagazynowych) {
-                 // Pobierz ID produktu
+// --- ✅ Wyświetlanie stanu właściwego magazynu na zielono ---
+            const isEditingOther = topUpTargetUser && currentUserProfile && topUpTargetUser.docId !== currentUserProfile.id;
+            if (currentUserProfile && (currentUserProfile.uzywaStanowMagazynowych || isEditingOther)) {
                  let productId = null;
                  if (typeof produktyGlowneCache !== 'undefined') productId = produktyGlowneCache.get(lekName);
                  
                  if (productId) {
-                     let stan = 0;
-                     let foundStock = false;
-
-    const isEditingOther = topUpTargetUser && topUpTargetUser.docId !== currentUserProfile.id;
                      const activeMap = isEditingOther
                          ? (typeof zarzadzanieMagazynCache !== 'undefined' ? zarzadzanieMagazynCache : null)
                          : (typeof magazynCache !== 'undefined' ? magazynCache : null);
 
                      if (activeMap && activeMap.has(productId)) {
-                         stan = activeMap.get(productId).stan || 0;
-                         foundStock = true;
-                     }
-
-                     if (foundStock && stan > 0) {
-                         itemDiv.style.color = '#27ae60'; // Zielony tekst
-                         itemDiv.style.fontWeight = '800'; // Pogrubienie
-                         itemDiv.style.backgroundColor = '#f0fff4'; // Jasnozielone tło
-                         itemDiv.textContent = `${lekName} (Stan: ${stan})`;
+                         const stan = activeMap.get(productId).stan || 0;
+                         if (stan > 0) {
+                             itemDiv.style.color = '#27ae60';
+                             itemDiv.style.fontWeight = '800';
+                             itemDiv.style.backgroundColor = '#f0fff4';
+                             itemDiv.textContent = `${lekName} (Stan: ${stan})`;
+                         }
                      }
                  }
             }
