@@ -5142,6 +5142,12 @@ Zastosowane u poszczególnych zwierząt produkty lecznicze lub nabyte przez posi
         📦 Przełącz na Zarządzanie Magazynami Pracowników
     </button>
 </div>
+<div id="adminMagazynClinicFilterBox" style="display: none; background: #e3f2fd; padding: 10px; border-radius: 8px; margin-bottom: 12px; border: 1px solid #90caf9;">
+    <label for="adminMagazynClinicSelect" style="font-weight: bold; margin-right: 8px;">🏥 Baza produktów (lecznica):</label>
+    <select id="adminMagazynClinicSelect" style="padding: 6px; font-size: 15px; min-width: 240px;">
+        <option value="">-- Wszystkie Lecznice --</option>
+    </select>
+</div>
     <div id="magazynControls" style="margin-bottom: 15px; display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: flex-end;">
         <div class="form-row" style="margin: 0;">
             <label for="magazynSearchInput">Filtruj produkty:</label>
@@ -6528,7 +6534,11 @@ document.getElementById('adresKlienta').textContent = adres;
 document.getElementById('nrStada').textContent = nrStada;
 if (dataZ) document.getElementById('dataZgloszenia').value = dataZ;
 if (dataW) document.getElementById('dataWykonania').value = dataW;
-document.getElementById('nrDokumentu').value = nrDok;
+if (nrDok && nrDok.trim() !== '') {
+    document.getElementById('nrDokumentu').value = nrDok;
+} else if (document.getElementById('nrDokumentu').value.trim() !== '') {
+    document.getElementById('formNrDokumentu').value = document.getElementById('nrDokumentu').value;
+}
 const fWyn = document.getElementById('formWynikiBadan');
 const mWyn = document.getElementById('wynikiBadanInput');
 const mBox = document.getElementById('wynikiBadanBox');
@@ -13128,10 +13138,14 @@ async function generateAndSetDocumentNumber() {
         // 4. Ustal nowy numer (Największy znaleziony + 1)
         currentCardData.nextCounter = maxCounter + 1;
 
-        // 5. Złóż string numeru (np. 12/12/2025/AW)
+// 5. Złóż string numeru (np. 12/12/2025/AW)
         const newDocNumber = `${currentCardData.nextCounter}/${currentMonth}/${currentYear}/${initials}`;
 
         nrDokInput.value = newDocNumber;
+        const formNrInp = document.getElementById('formNrDokumentu');
+        if (formNrInp && !formNrInp.value.trim()) {
+            formNrInp.value = newDocNumber;
+        }
         isCurrentCardSaved = false; // Oznaczamy, że karta jest "brudna" (niezapisana)
 
     } catch (error) {
@@ -13140,6 +13154,14 @@ async function generateAndSetDocumentNumber() {
         if (error.code === 'failed-precondition') {
             alert("BŁĄD: Wymagany indeks Firestore. Kliknij link w konsoli (F12).");
             console.error("KLIKNIJ LINK ABY UTWORZYĆ INDEKS DLA: archiwumKarty [lekarz_uid, rok, miesiac]");
+        } else if (!generateAndSetDocumentNumber._retrying) {
+            generateAndSetDocumentNumber._retrying = true;
+            setTimeout(async () => {
+                await generateAndSetDocumentNumber();
+                generateAndSetDocumentNumber._retrying = false;
+            }, 1500);
+        } else if (typeof showToast === 'function') {
+            showToast("⚠️ Słaby internet — nie udało się pobrać numeru karty. Sprawdź połączenie lub wpisz ręcznie.", "error", 5000);
         }
     }
 }
@@ -20598,14 +20620,13 @@ function populateTopUpSearchList() {
                      let stan = 0;
                      let foundStock = false;
 
-                     // 1. Sprawdź w Moim Magazynie (standardowy użytkownik)
-                     if (typeof magazynCache !== 'undefined' && magazynCache.has(productId)) {
-                         stan = magazynCache.get(productId).stan || 0;
-                         foundStock = true;
-                     } 
-                     // 2. Jeśli nie, sprawdź w Zarządzaniu (jeśli Admin edytuje kogoś innego)
-                     else if (typeof zarzadzanieMagazynCache !== 'undefined' && zarzadzanieMagazynCache.has(productId)) {
-                         stan = zarzadzanieMagazynCache.get(productId).stan || 0;
+            const isEditingOther = inventoryTargetUser && inventoryTargetUser.docId !== currentUserProfile.id;
+                     const activeMap = isEditingOther
+                         ? (typeof zarzadzanieMagazynCache !== 'undefined' ? zarzadzanieMagazynCache : null)
+                         : (typeof magazynCache !== 'undefined' ? magazynCache : null);
+
+                     if (activeMap && activeMap.has(productId)) {
+                         stan = activeMap.get(productId).stan || 0;
                          foundStock = true;
                      }
 
@@ -20788,9 +20809,22 @@ function renderMagazynTable() {
     let productsToRender = [...cachedProducts]; 
 
     // Filtracja po ID Lecznicy
-    if (currentUserProfile && currentUserProfile['ID lecznicy']) {
-        const myClinicId = currentUserProfile['ID lecznicy'];
-        productsToRender = productsToRender.filter(p => p.id_lecznicy === myClinicId);
+    // Filtracja po ID Lecznicy (Admin wybiera z listy; reszta widzi tylko swoją lecznicę)
+    const adminMagBox = document.getElementById('adminMagazynClinicFilterBox');
+    const adminMagSel = document.getElementById('adminMagazynClinicSelect');
+
+    if (currentUserProfile && currentUserProfile.Rola === 'administrator') {
+        if (adminMagBox) adminMagBox.style.display = 'block';
+        const selectedClinic = adminMagSel ? adminMagSel.value : '';
+        if (selectedClinic) {
+            productsToRender = productsToRender.filter(p => p.id_lecznicy === selectedClinic);
+        }
+    } else {
+        if (adminMagBox) adminMagBox.style.display = 'none';
+        if (currentUserProfile && currentUserProfile['ID lecznicy']) {
+            const myClinicId = currentUserProfile['ID lecznicy'];
+            productsToRender = productsToRender.filter(p => p.id_lecznicy === myClinicId);
+        }
     }
     
     // Sortowanie (A-Z)
@@ -20962,6 +20996,7 @@ function renderMagazynLogTable() {
 if (magazynSearchInput) {
     magazynSearchInput.addEventListener('input', renderMagazynTable);
 }
+document.getElementById('adminMagazynClinicSelect')?.addEventListener('change', renderMagazynTable);
 
 // Sortowanie (podpinamy się pod obie tabele naraz)
 document.querySelectorAll('#mojMagazynSection .sortable-table th[data-sort-key]').forEach(th => {
@@ -23772,14 +23807,13 @@ function populateInventorySearchList() {
                      let stan = 0;
                      let foundStock = false;
 
-                     // Sprawdź w Moim Magazynie
-                     if (typeof magazynCache !== 'undefined' && magazynCache.has(productId)) {
-                         stan = magazynCache.get(productId).stan || 0;
-                         foundStock = true;
-                     } 
-                     // Jeśli nie, sprawdź w Zarządzaniu (jeśli Admin edytuje kogoś innego)
-                     else if (typeof zarzadzanieMagazynCache !== 'undefined' && zarzadzanieMagazynCache.has(productId)) {
-                         stan = zarzadzanieMagazynCache.get(productId).stan || 0;
+    const isEditingOther = topUpTargetUser && topUpTargetUser.docId !== currentUserProfile.id;
+                     const activeMap = isEditingOther
+                         ? (typeof zarzadzanieMagazynCache !== 'undefined' ? zarzadzanieMagazynCache : null)
+                         : (typeof magazynCache !== 'undefined' ? magazynCache : null);
+
+                     if (activeMap && activeMap.has(productId)) {
+                         stan = activeMap.get(productId).stan || 0;
                          foundStock = true;
                      }
 
@@ -25594,6 +25628,14 @@ function populateAdminSelects(clinicsMap) {
 
     if (adminClientClinicSelect) adminClientClinicSelect.innerHTML = optionsHTML;
     if (adminProductClinicSelect) adminProductClinicSelect.innerHTML = optionsHTML;
+
+    const adminMagSelect = document.getElementById('adminMagazynClinicSelect');
+    if (adminMagSelect) {
+        adminMagSelect.innerHTML = optionsHTML;
+        if (currentUserProfile && currentUserProfile['ID lecznicy']) {
+            adminMagSelect.value = currentUserProfile['ID lecznicy'];
+        }
+    }
 }
 
 // --- LISTENERY ZMIANY FILTRA ---
@@ -25895,7 +25937,7 @@ async function fetchAndRenderAnimalHistory(clientName) {
             .orderBy("dataWykonania", "desc")
             .limit(50);
             
-        // Filtr lecznicy (Ważne: Jeśli klient ma przypisaną lecznicę, szukaj w niej)
+// Filtr lecznicy (Ważne: Jeśli klient ma przypisaną lecznicę, szukaj w niej)
         if (currentUserProfile && currentUserProfile.Rola !== 'administrator') {
              const userClinicId = currentUserProfile['ID lecznicy'];
              if (userClinicId) {
@@ -25903,7 +25945,16 @@ async function fetchAndRenderAnimalHistory(clientName) {
              }
         }
 
-        const snapshot = await q.get();
+        if (!navigator.onLine) {
+            animalDescList.innerHTML = '<div style="padding:14px; text-align:center; color:#b76e00; background:#fff8e1; border-radius:6px; font-size:13px;">📡 <b>Brak połączenia z internetem</b> — historia leczenia jest chwilowo niedostępna.<br>Możesz wpisać kolczyk ręcznie i kliknąć „➕ Użyj wpisanego”.</div>';
+            animalDescCache = [];
+            return;
+        }
+
+        const timeoutPromise = new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('HISTORY_TIMEOUT')), 6000)
+        );
+        const snapshot = await Promise.race([q.get(), timeoutPromise]);
         
         if (snapshot.empty) {
              console.warn("[Historia] Zapytanie zwróciło 0 wyników.");
@@ -25934,8 +25985,13 @@ async function fetchAndRenderAnimalHistory(clientName) {
         
         filterAnimalDescList(); // Wyświetl
 
-    } catch (error) {
+   } catch (error) {
         console.error("Błąd historii zwierząt:", error);
+        if (error && error.message === 'HISTORY_TIMEOUT') {
+            animalDescList.innerHTML = '<div style="padding:14px; text-align:center; color:#b76e00; background:#fff8e1; border-radius:6px; font-size:13px;">⚠️ <b>Bardzo słaby internet</b> — pobieranie historii trwa zbyt długo.<br>Możesz wpisać kolczyk ręcznie i kliknąć „➕ Użyj wpisanego”.</div>';
+            animalDescCache = [];
+            return;
+        }
         // Jeśli błąd indeksu, pokaż przyjazny komunikat
         if (error.code === 'failed-precondition') {
              animalDescList.innerHTML = '<div style="padding:10px; color:red;">Brak indeksu bazy danych. Powiedz administratorowi.</div>';
@@ -40360,9 +40416,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    window.formatWynikiBadanPrintBlock = function (rawText, mode = 'a4') {
+ window.formatWynikiBadanPrintBlock = function (rawText, mode = 'a4') {
         const clean = String(rawText || '').trim();
-        if (!clean) return '';
+        // Ignoruj puste pola oraz przypadkowe pojedyncze znaki interpunkcyjne (np. ",", ".", "*", "-")
+        if (!clean || !/[a-zA-Z0-9ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]/.test(clean)) return '';
         const safeHtml = escapeWynikiHtml(clean);
 
         if (mode === '110mm') {
