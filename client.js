@@ -4231,8 +4231,34 @@ function executePrintSelectedTasks() {
 
     closeModal('printTasksOptionsModal');
 
-    const selectedNames = selectedTypes.map(getTaskTypeLabelPL).join(', ');
+const selectedNames = selectedTypes.map(getTaskTypeLabelPL).join(', ');
     const taskTitle = `Zadania: ${selectedNames}`;
+    const isSingleTaskType = selectedTypes.length === 1;
+
+    const getShortTaskLabel = (type) => {
+        const shortMap = {
+            'usg': 'USG',
+            'heat': 'Ruja',
+            'dry': 'Zasusz.',
+            'rovac': 'Rovac',
+            'kexxtone': 'Kexxt.',
+            'calving': 'Wyciel.',
+            'sync': 'Sync.',
+            'sync_alert': 'Sync.',
+            'sell_20_24': 'Sprz.20m',
+            'sell_24_30': 'Sprz.24m'
+        };
+        if (shortMap[type]) return shortMap[type];
+        const full = getTaskTypeLabelPL(type);
+        return full.length > 10 ? full.slice(0, 9) + '.' : full;
+    };
+
+    const getShortAnimalType = (type) => {
+        if (type === 'krowa') return 'K';
+        if (type === 'jalowka') return 'J';
+        if (type === 'byk') return 'B';
+        return (type || '-').charAt(0).toUpperCase();
+    };
 
     let rowsHTML = '';
     const today = new Date();
@@ -4244,8 +4270,7 @@ function executePrintSelectedTasks() {
                 <tr>
                     <td style="text-align:center;">${index + 1}</td>
                     <td colspan="7" style="background:#f9f9f9;">
-                        <b>Zadanie Grupowe:</b> ${t.title} <br>
-                        <b>Sztuki:</b> ${(t.animalTags || []).join(', ')}
+                        <b>Grupowe:</b> ${t.title} — <b>Sztuki:</b> ${(t.animalTags || []).join(', ')}
                     </td>
                 </tr>
             `;
@@ -4255,7 +4280,10 @@ function executePrintSelectedTasks() {
         const animal = myHerd.find(a => a.id === t.animalId);
         if (!animal) return;
 
-        const typ = animal.type.toUpperCase();
+        const shortType = getShortAnimalType(animal.type);
+        const typeCellText = isSingleTaskType
+            ? shortType
+            : `${shortType} • ${getShortTaskLabel(t.type)}`;
         const tag = animal.tag;
         const loc = animal.location || '-';
         const insDate = animal.lastInsemination || '-';
@@ -4275,11 +4303,11 @@ function executePrintSelectedTasks() {
         rowsHTML += `
             <tr>
                 <td style="text-align:center;">${index + 1}</td>
-                <td>${typ}<br><small style="color:#555;">${t.title}</small></td>
-                <td style="font-weight:bold; color:#2e7d32;">${tag}</td>
+                <td style="text-align:center; white-space:nowrap; font-weight:bold;">${typeCellText}</td>
+                <td style="font-weight:bold; color:#2e7d32; white-space:nowrap;">${tag}</td>
                 <td>${loc}</td>
-                <td style="text-align:center;">${insDate}</td>
-                <td style="text-align:center;">${calvTermin}</td>
+                <td style="text-align:center; white-space:nowrap;">${insDate}</td>
+                <td style="text-align:center; white-space:nowrap;">${calvTermin}</td>
                 <td style="text-align:center; font-weight:bold;">${dimLabel}</td>
                 <td></td>
             </tr>
@@ -4297,13 +4325,13 @@ function executePrintSelectedTasks() {
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
             <title>Wydruk Zadań - KL-Mobile</title>
             <style>
-                body { font-family: Arial, sans-serif; padding: 20px; color: #333; }
-                h2 { text-align: center; margin-bottom: 5px; color: #2c3e50; font-size: 18px; }
-                .subtitle { text-align: center; font-size: 13px; color: #777; margin-top: 0; margin-bottom: 16px; }
-                table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12.5px; }
-                th, td { border: 1px solid #000; padding: 7px; text-align: left; vertical-align: middle; }
+                body { font-family: Arial, sans-serif; padding: 14px; color: #333; }
+                h2 { text-align: center; margin: 0 0 4px 0; color: #2c3e50; font-size: 16px; }
+                .subtitle { text-align: center; font-size: 12px; color: #666; margin: 0 0 10px 0; }
+                table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 11px; }
+                th, td { border: 1px solid #000; padding: 4px 5px; text-align: left; vertical-align: middle; line-height: 1.2; }
                 th { background-color: #e8f5e9; text-align:center; font-weight:bold; }
-                .print-btn { display: block; margin: 0 auto 18px; padding: 12px 24px; font-size: 16px; cursor: pointer; background: #2e7d32; color: white; border: none; border-radius: 8px; }
+                .print-btn { display: block; margin: 0 auto 12px; padding: 10px 22px; font-size: 15px; cursor: pointer; background: #2e7d32; color: white; border: none; border-radius: 8px; }
                 @media print {
                     .print-btn { display: none; }
                     body { padding: 0; }
@@ -4313,108 +4341,23 @@ function executePrintSelectedTasks() {
         <body>
             <button class="print-btn" onclick="window.print()">🖨️ Kliknij tutaj, aby wydrukować</button>
             <h2>${taskTitle}</h2>
-            <p class="subtitle">Gospodarstwo: ${currentUser.numer_gospodarstwa || '-'} | Stan na dzień: ${new Date().toLocaleDateString('pl-PL')}</p>
+            <p class="subtitle">Gospodarstwo: ${currentUser.numer_gospodarstwa || '-'} | Stan na dzień: ${new Date().toLocaleDateString('pl-PL')} | Legenda: K – Krowa, J – Jałówka, B – Byk</p>
             <table>
                 <thead>
                     <tr>
                         <th style="width:4%;">Lp.</th>
-                        <th style="width:14%;">Typ / Zadanie</th>
-                        <th style="width:14%;">Nr Kolczyka</th>
+                        <th style="width:${isSingleTaskType ? '5%' : '12%'};">${isSingleTaskType ? 'Typ' : 'Typ / Zad.'}</th>
+                        <th style="width:15%;">Nr Kolczyka</th>
                         <th style="width:12%;">Lokalizacja</th>
-                        <th style="width:13%;">Ostatnie Zacielenie</th>
-                        <th style="width:13%;">Prog. Wycielenie</th>
-                        <th style="width:10%;">Dni Lakt. (DIM)</th>
-                        <th style="width:20%;">Uwagi / Wynik</th>
+                        <th style="width:12%;">Ost. Zacielenie</th>
+                        <th style="width:12%;">Prog. Wyciel.</th>
+                        <th style="width:7%;">DIM</th>
+                        <th style="width:${isSingleTaskType ? '33%' : '26%'};">Uwagi / Wynik</th>
                     </tr>
                 </thead>
                 <tbody>
                     ${rowsHTML}
                 </tbody>
-            </table>
-        </body>
-        </html>
-    `);
-    printWindow.document.close();
-}
-// ============================================================
-// ✅ NOWOŚCI: MASOWA INSEMINACJA, DRUKOWANIE STADA, RESET STADA
-// ============================================================
-
-// 1. Reset wyszukiwania stada
-// 1. Reset wyszukiwania stada
-function resetHerdSearch() {
-    const searchInput = document.getElementById('herdSearch');
-    if (searchInput) searchInput.value = '';
-    const locInput = document.getElementById('herdLocationSearch');
-    if (locInput) locInput.value = '';
-    activeHerdFilters = [];
-    document.querySelectorAll('.filter-chip').forEach(b => b.classList.remove('active'));
-    renderHerdList();
-}
-
-// 2. Drukowanie z zakładki Stado (Z kolumną Data Urodzenia)
-function printHerdList() {
-    if (!window.currentVisibleHerd || window.currentVisibleHerd.length === 0) {
-        alert("Brak zwierząt do wydruku. Zmień filtry.");
-        return;
-    }
-
-    let rowsHTML = '';
-    window.currentVisibleHerd.forEach((a, index) => {
-        const typ = a.type.toUpperCase();
-        const tag = a.tag;
-        const dob = a.dob ? new Date(a.dob).toLocaleDateString('pl-PL') : '-';
-        const loc = a.location || '-';
-        const statusInfo = getDetailedStatus(a);
-        
-  rowsHTML += `
-            <tr>
-                <td style="text-align:center;">${index + 1}</td>
-                <td>${typ}</td>
-                <td style="font-weight:bold; color:${getTagColor(a.type)};">${tag}</td>
-                <td style="text-align:center;">${dob}</td>
-                <td>${loc}</td>
-                <td style="font-weight:bold; color:${statusInfo.color};">${statusInfo.text}</td>
-            </tr>
-        `;
-    });
-
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) { alert('Zablokowano okienko. Zezwól na wyskakujące okienka.'); return; }
-
-    printWindow.document.write(`
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta charset="utf-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>Wydruk Stada</title>
-            <style>
-                body { font-family: Arial, sans-serif; padding: 20px; color: #333; }
-                h2 { text-align: center; margin-bottom: 5px; }
-                table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 13px; }
-                th, td { border: 1px solid #000; padding: 8px; text-align: left; vertical-align:middle; }
-                th { background-color: #e8f5e9; text-align:center; }
-                .print-btn { display: block; margin: 0 auto 20px; padding: 12px 24px; font-size: 16px; cursor: pointer; background: #2e7d32; color: white; border: none; border-radius: 8px; }
-                @media print { .print-btn { display: none; } body { padding: 0; } }
-            </style>
-        </head>
-        <body>
-            <button class="print-btn" onclick="window.print()">🖨️ Kliknij tutaj, aby wydrukować</button>
-            <h2>Lista Zwierząt (Stado)</h2>
-            <p style="text-align:center; color:#777; margin-top:0;">Gospodarstwo: ${currentUser?.numer_gospodarstwa || '-'} | Stan na: ${new Date().toLocaleDateString('pl-PL')}</p>
-            <table>
-                <thead>
-                    <tr>
-                        <th style="width:5%;">Lp.</th>
-                        <th style="width:10%;">Typ</th>
-                        <th style="width:20%;">Nr Kolczyka</th>
-                        <th style="width:15%;">Data Urodzenia</th>
-                        <th style="width:20%;">Lokalizacja</th>
-                        <th style="width:30%;">Status</th>
-                    </tr>
-                </thead>
-                <tbody>${rowsHTML}</tbody>
             </table>
         </body>
         </html>
