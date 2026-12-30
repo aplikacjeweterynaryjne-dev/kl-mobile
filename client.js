@@ -892,20 +892,20 @@ function generateAndRenderTasks() {
 
        // --- GENEROWANIE ZADAŃ WIZUALNYCH (Dla krów) ---
 
-       // Synchronizacja
-        if (animal.type === 'krowa' && animal.lastCalving) {
+      // Synchronizacja (korzysta z przedziału ustawionego w Menedżerze Zadań)
+        if (userSettings.sync && userSettings.sync.enabled && animal.type === 'krowa' && animal.lastCalving) {
             const lastCalv = new Date(animal.lastCalving);
             const dim = Math.floor((today - lastCalv) / (1000 * 60 * 60 * 24));
             const hasActiveInsemination = animal.lastInsemination && animal.usgStatus !== 'negative';
-            
-            // ✅ NOWOŚĆ: Sprawdzamy, czy sztuka jest już przypisana do jakiegoś aktywnego programu synchronizacji
             const isInActiveSync = activeSynchronizations.some(sync => sync.animalIds && sync.animalIds.includes(animal.id));
 
-            if (dim > 60 && dim < 365 && !animal.isPregnantConfirmed && !hasActiveInsemination && !isInActiveSync) {
+            const syncStart = Math.min(userSettings.sync.start, userSettings.sync.end);
+            const syncEnd = Math.max(userSettings.sync.start, userSettings.sync.end);
+
+            if (dim >= syncStart && dim <= syncEnd && !animal.isPregnantConfirmed && !hasActiveInsemination && !isInActiveSync) {
                  addTask(generatedTasks, animal, 'Wykonaj synchronizację', today, today, 'warning', 'sync_alert', null, lastCalv);
             }
         }
-
        // ✅ ZADANIA WŁASNE (Od daty urodzenia muszą działać dla każdego, nawet dla pustych/młodych)
         userSettings.customRules.forEach((rule, idx) => {
             if (rule.base === 'insem' && insDate) {
@@ -2359,8 +2359,8 @@ function saveConfiguration(fromDOM = true) {
         return Promise.reject("No user config ID");
     }
 
-    if(fromDOM) {
-        ['usg', 'heat', 'dry', 'rovac', 'kexxtone'].forEach(k => {
+   if(fromDOM) {
+        ['usg', 'heat', 'sync', 'dry', 'rovac', 'kexxtone'].forEach(k => {
             const s = document.getElementById(`cfg_start_${k}`);
             const e = document.getElementById(`cfg_end_${k}`);
             const en = document.getElementById(`cfg_enable_${k}`);
@@ -2391,7 +2391,23 @@ function saveConfiguration(fromDOM = true) {
         });
     }
 
-    return db.collection('konfiguracja').doc(currentUser.id).collection('settings').doc('tasks').set(userSettings, {merge: true});
+return db.collection('konfiguracja').doc(currentUser.id).collection('settings').doc('tasks').set(userSettings, {merge: true})
+        .then(() => {
+            if (fromDOM) {
+                if (typeof showToast === 'function') {
+                    showToast("✅ Zmiany w zadaniach zostały zapisane!", "success");
+                } else {
+                    alert("Zmiany w zadaniach zostały zapisane!");
+                }
+                if (typeof generateAndRenderTasks === 'function') {
+                    generateAndRenderTasks();
+                }
+            }
+        })
+        .catch(err => {
+            console.error("Błąd zapisu ustawień zadań:", err);
+            alert("❌ Nie udało się zapisać zmian: " + err.message);
+        });
 }
 
 function toggleCustomTaskFields(val) {
