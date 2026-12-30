@@ -4269,7 +4269,7 @@ const selectedNames = selectedTypes.map(getTaskTypeLabelPL).join(', ');
             rowsHTML += `
                 <tr>
                     <td style="text-align:center;">${index + 1}</td>
-                    <td colspan="7" style="background:#f9f9f9;">
+                    <td colspan="9" style="background:#f9f9f9;">
                         <b>Grupowe:</b> ${t.title} — <b>Sztuki:</b> ${(t.animalTags || []).join(', ')}
                     </td>
                 </tr>
@@ -4294,10 +4294,48 @@ const selectedNames = selectedTypes.map(getTaskTypeLabelPL).join(', ');
             calvTermin = est.toLocaleDateString('pl-PL');
         }
 
-        let dimLabel = '-';
+let dimLabel = '-';
         if (animal.type === 'krowa' && animal.lastCalving) {
             const days = Math.floor((today - new Date(animal.lastCalving)) / (1000 * 60 * 60 * 24));
             dimLabel = `${days}`;
+        }
+
+        // Nr laktacji i ilość prób krycia w obecnej laktacji
+        let lactNrLabel = '-';
+        let insemAttemptsLabel = '-';
+
+        if (animal.type !== 'byk') {
+            const calvingDatesSet = new Set();
+            (animal.historyCalving || []).forEach(c => {
+                if (c && c.date) calvingDatesSet.add(c.date);
+            });
+            if (animal.lastCalving) calvingDatesSet.add(animal.lastCalving);
+
+            const sortedCalvings = Array.from(calvingDatesSet)
+                .map(d => new Date(d))
+                .filter(d => !isNaN(d.getTime()))
+                .sort((a, b) => b - a);
+
+            if (animal.type === 'krowa' && sortedCalvings.length > 0) {
+                lactNrLabel = `${sortedCalvings.length}`;
+            }
+
+            const lastCalvDate = sortedCalvings[0] || new Date(0);
+            const histInsem = animal.historyInsemination || [];
+            let attempts = 0;
+
+            if (histInsem.length > 0) {
+                histInsem.forEach(ins => {
+                    if (ins && ins.date) {
+                        const d = new Date(ins.date);
+                        if (!isNaN(d.getTime()) && d >= lastCalvDate) attempts++;
+                    }
+                });
+            } else if (animal.lastInsemination) {
+                const d = new Date(animal.lastInsemination);
+                if (!isNaN(d.getTime()) && d >= lastCalvDate) attempts = 1;
+            }
+            insemAttemptsLabel = `${attempts}`;
         }
 
         rowsHTML += `
@@ -4309,6 +4347,8 @@ const selectedNames = selectedTypes.map(getTaskTypeLabelPL).join(', ');
                 <td style="text-align:center; white-space:nowrap;">${insDate}</td>
                 <td style="text-align:center; white-space:nowrap;">${calvTermin}</td>
                 <td style="text-align:center; font-weight:bold;">${dimLabel}</td>
+                <td style="text-align:center; font-weight:bold;">${lactNrLabel}</td>
+                <td style="text-align:center; font-weight:bold;">${insemAttemptsLabel}</td>
                 <td></td>
             </tr>
         `;
@@ -4344,15 +4384,17 @@ const selectedNames = selectedTypes.map(getTaskTypeLabelPL).join(', ');
             <p class="subtitle">Gospodarstwo: ${currentUser.numer_gospodarstwa || '-'} | Stan na dzień: ${new Date().toLocaleDateString('pl-PL')} | Legenda: K – Krowa, J – Jałówka, B – Byk</p>
             <table>
                 <thead>
-                    <tr>
-                        <th style="width:4%;">Lp.</th>
-                        <th style="width:${isSingleTaskType ? '5%' : '12%'};">${isSingleTaskType ? 'Typ' : 'Typ / Zad.'}</th>
-                        <th style="width:15%;">Nr Kolczyka</th>
-                        <th style="width:12%;">Lokalizacja</th>
-                        <th style="width:12%;">Ost. Zacielenie</th>
-                        <th style="width:12%;">Prog. Wyciel.</th>
-                        <th style="width:7%;">DIM</th>
-                        <th style="width:${isSingleTaskType ? '33%' : '26%'};">Uwagi / Wynik</th>
+<tr>
+                        <th style="width:3%;">Lp.</th>
+                        <th style="width:${isSingleTaskType ? '5%' : '11%'};">${isSingleTaskType ? 'Typ' : 'Typ / Zad.'}</th>
+                        <th style="width:14%;">Nr Kolczyka</th>
+                        <th style="width:11%;">Lokalizacja</th>
+                        <th style="width:11%;">Ost. Zacielenie</th>
+                        <th style="width:11%;">Prog. Wyciel.</th>
+                        <th style="width:6%;">DIM</th>
+                        <th style="width:6%;">Lakt.</th>
+                        <th style="width:6%;">Próby</th>
+                        <th style="width:${isSingleTaskType ? '27%' : '21%'};">Uwagi / Wynik</th>
                     </tr>
                 </thead>
                 <tbody>
