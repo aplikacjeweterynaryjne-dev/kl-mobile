@@ -105,6 +105,7 @@ let completedTasks = [];
 let myTreatments = [];
 let currentTaskFilter = 'todo'; 
 let currentTypeFilter = 'all';
+let currentAnimalTypeFilter = 'all';
 let currentCalDate = new Date(); 
 let currentEditingAnimalId = null;
 let activeHerdFilters = [];
@@ -1109,6 +1110,11 @@ function renderTasks(allTasks) {
         return true;
     });
 
+// Filtrowanie po rodzaju zwierzęcia (Krowy / Jałówki / Byki)
+    if (currentAnimalTypeFilter !== 'all') {
+        filtered = filtered.filter(t => matchesTaskAnimalType(t));
+    }
+
     // Filtrowanie po typie (chipy na górze)
     if (currentTypeFilter !== 'all') {
         filtered = filtered.filter(t => t.type === currentTypeFilter);
@@ -1324,7 +1330,7 @@ function renderTaskTypeChips(allTasks) {
         else if (currentTaskFilter === 'done' && t.isDone) visibleInTab = true;
         else if (currentTaskFilter === 'month' && !t.isDone) visibleInTab = true;
 
-        if (visibleInTab) {
+        if (visibleInTab && matchesTaskAnimalType(t)) {
             types.add(t.type);
             counts[t.type] = (counts[t.type] || 0) + 1;
         }
@@ -2463,16 +2469,40 @@ function setDateInput(id, deltaDays) {
     el.valueAsDate = d;
 }
 
+function matchesTaskAnimalType(t) {
+    if (currentAnimalTypeFilter === 'all') return true;
+    if (t.isGroupTask) {
+        if (!Array.isArray(t.animalTags)) return true;
+        if (t.animalTags.some(tag => String(tag).includes('CAŁE STADO'))) return true;
+        return t.animalTags.some(tag => {
+            const a = myHerd.find(x => x.tag === tag);
+            return a && a.type === currentAnimalTypeFilter;
+        });
+    }
+    const animal = myHerd.find(a => a.id === t.animalId);
+    return animal && animal.type === currentAnimalTypeFilter;
+}
+
+function switchTaskAnimalType(animalType) {
+    currentAnimalTypeFilter = animalType;
+    window.showAllTasks = false;
+    document.querySelectorAll('#taskAnimalTypeTabs .sub-tab').forEach(b => {
+        b.classList.toggle('active', b.dataset.animalType === animalType);
+    });
+    if (window.myAllTasksGlobal) {
+        renderTasks(window.myAllTasksGlobal);
+    }
+}
+
 function switchTaskFilter(mode) {
     currentTaskFilter = mode;
-    window.showAllTasks = false; // DODAJ TO: resetuje widok do 5 sztuk przy zmianie zakładki
-    document.querySelectorAll('.sub-tab').forEach(b => {
+    window.showAllTasks = false;
+    document.querySelectorAll('#section-tasks > .sub-tabs:not(#taskAnimalTypeTabs) .sub-tab').forEach(b => {
         b.classList.remove('active');
         if(b.getAttribute('onclick')?.includes(mode)) b.classList.add('active');
     });
     generateAndRenderTasks();
 }
-
 function filterHerd(type) {
     switchSection('section-herd');
     renderHerdList(type);
@@ -4550,14 +4580,29 @@ function renderCalendarEventsList(events, title) {
         list.innerHTML = '<p style="color:#999; text-align:center;">Brak wydarzeń</p>'; 
         return;
     } 
-  events.forEach(e => { 
-        const el = document.createElement('div'); 
-        el.className = 'card'; 
-        el.style.padding = '10px'; 
-        const dateStr = e.date.toLocaleDateString('pl-PL'); 
-        el.innerHTML = `<div style="display:flex; justify-content:space-between; align-items:center;"><span>🐮 <b style="color:${getTagColor(e.animal.type)};">${e.animal.tag}</b></span><span style="font-size:11px; color:#555;">${dateStr}</span></div><div style="font-size:11px; color:#2e7d32;">Spodziewane wycielenie</div>`; 
-        el.onclick = () => openAnimalCard(e.animal.id); 
-        list.appendChild(el); 
+events.forEach(e => {
+        const el = document.createElement('div');
+        el.className = 'card';
+        el.style.padding = '10px';
+        const dateStr = e.date.toLocaleDateString('pl-PL');
+        const typeLabel = e.animal.type === 'jalowka' ? 'JAŁÓWKA' : (e.animal.type || 'KROWA').toUpperCase();
+        const locHtml = e.animal.location
+            ? `<span style="font-size:11px; color:#2980b9; font-weight:700;">📍 ${e.animal.location}</span>`
+            : '';
+
+        el.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <span>🐮 <b style="color:${getTagColor(e.animal)};">${e.animal.tag}</b></span>
+                    <span style="background:#eee; color:#333; padding:1px 6px; border-radius:8px; font-size:10px; font-weight:700;">${typeLabel}</span>
+                    ${locHtml}
+                </span>
+                <span style="font-size:11px; color:#555; font-weight:700;">${dateStr}</span>
+            </div>
+            <div style="font-size:11px; color:#2e7d32; margin-top:3px;">Spodziewane wycielenie</div>
+        `;
+        el.onclick = () => openAnimalCard(e.animal.id);
+        list.appendChild(el);
     });
 }
 
