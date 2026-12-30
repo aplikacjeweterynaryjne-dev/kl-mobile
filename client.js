@@ -1793,117 +1793,28 @@ document.getElementById('cardDob').textContent = animal.dob;
         renderSubListsForCow(animal);
     }
 
-    // =========================================================================
-    // ✅ 4. NOWOŚĆ: WYSZUKIWANIE DOKUMENTÓW Z ARCHIWUM DO ZAKŁADKI
-    // =========================================================================
-    const archiveTreatmentsDiv = document.getElementById('cowArchiveTreatments');
-    const archiveSwiadectwaDiv = document.getElementById('cowArchiveSwiadectwa');
-    
-    if (archiveTreatmentsDiv && archiveSwiadectwaDiv && currentUser['ID lecznicy']) {
-        archiveTreatmentsDiv.innerHTML = '<i>Szukam kart leczenia...</i>';
-        archiveSwiadectwaDiv.innerHTML = '<i>Szukam świadectw...</i>';
-
-        try {
-            // 1. Świadectwa Inseminacji (Bardzo precyzyjne)
-            const swiSnap = await db.collection("archiwumSwiadectwa")
-                .where("id_lecznicy", "==", currentUser['ID lecznicy'])
-                .where("krowaKolczyk", "==", animal.tag)
-                .orderBy("createdAt", "desc").limit(20).get();
-
-            if (swiSnap.empty) {
-                archiveSwiadectwaDiv.innerHTML = '<div style="color:#999; padding:5px;">Brak wystawionych świadectw dla tej sztuki.</div>';
-            } else {
-                archiveSwiadectwaDiv.innerHTML = '';
-                swiSnap.forEach(doc => {
-                    const d = doc.data();
-                    const div = document.createElement('div');
-                    div.style.cssText = 'padding: 8px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; background: #fff; margin-bottom: 5px; border-radius: 4px;';
-                    div.innerHTML = `
-                        <div>
-                            <span style="font-weight:bold; color:#d35400;">${d.dataZabiegu}</span><br>
-                            <span style="font-size:11px; color:#555;">${d.buhajNazwa || 'Brak nazwy buhaja'} (${d.nrDokumentu})</span>
-                        </div>
-                    `;
-                    archiveSwiadectwaDiv.appendChild(div);
-                });
-            }
-
-            // 2. Karty Leczenia (Szukanie tekstowe w tabeli leków)
-            if (currentUser.numer_gospodarstwa) {
-                const farmNumbers = currentUser.numer_gospodarstwa.split(',').map(s => s.trim()).filter(Boolean);
-                
-                const kartySnap = await db.collection("archiwumKarty")
-                    .where("id_lecznicy", "==", currentUser['ID lecznicy'])
-                    .where("header.nrStada", "in", farmNumbers)
-                    .orderBy("header.dataWykonania", "desc").limit(50).get();
-                
-                let foundKarty = 0;
-                archiveTreatmentsDiv.innerHTML = '';
-
-                kartySnap.forEach(doc => {
-                    const d = doc.data();
-                    let dotyczyKrowy = false;
-                    let rozpoznanieText = "Zabieg ogólny";
-                    
-                    if (d.table) {
-                        for (const row of d.table) {
-                            if (row.opis && row.opis.includes(animal.tag)) {
-                                dotyczyKrowy = true;
-                                if (row.rozpoznanie) rozpoznanieText = row.rozpoznanie;
-                                break;
-                            }
-                        }
-                    }
-                    
-                    if (dotyczyKrowy) {
-                        foundKarty++;
-                        const div = document.createElement('div');
-                        div.style.cssText = 'padding: 8px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; background: #fff; margin-bottom: 5px; border-radius: 4px; cursor: pointer; border-left: 3px solid #2980b9;';
-                        div.onclick = () => { openClientPrintWindow(doc.id); }; 
-                        div.innerHTML = `
-                            <div>
-                                <span style="font-weight:bold; color:#2980b9;">${d.header.dataWykonania}</span><br>
-                                <span style="font-size:11px; color:#555;">Dolegliwość: ${rozpoznanieText}</span>
-                            </div>
-                            <span style="font-size: 18px; color: #2980b9;">📄</span>
-                        `;
-                        archiveTreatmentsDiv.appendChild(div);
-                    }
-                });
-
-                if (foundKarty === 0) {
-                    archiveTreatmentsDiv.innerHTML = '<div style="color:#999; padding:5px;">Brak historii chorobowej (kart leczenia) dla tej sztuki.</div>';
-                }
-            }
-
-        } catch (e) {
-            console.error("Błąd ładowania archiwum w karcie zwierzęcia:", e);
-            archiveTreatmentsDiv.innerHTML = '<div style="color:#c0392b; padding:5px;">Błąd łączenia z bazą.</div>';
-        }
-    }
-
-    // --- 5. WYPEŁNIANIE FORMULARZA EDYCJI ---
+// --- 5. WYPEŁNIANIE FORMULARZA EDYCJI I NATYCHMIASTOWE OTWARCIE KARTY ---
     document.getElementById('editTag').value = animal.tag;
     document.getElementById('editDob').value = animal.dob;
     document.getElementById('editLocation').value = animal.location || '';
-    
- if(document.getElementById('editType')) {
+
+    if (document.getElementById('editType')) {
         document.getElementById('editType').value = animal.type;
-        toggleEditFields(); 
+        toggleEditFields();
     }
-    if(document.getElementById('editSpec')) {
+    if (document.getElementById('editSpec')) {
         document.getElementById('editSpec').value = animal.spec || (animal.type === 'byk' ? 'opas' : 'mleko');
     }
 
     document.getElementById('editMother').value = animal.motherTag || '';
     document.getElementById('editFather').value = animal.fatherSemen || '';
-    
-    if(!isBull) {
+
+    if (!isBull) {
         document.getElementById('editLastCalving').value = animal.lastCalving || '';
         document.getElementById('editLastInsem').value = animal.lastInsemination || '';
-        if(document.getElementById('editSemen')) document.getElementById('editSemen').value = animal.semen || '';
-        if(document.getElementById('editIsDriedOff')) document.getElementById('editIsDriedOff').checked = animal.isDriedOff || false;
-        if(document.getElementById('editForSale')) document.getElementById('editForSale').checked = Boolean(animal.forSale);
+        if (document.getElementById('editSemen')) document.getElementById('editSemen').value = animal.semen || '';
+        if (document.getElementById('editIsDriedOff')) document.getElementById('editIsDriedOff').checked = animal.isDriedOff || false;
+        if (document.getElementById('editForSale')) document.getElementById('editForSale').checked = Boolean(animal.forSale);
         let statusVal = 'unknown';
         if (animal.isPregnantConfirmed) statusVal = 'pregnant';
         else if (animal.usgStatus === 'negative') statusVal = 'negative';
@@ -1911,8 +1822,104 @@ document.getElementById('cardDob').textContent = animal.dob;
         document.getElementById('editPregStatus').value = statusVal;
     }
 
-    // Wyświetlenie modala
+    // Natychmiastowe wyświetlenie karty (bez czekania na internet)
     document.getElementById('animalCardModal').style.display = 'flex';
+
+    // =========================================================================
+    // ✅ 4. WYSZUKIWANIE DOKUMENTÓW Z ARCHIWUM W TLE (NIE BLOKUJE OTWARCIA)
+    // =========================================================================
+    const archiveTreatmentsDiv = document.getElementById('cowArchiveTreatments');
+    const archiveSwiadectwaDiv = document.getElementById('cowArchiveSwiadectwa');
+
+    if (archiveTreatmentsDiv && archiveSwiadectwaDiv && currentUser['ID lecznicy']) {
+        archiveTreatmentsDiv.innerHTML = '<i>Szukam kart leczenia...</i>';
+        archiveSwiadectwaDiv.innerHTML = '<i>Szukam świadectw...</i>';
+
+        (async () => {
+            try {
+                // 1. Świadectwa Inseminacji
+                const swiSnap = await db.collection("archiwumSwiadectwa")
+                    .where("id_lecznicy", "==", currentUser['ID lecznicy'])
+                    .where("krowaKolczyk", "==", animal.tag)
+                    .orderBy("createdAt", "desc").limit(20).get();
+
+                if (currentEditingAnimalId !== id) return;
+
+                if (swiSnap.empty) {
+                    archiveSwiadectwaDiv.innerHTML = '<div style="color:#999; padding:5px;">Brak wystawionych świadectw dla tej sztuki.</div>';
+                } else {
+                    archiveSwiadectwaDiv.innerHTML = '';
+                    swiSnap.forEach(doc => {
+                        const d = doc.data();
+                        const div = document.createElement('div');
+                        div.style.cssText = 'padding: 8px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; background: #fff; margin-bottom: 5px; border-radius: 4px;';
+                        div.innerHTML = `
+                            <div>
+                                <span style="font-weight:bold; color:#d35400;">${d.dataZabiegu}</span><br>
+                                <span style="font-size:11px; color:#555;">${d.buhajNazwa || 'Brak nazwy buhaja'} (${d.nrDokumentu})</span>
+                            </div>
+                        `;
+                        archiveSwiadectwaDiv.appendChild(div);
+                    });
+                }
+
+                // 2. Karty Leczenia
+                if (currentUser.numer_gospodarstwa) {
+                    const farmNumbers = currentUser.numer_gospodarstwa.split(',').map(s => s.trim()).filter(Boolean);
+
+                    const kartySnap = await db.collection("archiwumKarty")
+                        .where("id_lecznicy", "==", currentUser['ID lecznicy'])
+                        .where("header.nrStada", "in", farmNumbers)
+                        .orderBy("header.dataWykonania", "desc").limit(50).get();
+
+                    if (currentEditingAnimalId !== id) return;
+
+                    let foundKarty = 0;
+                    archiveTreatmentsDiv.innerHTML = '';
+
+                    kartySnap.forEach(doc => {
+                        const d = doc.data();
+                        let dotyczyKrowy = false;
+                        let rozpoznanieText = "Zabieg ogólny";
+
+                        if (d.table) {
+                            for (const row of d.table) {
+                                if (row.opis && row.opis.includes(animal.tag)) {
+                                    dotyczyKrowy = true;
+                                    if (row.rozpoznanie) rozpoznanieText = row.rozpoznanie;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (dotyczyKrowy) {
+                            foundKarty++;
+                            const div = document.createElement('div');
+                            div.style.cssText = 'padding: 8px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; background: #fff; margin-bottom: 5px; border-radius: 4px; cursor: pointer; border-left: 3px solid #2980b9;';
+                            div.onclick = () => { openClientPrintWindow(doc.id); };
+                            div.innerHTML = `
+                                <div>
+                                    <span style="font-weight:bold; color:#2980b9;">${d.header.dataWykonania}</span><br>
+                                    <span style="font-size:11px; color:#555;">Dolegliwość: ${rozpoznanieText}</span>
+                                </div>
+                                <span style="font-size: 18px; color: #2980b9;">📄</span>
+                            `;
+                            archiveTreatmentsDiv.appendChild(div);
+                        }
+                    });
+
+                    if (foundKarty === 0) {
+                        archiveTreatmentsDiv.innerHTML = '<div style="color:#999; padding:5px;">Brak historii chorobowej (kart leczenia) dla tej sztuki.</div>';
+                    }
+                }
+            } catch (e) {
+                console.error("Błąd ładowania archiwum w karcie zwierzęcia:", e);
+                if (currentEditingAnimalId === id) {
+                    archiveTreatmentsDiv.innerHTML = '<div style="color:#c0392b; padding:5px;">Błąd łączenia z bazą.</div>';
+                }
+            }
+        })();
+    }
 }
 
 // Funkcja pomocnicza do renderowania list (żeby openAnimalCard nie było za długie)
