@@ -20238,8 +20238,8 @@ if (topUpAddBtn) {
         if (!name) { alert("Wybierz produkt z listy!"); return; }
         if (!qty || qty <= 0) { alert("Błąd: Podaj poprawną łączną ilość!"); return; }
 
-        let productId = null;
-        if (typeof produktyGlowneCache !== 'undefined') productId = produktyGlowneCache.get(name);
+let productId = inventoryProductInput.dataset.productId || null;
+        if (!productId && typeof produktyGlowneCache !== 'undefined') productId = produktyGlowneCache.get(name);
         if (!productId && typeof cachedProducts !== 'undefined') {
             const found = cachedProducts.find(p => p.nazwa === name);
             if (found) productId = found.id;
@@ -20278,6 +20278,7 @@ if (topUpAddBtn) {
 
         // Reset pól
         topUpProductInput.value = '';
+        topUpProductInput.dataset.productId = '';
         topUpQuantityInput.value = '';
         topUpUnitDisplay.textContent = '';
         if (currentUserProfile && currentUserProfile.zaawansowanyMagazyn) {
@@ -20586,69 +20587,86 @@ if (topUpProductSearchCloseBtn) {
     });
 }
 
-// 3. Wypełnianie i Filtrowanie Listy
 function populateTopUpSearchList() {
     if (!topUpProductSearchList) return;
-    
-    // Sprawdź czy mamy bazę leków
-    if (typeof nazwyLekow === 'undefined' || nazwyLekow.length === 0) {
-        topUpProductSearchList.innerHTML = '<div class="product-search-item">Błąd: Brak bazy leków.</div>';
-        return;
-    }
 
     const filterText = topUpProductSearchInput.value.toLowerCase().trim();
     topUpProductSearchList.innerHTML = '';
+
+    const zarzSec = document.getElementById('zarzadzanieMagazynamiSection');
+    const isAdminView = Boolean(
+        (zarzSec && zarzSec.style.display !== 'none') ||
+        (topUpTargetUser && currentUserProfile && topUpTargetUser.docId !== currentUserProfile.id)
+    );
+
+    const activeStockMap = isAdminView
+        ? (typeof zarzadzanieMagazynCache !== 'undefined' && zarzadzanieMagazynCache ? zarzadzanieMagazynCache : new Map())
+        : (typeof magazynCache !== 'undefined' && magazynCache ? magazynCache : new Map());
+
+    let targetClinicId = '';
+    if (isAdminView && typeof zarzadzanieWybranyUser !== 'undefined' && zarzadzanieWybranyUser) {
+        targetClinicId = zarzadzanieWybranyUser.idLecznicy || '';
+        if (!targetClinicId && String(zarzadzanieWybranyUser.docId || '').startsWith('__CENTRAL_CLINIC__')) {
+            targetClinicId = String(zarzadzanieWybranyUser.docId).replace('__CENTRAL_CLINIC__', '');
+        }
+    }
+    if (!targetClinicId && currentUserProfile && currentUserProfile.Rola !== 'administrator') {
+        targetClinicId = currentUserProfile['ID lecznicy'] || '';
+    }
+    if (!targetClinicId && !isAdminView && currentUserProfile) {
+        const adminMagSel = document.getElementById('adminMagazynClinicSelect');
+        targetClinicId = (adminMagSel && adminMagSel.value) ? adminMagSel.value : (currentUserProfile['ID lecznicy'] || '');
+    }
+
+    let sourceProducts = [];
+    if (Array.isArray(cachedProducts) && cachedProducts.length > 0) {
+        sourceProducts = targetClinicId
+            ? cachedProducts.filter(p => p.id_lecznicy === targetClinicId)
+            : [...cachedProducts];
+        sourceProducts.sort((a, b) => (a.nazwa || '').localeCompare(b.nazwa || '', 'pl'));
+    } else if (typeof nazwyLekow !== 'undefined' && Array.isArray(nazwyLekow)) {
+        sourceProducts = nazwyLekow.map(nazwa => ({
+            id: typeof produktyGlowneCache !== 'undefined' ? produktyGlowneCache.get(nazwa) : null,
+            nazwa
+        }));
+    }
+
+    if (sourceProducts.length === 0) {
+        topUpProductSearchList.innerHTML = '<div class="product-search-item" style="padding:10px; color:#999;">Brak załadowanej bazy leków dla tej lecznicy.</div>';
+        return;
+    }
+
     let foundItems = 0;
 
-    nazwyLekow.forEach(lekName => {
-        if (filterText === '' || lekName.toLowerCase().includes(filterText)) {
-            const itemDiv = document.createElement('div');
-            itemDiv.className = 'product-search-item'; 
-            itemDiv.style.padding = "10px";
-            itemDiv.style.borderBottom = "1px solid #eee";
-            itemDiv.style.cursor = "pointer";
-            
-            itemDiv.textContent = lekName;
+    sourceProducts.forEach(prod => {
+        const lekName = prod.nazwa || '';
+        if (!lekName) return;
+        if (filterText !== '' && !lekName.toLowerCase().includes(filterText)) return;
 
-            // --- ✅ NOWOŚĆ: Wyświetlanie stanu na zielono ---
-            if (currentUserProfile && currentUserProfile.uzywaStanowMagazynowych) {
-                 // Pobierz ID produktu z mapy nazw
-                 let productId = null;
-                 if (typeof produktyGlowneCache !== 'undefined') productId = produktyGlowneCache.get(lekName);
-                 
-                 if (productId) {
-                     let stan = 0;
-                     let foundStock = false;
+        const itemDiv = document.createElement('div');
+        itemDiv.className = 'product-search-item';
+        itemDiv.style.padding = "10px";
+        itemDiv.style.borderBottom = "1px solid #eee";
+        itemDiv.style.cursor = "pointer";
+        itemDiv.textContent = lekName;
 
-            const isEditingOther = topUpTargetUser && topUpTargetUser.docId !== currentUserProfile.id;
-                     const activeMap = isEditingOther
-                         ? (typeof zarzadzanieMagazynCache !== 'undefined' ? zarzadzanieMagazynCache : null)
-                         : (typeof magazynCache !== 'undefined' ? magazynCache : null);
-
-                     if (activeMap && activeMap.has(productId)) {
-                         stan = activeMap.get(productId).stan || 0;
-                         foundStock = true;
-                     }
-
-                     // Jeśli znaleziono stan i jest większy od zera -> Styluj na zielono
-                     if (foundStock && stan > 0) {
-                         itemDiv.style.color = '#27ae60'; // Zielony tekst
-                         itemDiv.style.fontWeight = '800'; // Pogrubienie
-                         itemDiv.style.backgroundColor = '#f0fff4'; // Jasnozielone tło
-                         itemDiv.textContent = `${lekName} (Stan: ${stan})`;
-                     }
-                 }
+        const productId = prod.id;
+        if (productId && activeStockMap.has(productId)) {
+            const stan = parseFloat(activeStockMap.get(productId)?.stan) || 0;
+            if (stan > 0) {
+                itemDiv.style.color = '#27ae60';
+                itemDiv.style.fontWeight = '800';
+                itemDiv.style.backgroundColor = '#f0fff4';
+                itemDiv.textContent = `${lekName} (Stan: ${stan})`;
             }
-            // --- KONIEC NOWOŚCI ---
-            
-            // Kliknięcie w produkt
-            itemDiv.addEventListener('click', () => {
-                selectTopUpProduct(lekName);
-            });
-            
-            topUpProductSearchList.appendChild(itemDiv);
-            foundItems++;
         }
+
+        itemDiv.addEventListener('click', () => {
+            selectTopUpProduct(lekName, productId);
+        });
+
+        topUpProductSearchList.appendChild(itemDiv);
+        foundItems++;
     });
 
     if (foundItems === 0) {
@@ -20662,20 +20680,15 @@ if (topUpProductSearchInput) {
 }
 
 // 5. Wybór produktu z listy
-function selectTopUpProduct(name) {
-    // Wpisz nazwę do głównego inputa
+function selectTopUpProduct(name, productId = '') {
     if (topUpProductInput) {
         topUpProductInput.value = name;
-        
-        // Wyzwól event 'input', aby zadziałała logika wyświetlania jednostki miary
-        // (którą masz już w kodzie z poprzedniego modułu)
+        topUpProductInput.dataset.productId = productId || '';
         topUpProductInput.dispatchEvent(new Event('input', { bubbles: true }));
     }
 
-    // Zamknij modal wyszukiwania
     if (topUpProductSearchModal) topUpProductSearchModal.style.display = 'none';
 
-    // Przesuń fokus na pole ilości
     if (topUpQuantityInput) {
         topUpQuantityInput.focus();
         topUpQuantityInput.select();
@@ -23783,54 +23796,91 @@ function populateInventorySearchList() {
     if (!inventorySearchList) return;
     const filterText = inventorySearchInput.value.toLowerCase().trim();
     inventorySearchList.innerHTML = '';
-    
-    if (typeof nazwyLekow === 'undefined') return;
 
-    nazwyLekow.forEach(lekName => {
-        if (filterText === '' || lekName.toLowerCase().includes(filterText)) {
-            const itemDiv = document.createElement('div');
-            itemDiv.className = 'product-search-item';
-            itemDiv.style.padding = "10px";
-            itemDiv.style.borderBottom = "1px solid #eee";
-            itemDiv.style.cursor = "pointer";
-            
-            itemDiv.textContent = lekName;
+    const zarzSec = document.getElementById('zarzadzanieMagazynamiSection');
+    const isAdminView = Boolean(
+        (zarzSec && zarzSec.style.display !== 'none') ||
+        (inventoryTargetUser && currentUserProfile && inventoryTargetUser.docId !== currentUserProfile.id)
+    );
 
-// --- ✅ Wyświetlanie stanu właściwego magazynu na zielono ---
-            const isEditingOther = topUpTargetUser && currentUserProfile && topUpTargetUser.docId !== currentUserProfile.id;
-            if (currentUserProfile && (currentUserProfile.uzywaStanowMagazynowych || isEditingOther)) {
-                 let productId = null;
-                 if (typeof produktyGlowneCache !== 'undefined') productId = produktyGlowneCache.get(lekName);
-                 
-                 if (productId) {
-                     const activeMap = isEditingOther
-                         ? (typeof zarzadzanieMagazynCache !== 'undefined' ? zarzadzanieMagazynCache : null)
-                         : (typeof magazynCache !== 'undefined' ? magazynCache : null);
+    const activeStockMap = isAdminView
+        ? (typeof zarzadzanieMagazynCache !== 'undefined' && zarzadzanieMagazynCache ? zarzadzanieMagazynCache : new Map())
+        : (typeof magazynCache !== 'undefined' && magazynCache ? magazynCache : new Map());
 
-                     if (activeMap && activeMap.has(productId)) {
-                         const stan = activeMap.get(productId).stan || 0;
-                         if (stan > 0) {
-                             itemDiv.style.color = '#27ae60';
-                             itemDiv.style.fontWeight = '800';
-                             itemDiv.style.backgroundColor = '#f0fff4';
-                             itemDiv.textContent = `${lekName} (Stan: ${stan})`;
-                         }
-                     }
-                 }
-            }
-            // --- KONIEC NOWOŚCI ---
-            
-            itemDiv.addEventListener('click', () => {
-                selectInventoryProduct(lekName);
-            });
-            inventorySearchList.appendChild(itemDiv);
+    let targetClinicId = '';
+    if (isAdminView && typeof zarzadzanieWybranyUser !== 'undefined' && zarzadzanieWybranyUser) {
+        targetClinicId = zarzadzanieWybranyUser.idLecznicy || '';
+        if (!targetClinicId && String(zarzadzanieWybranyUser.docId || '').startsWith('__CENTRAL_CLINIC__')) {
+            targetClinicId = String(zarzadzanieWybranyUser.docId).replace('__CENTRAL_CLINIC__', '');
         }
+    }
+    if (!targetClinicId && currentUserProfile && currentUserProfile.Rola !== 'administrator') {
+        targetClinicId = currentUserProfile['ID lecznicy'] || '';
+    }
+    if (!targetClinicId && !isAdminView && currentUserProfile) {
+        const adminMagSel = document.getElementById('adminMagazynClinicSelect');
+        targetClinicId = (adminMagSel && adminMagSel.value) ? adminMagSel.value : (currentUserProfile['ID lecznicy'] || '');
+    }
+
+    let sourceProducts = [];
+    if (Array.isArray(cachedProducts) && cachedProducts.length > 0) {
+        sourceProducts = targetClinicId
+            ? cachedProducts.filter(p => p.id_lecznicy === targetClinicId)
+            : [...cachedProducts];
+        sourceProducts.sort((a, b) => (a.nazwa || '').localeCompare(b.nazwa || '', 'pl'));
+    } else if (typeof nazwyLekow !== 'undefined' && Array.isArray(nazwyLekow)) {
+        sourceProducts = nazwyLekow.map(nazwa => ({
+            id: typeof produktyGlowneCache !== 'undefined' ? produktyGlowneCache.get(nazwa) : null,
+            nazwa
+        }));
+    }
+
+    if (sourceProducts.length === 0) {
+        inventorySearchList.innerHTML = '<div class="product-search-item" style="padding:10px; color:#999;">Brak załadowanej bazy leków dla tej lecznicy.</div>';
+        return;
+    }
+
+    let foundItems = 0;
+
+    sourceProducts.forEach(prod => {
+        const lekName = prod.nazwa || '';
+        if (!lekName) return;
+        if (filterText !== '' && !lekName.toLowerCase().includes(filterText)) return;
+
+        const itemDiv = document.createElement('div');
+        itemDiv.className = 'product-search-item';
+        itemDiv.style.padding = "10px";
+        itemDiv.style.borderBottom = "1px solid #eee";
+        itemDiv.style.cursor = "pointer";
+        itemDiv.textContent = lekName;
+
+        const productId = prod.id;
+        if (productId && activeStockMap.has(productId)) {
+            const stan = parseFloat(activeStockMap.get(productId)?.stan) || 0;
+            if (stan > 0) {
+                itemDiv.style.color = '#27ae60';
+                itemDiv.style.fontWeight = '800';
+                itemDiv.style.backgroundColor = '#f0fff4';
+                itemDiv.textContent = `${lekName} (Stan: ${stan})`;
+            }
+        }
+
+        itemDiv.addEventListener('click', () => {
+            selectInventoryProduct(lekName, productId);
+        });
+        inventorySearchList.appendChild(itemDiv);
+        foundItems++;
     });
+
+    if (foundItems === 0) {
+        inventorySearchList.innerHTML = '<div class="product-search-item" style="padding:10px; color:#999;">Brak pasujących produktów.</div>';
+    }
 }
-function selectInventoryProduct(name) {
+
+function selectInventoryProduct(name, productId = '') {
     inventoryProductInput.value = name;
+    inventoryProductInput.dataset.productId = productId || '';
     if (typeof mapaIlosci !== 'undefined' && mapaIlosci[name]) {
-        // Wyciągnij samą jednostkę (np. "ml" z "100 ml")
         const parts = mapaIlosci[name].split(' ');
         inventoryUnitDisplay.textContent = parts.length > 1 ? parts[1] : mapaIlosci[name];
     } else {
@@ -23861,8 +23911,8 @@ if (inventoryAddBtn) {
             return; 
         }
 
-        let productId = null;
-        if (typeof produktyGlowneCache !== 'undefined') productId = produktyGlowneCache.get(name);
+        let productId = topUpProductInput.dataset.productId || null;
+        if (!productId && typeof produktyGlowneCache !== 'undefined') productId = produktyGlowneCache.get(name);
         if (!productId && typeof cachedProducts !== 'undefined') {
             const found = cachedProducts.find(p => p.nazwa === name);
             if (found) productId = found.id;
@@ -23881,8 +23931,9 @@ if (inventoryAddBtn) {
             inventoryBasket.push({ id: productId, nazwa: name, ilosc: qty });
         }
 
-        // Reset pól
+// Reset pól
         inventoryProductInput.value = '';
+        inventoryProductInput.dataset.productId = '';
         inventoryQuantityInput.value = '';
         inventoryUnitDisplay.textContent = '';
         renderInventoryList();
