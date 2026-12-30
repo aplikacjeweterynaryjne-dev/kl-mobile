@@ -745,6 +745,9 @@ function getTagColor(animalOrType) {
 }
 
 function getTagIcon(animal) {
+    if (animal && animal.forSale) {
+        return ' 🚚';
+    }
     if (animal && (animal.spec === 'opas' || animal.type === 'byk')) {
         return ' 🥩';
     }
@@ -768,6 +771,9 @@ function getActiveWithdrawalBadge(animal) {
 
 // --- NOWA LOGIKA STATUSÓW ---
 function getDetailedStatus(a) {
+    if (a && a.forSale) {
+        return { text: '🚚 Do sprzedaży / ubojni', color: '#d35400', category: 'sprzedaz' };
+    }
     const today = new Date();
     today.setHours(0,0,0,0);
     const calvDate = a.lastCalving ? new Date(a.lastCalving) : null;
@@ -815,7 +821,8 @@ function generateAndRenderTasks() {
     today.setHours(0,0,0,0);
     let generatedTasks = [];
 
-    myHerd.forEach(animal => {
+   myHerd.forEach(animal => {
+        if (animal.forSale) return; // Sztuki do sprzedaży/ubojni nie generują żadnych zadań
         
        // =================================================================
         // 1. ŚCIEŻKA SZYBKA DLA BYKÓW (Poprawiona logika)
@@ -1660,6 +1667,8 @@ async function openAnimalCard(id) {
 // --- 1. Podstawowe dane ---
     document.getElementById('cardTag').innerHTML = animal.tag + getTagIcon(animal);
     document.getElementById('cardTag').style.color = getTagColor(animal);
+    const quickForSaleCb = document.getElementById('cardQuickForSaleCb');
+    if (quickForSaleCb) quickForSaleCb.checked = Boolean(animal.forSale);
     const shieldEl = document.getElementById('cardWithdrawalShield');
     if (shieldEl) {
         shieldEl.innerHTML = getActiveWithdrawalBadge(animal);
@@ -1894,7 +1903,7 @@ document.getElementById('cardDob').textContent = animal.dob;
         document.getElementById('editLastInsem').value = animal.lastInsemination || '';
         if(document.getElementById('editSemen')) document.getElementById('editSemen').value = animal.semen || '';
         if(document.getElementById('editIsDriedOff')) document.getElementById('editIsDriedOff').checked = animal.isDriedOff || false;
-        
+        if(document.getElementById('editForSale')) document.getElementById('editForSale').checked = Boolean(animal.forSale);
         let statusVal = 'unknown';
         if (animal.isPregnantConfirmed) statusVal = 'pregnant';
         else if (animal.usgStatus === 'negative') statusVal = 'negative';
@@ -1978,7 +1987,27 @@ function toggleEditMode() {
         edit.classList.remove('hidden');
     }
 }
+function toggleAnimalForSaleQuick(isForSale) {
+    if (!currentEditingAnimalId) return;
+    const animal = myHerd.find(a => a.id === currentEditingAnimalId);
+    if (animal) animal.forSale = Boolean(isForSale);
 
+    const editCb = document.getElementById('editForSale');
+    if (editCb) editCb.checked = Boolean(isForSale);
+
+    db.collection('animals').doc(currentEditingAnimalId).update({
+        forSale: Boolean(isForSale),
+        lastActivityDate: new Date().toISOString().split('T')[0]
+    }).then(() => {
+        showToast(isForSale ? "🚚 Oznaczono jako: Do sprzedaży / ubojni" : "↩️ Przywrócono do stada produkcyjnego", "success");
+        openAnimalCard(currentEditingAnimalId);
+        renderHerdList();
+        generateAndRenderTasks();
+    }).catch(err => {
+        console.error("Błąd zmiany statusu sprzedaży:", err);
+        alert("Błąd zapisu: " + err.message);
+    });
+}
 function saveAnimalChanges() {
     if(!currentEditingAnimalId) return;
     let newType = document.getElementById('editType').value; 
@@ -2005,6 +2034,7 @@ function saveAnimalChanges() {
         location: location,
         motherTag: motherTag,
         fatherSemen: fatherSemen,
+        forSale: document.getElementById('editForSale') ? document.getElementById('editForSale').checked : false,
         lastActivityDate: new Date().toISOString().split('T')[0]
     };
 
@@ -2567,7 +2597,14 @@ function toggleHerdFilter(filter) {
     renderHerdList(); 
 }
 // --- FUNKCJE RENDERUJĄCE (NAPRAWA BŁĘDÓW) ---
+function getHerdSortMode() {
+    try { return localStorage.getItem('kl_herd_sort_mode') || 'default'; } catch (_) { return 'default'; }
+}
 
+function changeHerdSortMode(mode) {
+    try { localStorage.setItem('kl_herd_sort_mode', mode); } catch (_) {}
+    renderHerdList();
+}
 function renderHerdList(forceType = null) {
     const list = document.getElementById('herdList');
     if (!list) return;
@@ -2582,20 +2619,22 @@ function renderHerdList(forceType = null) {
     const locSearch = locInput ? locInput.value.toLowerCase().trim() : '';
 
 // 2. Liczniki (Aktualizacja)
-    const counts = { puste: 0, usg: 0, inne: 0, cielne: 0, jalowka: 0, krowa: 0, byk: 0, zasuszone: 0 };
+    const counts = { puste: 0, usg: 0, inne: 0, cielne: 0, jalowka: 0, krowa: 0, byk: 0, zasuszone: 0, sprzedaz: 0 };
     myHerd.forEach(a => {
+        if (a.forSale) {
+            counts.sprzedaz++;
+            return;
+        }
         const s = getDetailedStatus(a);
-        
-        // Zliczanie typów
+
         if (a.type === 'jalowka') counts.jalowka++;
         if (a.type === 'krowa') counts.krowa++;
         if (a.type === 'byk') counts.byk++;
-        
-        // Statusy logiczne (tylko dla samic)
+
         if (a.type !== 'byk') {
             if (s.category === 'puste') counts.puste++;
             if (s.category === 'usg') counts.usg++;
-            if (s.category === 'inne') counts.inne++; // ✅ NOWE
+            if (s.category === 'inne') counts.inne++;
             if (a.isPregnantConfirmed) counts.cielne++;
             if (a.isDriedOff) counts.zasuszone++;
         }
@@ -2609,27 +2648,29 @@ function renderHerdList(forceType = null) {
     // 3. Logika Filtrowania (ŚCISŁA)
     if (activeHerdFilters.length > 0) {
         filtered = filtered.filter(a => {
+            if (a.forSale) {
+                return activeHerdFilters.includes('sprzedaz');
+            }
             if (activeHerdFilters.includes('byk') && a.type === 'byk') return true;
             if (activeHerdFilters.includes('jalowka') && a.type === 'jalowka') return true;
-            
+
             if (a.type !== 'byk') {
                 const s = getDetailedStatus(a);
                 if (activeHerdFilters.includes('cielne') && a.isPregnantConfirmed) return true;
                 if (activeHerdFilters.includes('puste') && s.category === 'puste') return true;
-                if (activeHerdFilters.includes('inne') && s.category === 'inne') return true; // ✅ NOWE
+                if (activeHerdFilters.includes('inne') && s.category === 'inne') return true;
                 if (activeHerdFilters.includes('usg') && s.category === 'usg') return true;
                 if (activeHerdFilters.includes('zasuszone') && a.isDriedOff) return true;
                 if (activeHerdFilters.includes('krowa') && a.type === 'krowa') return true;
             }
             return false;
         });
-   } else if (!search && !locSearch) {
-        // Jeśli nie ma filtrów i nie szukamy -> pokazujemy TYLKO KROWY (domyślny widok)
-        filtered = filtered.filter(a => a.type === 'krowa');
+    } else if (!search && !locSearch) {
+        // Domyślny widok: TYLKO KROWY (bez sztuk do sprzedaży/ubojni)
+        filtered = filtered.filter(a => a.type === 'krowa' && !a.forSale);
     }
 
-    // Obsługa wyszukiwarek (szuka w całym stadzie, chyba że wybrano kafelki filtrów)
-   // Obsługa wyszukiwarek (kolczyk po fragmencie, lokalizacja dokładnie lub po całym słowie/liczbie)
+    // Obsługa wyszukiwarek
     if (search || locSearch) {
         if (activeHerdFilters.length === 0) {
             filtered = [...myHerd];
@@ -2641,58 +2682,55 @@ function renderHerdList(forceType = null) {
             filtered = filtered.filter(a => {
                 if (!a.location) return false;
                 const locLower = a.location.toLowerCase().trim();
-                // 1. Dokładne dopasowanie całej lokalizacji (np. wpisano "1" -> pasuje tylko "1", nie "11" ani "21")
                 if (locLower === locSearch) return true;
-                // 2. Dopasowanie oddzielnego słowa/liczby (np. wpisano "1" -> pasuje "Obora 1" lub "Stanowisko 1", ale nie "Obora 11")
                 const tokens = locLower.split(/[\s,.-]+/);
                 return tokens.includes(locSearch);
             });
         }
     }
 
-   // 4. Sortowanie (Zgodnie z życzeniem: Puste -> Świeże -> USG -> Cielne -> Zasuszone)
-    filtered.sort((a, b) => {
-        // Byki i Jałówki: Od najstarszej
-        if (activeHerdFilters.includes('byk') || activeHerdFilters.includes('jalowka')) {
-            const dateA = a.dob ? new Date(a.dob) : new Date();
-            const dateB = b.dob ? new Date(b.dob) : new Date();
-            return dateA - dateB; 
-        }
+    // 4. Sortowanie (Domyślne LUB Po nr lokalizacji — zapamiętywane w localStorage)
+    const herdSortMode = getHerdSortMode();
+    const sortSel = document.getElementById('herdSortSelect');
+    if (sortSel && sortSel.value !== herdSortMode) sortSel.value = herdSortMode;
 
-        // Krowy: Priorytety hodowlane
-        const getPriority = (x) => {
-            const s = getDetailedStatus(x);
-            
-            // 5. ZASUSZONE (Na samym końcu)
-            if (x.isDriedOff) return 5;
+    if (herdSortMode === 'location') {
+        filtered.sort((a, b) => {
+            const locA = (a.location || '').trim();
+            const locB = (b.location || '').trim();
+            if (!locA && !locB) return (a.tag || '').localeCompare(b.tag || '', 'pl');
+            if (!locA) return 1;
+            if (!locB) return -1;
+            const cmp = locA.localeCompare(locB, 'pl', { numeric: true, sensitivity: 'base' });
+            return cmp !== 0 ? cmp : (a.tag || '').localeCompare(b.tag || '', 'pl');
+        });
+    } else {
+        filtered.sort((a, b) => {
+            if (activeHerdFilters.includes('byk') || activeHerdFilters.includes('jalowka')) {
+                const dateA = a.dob ? new Date(a.dob) : new Date();
+                const dateB = b.dob ? new Date(b.dob) : new Date();
+                return dateA - dateB;
+            }
 
-            // 4. CIELNE
-            if (x.isPregnantConfirmed) return 4;
+            const getPriority = (x) => {
+                const s = getDetailedStatus(x);
+                if (x.isDriedOff) return 5;
+                if (x.isPregnantConfirmed) return 4;
+                if (s.category === 'usg' || (x.lastInsemination && !x.isPregnantConfirmed && s.category !== 'puste')) return 3;
+                if (s.text.includes('Wycielona')) return 2;
+                return 1;
+            };
 
-            // 3. DO USG
-            // Sprawdzamy czy kategory statusu to USG lub czy minęło >30 dni od zacielenia
-            if (s.category === 'usg' || (x.lastInsemination && !x.isPregnantConfirmed && s.category !== 'puste')) return 3;
+            const pA = getPriority(a);
+            const pB = getPriority(b);
+            if (pA !== pB) return pA - pB;
 
-            // 2. NIEDAWNO WYCIELONE (Świeże < 60 dni)
-            // Funkcja getDetailedStatus zwraca tekst "Wycielona < 60 dni" dla tej grupy
-            if (s.text.includes('Wycielona')) return 2;
+            const dateA = a.lastInsemination || a.lastCalving || '9999-99-99';
+            const dateB = b.lastInsemination || b.lastCalving || '9999-99-99';
+            return dateA.localeCompare(dateB);
+        });
+    }
 
-            // 1. PUSTE (Najważniejsze - te co nie zaszły lub są długo po wycieleniu)
-            return 1; 
-        };
-
-        const pA = getPriority(a);
-        const pB = getPriority(b);
-
-        if (pA !== pB) return pA - pB; // Sortuj po grupach
-
-        // Jeśli ta sama grupa, sortuj po dacie ost. zabiegu (starsze na górę)
-        const dateA = a.lastInsemination || a.lastCalving || '9999-99-99';
-     const dateB = b.lastInsemination || b.lastCalving || '9999-99-99';
-        return dateA.localeCompare(dateB);
-    });
-    
-    // ✅ DODANE: Zapisujemy listę do zmiennej globalnej dla wydruku
     window.currentVisibleHerd = filtered;
 
     if (filtered.length === 0) {
@@ -4070,40 +4108,143 @@ window.addEventListener('load', () => {
 // ✅ MODUŁ: DRUKOWANIE ZADAŃ
 // ============================================================
 
+function getTaskTypeLabelPL(type) {
+    const labels = {
+        'usg': 'Badanie USG', 'heat': 'Powtórka Rui', 'dry': 'Zasuszenie',
+        'rovac': 'Rovac', 'kexxtone': 'Kexxtone', 'calving': 'Wycielenia',
+        'sync': 'Kroki Synchronizacji', 'sync_alert': 'Do synchronizacji',
+        'sell_20_24': 'Sprzedaż byka (20-24m)', 'sell_24_30': 'Sprzedaż byka (>24m)'
+    };
+    if (labels[type]) return labels[type];
+    if (type && type.startsWith('custom_')) {
+        const idx = parseInt(type.split('_')[1], 10);
+        if (userSettings.customRules && userSettings.customRules[idx]) {
+            return userSettings.customRules[idx].label;
+        }
+    }
+    return type || 'Inne';
+}
+
+function getTasksForCurrentTabAndAnimalType() {
+    const allTasks = window.myAllTasksGlobal || [];
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    return allTasks.filter(t => {
+        const diffDays = Math.floor((today - t.dueDate) / (1000 * 60 * 60 * 24));
+        if (!t.isDone && t.isReallyOverdue && diffDays > 14) return false;
+
+        if (currentTaskFilter === 'done' && !t.isDone) return false;
+        if (currentTaskFilter === 'todo' && (t.isDone || t.isReallyOverdue)) return false;
+        if (currentTaskFilter === 'overdue' && (t.isDone || !t.isReallyOverdue)) return false;
+        if (currentTaskFilter === 'month') {
+            const isThisMonth = t.dueDate.getMonth() === today.getMonth() && t.dueDate.getFullYear() === today.getFullYear();
+            if (t.isDone || !isThisMonth) return false;
+        }
+
+        if (typeof matchesTaskAnimalType === 'function' && !matchesTaskAnimalType(t)) return false;
+        return true;
+    });
+}
+
 function printCurrentTaskList() {
-    if (!window.currentVisibleTasks || window.currentVisibleTasks.length === 0) {
+    const availableTasks = getTasksForCurrentTabAndAnimalType();
+    if (availableTasks.length === 0) {
         alert("Brak zadań do wydruku w obecnym widoku.");
         return;
     }
 
-    // Szukamy aktywnego filtru (np. USG, Ruja), żeby ustawić ładny tytuł
-    let taskTitle = "Zadania: Wszystkie";
-    if (currentTypeFilter !== 'all') {
-        const activeChip = Array.from(document.querySelectorAll('.filter-chip')).find(c => c.classList.contains('active'));
-        if (activeChip) taskTitle = `Lista krów: ${activeChip.textContent.split('(')[0].trim()}`;
+    const typeCounts = new Map();
+    availableTasks.forEach(t => {
+        typeCounts.set(t.type, (typeCounts.get(t.type) || 0) + 1);
+    });
+
+    const listEl = document.getElementById('printTasksTypesList');
+    if (listEl) {
+        listEl.innerHTML = '';
+        typeCounts.forEach((cnt, type) => {
+            const isChecked = (currentTypeFilter === 'all' || currentTypeFilter === type) ? 'checked' : '';
+            const lbl = document.createElement('label');
+            lbl.style.cssText = 'display:flex; align-items:center; gap:8px; cursor:pointer; font-size:13.5px; padding:4px 2px;';
+            lbl.innerHTML = `
+                <input type="checkbox" class="print-task-type-cb" value="${type}" ${isChecked} style="width:19px; height:19px; accent-color:#2e7d32;">
+                <span><b>${getTaskTypeLabelPL(type)}</b> (${cnt})</span>
+            `;
+            listEl.appendChild(lbl);
+        });
     }
+
+    const sortSel = document.getElementById('printTasksSortSelect');
+    if (sortSel) {
+        try {
+            sortSel.value = localStorage.getItem('kl_print_tasks_sort') || 'date';
+        } catch (_) {}
+    }
+
+    document.getElementById('printTasksOptionsModal').style.display = 'flex';
+}
+
+function toggleAllPrintTaskTypes() {
+    const cbs = Array.from(document.querySelectorAll('.print-task-type-cb'));
+    const allChecked = cbs.every(cb => cb.checked);
+    cbs.forEach(cb => { cb.checked = !allChecked; });
+}
+
+function executePrintSelectedTasks() {
+    const selectedTypes = Array.from(document.querySelectorAll('.print-task-type-cb:checked')).map(cb => cb.value);
+    if (selectedTypes.length === 0) {
+        alert("Zaznacz przynajmniej jeden typ zadania do wydruku.");
+        return;
+    }
+
+    const sortMode = document.getElementById('printTasksSortSelect')?.value || 'date';
+    try { localStorage.setItem('kl_print_tasks_sort', sortMode); } catch (_) {}
+
+    let tasksToPrint = getTasksForCurrentTabAndAnimalType().filter(t => selectedTypes.includes(t.type));
+    if (tasksToPrint.length === 0) {
+        alert("Brak zadań dla wybranych typów.");
+        return;
+    }
+
+    tasksToPrint.sort((a, b) => {
+        if (sortMode === 'location') {
+            const locA = (myHerd.find(x => x.id === a.animalId)?.location || '').trim();
+            const locB = (myHerd.find(x => x.id === b.animalId)?.location || '').trim();
+            if (!locA && !locB) return a.dueDate - b.dueDate;
+            if (!locA) return 1;
+            if (!locB) return -1;
+            const cmp = locA.localeCompare(locB, 'pl', { numeric: true, sensitivity: 'base' });
+            return cmp !== 0 ? cmp : (a.dueDate - b.dueDate);
+        }
+        if (sortMode === 'tag') {
+            return String(a.tag || '').localeCompare(String(b.tag || ''), 'pl', { numeric: true });
+        }
+        return a.dueDate - b.dueDate;
+    });
+
+    closeModal('printTasksOptionsModal');
+
+    const selectedNames = selectedTypes.map(getTaskTypeLabelPL).join(', ');
+    const taskTitle = `Zadania: ${selectedNames}`;
 
     let rowsHTML = '';
     const today = new Date();
-    today.setHours(0,0,0,0);
+    today.setHours(0, 0, 0, 0);
 
-    // Przechodzimy po wszystkich zadaniach aktualnie widocznych
-    window.currentVisibleTasks.forEach((t, index) => {
-        // Jeśli to zadanie grupowe (synchronizacja)
+    tasksToPrint.forEach((t, index) => {
         if (t.isGroupTask) {
             rowsHTML += `
                 <tr>
                     <td style="text-align:center;">${index + 1}</td>
                     <td colspan="7" style="background:#f9f9f9;">
                         <b>Zadanie Grupowe:</b> ${t.title} <br>
-                        <b>Sztuki:</b> ${t.animalTags.join(', ')}
+                        <b>Sztuki:</b> ${(t.animalTags || []).join(', ')}
                     </td>
                 </tr>
             `;
-            return; // Przechodzimy do następnego
+            return;
         }
 
-        // Standardowe zadanie na jednej krowie
         const animal = myHerd.find(a => a.id === t.animalId);
         if (!animal) return;
 
@@ -4111,15 +4252,13 @@ function printCurrentTaskList() {
         const tag = animal.tag;
         const loc = animal.location || '-';
         const insDate = animal.lastInsemination || '-';
-        
-        // Prognozowane wycielenie
+
         let calvTermin = '-';
-        if (animal.lastInsemination) {
+        if (animal.lastInsemination && animal.usgStatus !== 'negative') {
             const est = addDays(new Date(animal.lastInsemination), userSettings.gestation || 280);
             calvTermin = est.toLocaleDateString('pl-PL');
         }
 
-        // Dni Laktacji
         let dimLabel = '-';
         if (animal.type === 'krowa' && animal.lastCalving) {
             const days = Math.floor((today - new Date(animal.lastCalving)) / (1000 * 60 * 60 * 24));
@@ -4129,13 +4268,14 @@ function printCurrentTaskList() {
         rowsHTML += `
             <tr>
                 <td style="text-align:center;">${index + 1}</td>
-                <td>${typ}</td>
+                <td>${typ}<br><small style="color:#555;">${t.title}</small></td>
                 <td style="font-weight:bold; color:#2e7d32;">${tag}</td>
                 <td>${loc}</td>
                 <td style="text-align:center;">${insDate}</td>
                 <td style="text-align:center;">${calvTermin}</td>
                 <td style="text-align:center; font-weight:bold;">${dimLabel}</td>
-                <td></td> </tr>
+                <td></td>
+            </tr>
         `;
     });
 
@@ -4151,14 +4291,14 @@ function printCurrentTaskList() {
             <title>Wydruk Zadań - KL-Mobile</title>
             <style>
                 body { font-family: Arial, sans-serif; padding: 20px; color: #333; }
-                h2 { text-align: center; margin-bottom: 5px; color: #2c3e50; }
-                .subtitle { text-align: center; font-size: 14px; color: #777; margin-top: 0; margin-bottom: 20px; }
-                table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 13px; }
-                th, td { border: 1px solid #000; padding: 8px; text-align: left; vertical-align: middle; }
+                h2 { text-align: center; margin-bottom: 5px; color: #2c3e50; font-size: 18px; }
+                .subtitle { text-align: center; font-size: 13px; color: #777; margin-top: 0; margin-bottom: 16px; }
+                table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12.5px; }
+                th, td { border: 1px solid #000; padding: 7px; text-align: left; vertical-align: middle; }
                 th { background-color: #e8f5e9; text-align:center; font-weight:bold; }
-                .print-btn { display: block; margin: 0 auto 20px; padding: 12px 24px; font-size: 16px; cursor: pointer; background: #2e7d32; color: white; border: none; border-radius: 8px; }
-                @media print { 
-                    .print-btn { display: none; } 
+                .print-btn { display: block; margin: 0 auto 18px; padding: 12px 24px; font-size: 16px; cursor: pointer; background: #2e7d32; color: white; border: none; border-radius: 8px; }
+                @media print {
+                    .print-btn { display: none; }
                     body { padding: 0; }
                 }
             </style>
@@ -4171,11 +4311,11 @@ function printCurrentTaskList() {
                 <thead>
                     <tr>
                         <th style="width:4%;">Lp.</th>
-                        <th style="width:8%;">Typ</th>
+                        <th style="width:14%;">Typ / Zadanie</th>
                         <th style="width:14%;">Nr Kolczyka</th>
-                        <th style="width:14%;">Lokalizacja</th>
-                        <th style="width:15%;">Ostatnie Zacielenie</th>
-                        <th style="width:15%;">Prog. Wycielenie</th>
+                        <th style="width:12%;">Lokalizacja</th>
+                        <th style="width:13%;">Ostatnie Zacielenie</th>
+                        <th style="width:13%;">Prog. Wycielenie</th>
                         <th style="width:10%;">Dni Lakt. (DIM)</th>
                         <th style="width:20%;">Uwagi / Wynik</th>
                     </tr>
