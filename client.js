@@ -322,6 +322,19 @@ function loadSynchronizations() {
       });
 }
 // --- FUNKCJE POMOCNICZE (GLOBALNE) ---
+function getCowLactationNumber(animal) {
+    if (!animal || animal.type === 'byk') return 0;
+    if (animal.lactationNumber !== undefined && animal.lactationNumber !== null && animal.lactationNumber !== '') {
+        const parsed = parseInt(animal.lactationNumber, 10);
+        if (!isNaN(parsed) && parsed >= 0) return parsed;
+    }
+    const calvingDatesSet = new Set();
+    (animal.historyCalving || []).forEach(c => {
+        if (c && c.date) calvingDatesSet.add(c.date);
+    });
+    if (animal.lastCalving) calvingDatesSet.add(animal.lastCalving);
+    return calvingDatesSet.size;
+}
 function toggleEditFields() {
     const type = document.getElementById('editType').value;
     const isBull = (type === 'byk');
@@ -331,9 +344,9 @@ function toggleEditFields() {
         editSpecEl.value = isBull ? 'opas' : 'mleko';
     }
     
-    // Pola do ukrycia dla byka
+  // Pola do ukrycia dla byka
     const fieldsToHide = [
-        'editLastCalving', 'editLastInsem', 'editSemen', 
+        'editLactationNumber', 'editLastCalving', 'editLastInsem', 'editSemen', 
         'editPregStatus', 'editIsDriedOff'
     ];
     
@@ -1528,8 +1541,11 @@ function confirmTaskCalving(taskData, calvingDate, isAuto) {
 
     saveTaskLog(taskData, `Wycielenie: ${dateStr} ${isAuto ? '(Automat)' : ''}`);
 
-db.collection('animals').doc(taskData.animalId).update({
-        lastCalving: dateStr, historyCalving: historyCalving, lastInsemination: null, semen: null,
+const nextLactation = getCowLactationNumber(animal) + 1;
+
+    db.collection('animals').doc(taskData.animalId).update({
+        lastCalving: dateStr, historyCalving: historyCalving, lactationNumber: nextLactation,
+        lastInsemination: null, semen: null,
         isPregnantConfirmed: false, usgStatus: 'pending', type: 'krowa', isDriedOff: false,
         lastActivityDate: new Date().toISOString().split('T')[0] 
     }).catch(err => console.error("Błąd", err));
@@ -1710,6 +1726,11 @@ document.getElementById('cardDob').textContent = animal.dob;
         bullSection.innerHTML = `<strong>🎯 Cele hodowlane:</strong><br>24 mies: <b>${d24.toLocaleDateString('pl-PL')}</b><br>30 mies: <b>${d30.toLocaleDateString('pl-PL')}</b>`;
     } else {
         document.getElementById('cardLastCalving').textContent = animal.lastCalving || '---';
+        const lactEl = document.getElementById('cardLactationNumber');
+        if (lactEl) {
+            const lactNr = getCowLactationNumber(animal);
+            lactEl.textContent = lactNr > 0 ? lactNr : '---';
+        }
         const insText = (animal.lastInsemination && animal.usgStatus !== 'negative') ? animal.lastInsemination : 'Brak aktywnego';
         document.getElementById('cardLastInsem').textContent = insText;
         
@@ -1811,6 +1832,11 @@ document.getElementById('cardDob').textContent = animal.dob;
 
     if (!isBull) {
         document.getElementById('editLastCalving').value = animal.lastCalving || '';
+        const editLactEl = document.getElementById('editLactationNumber');
+        if (editLactEl) {
+            const lactNr = getCowLactationNumber(animal);
+            editLactEl.value = lactNr > 0 ? lactNr : '';
+        }
         document.getElementById('editLastInsem').value = animal.lastInsemination || '';
         if (document.getElementById('editSemen')) document.getElementById('editSemen').value = animal.semen || '';
         if (document.getElementById('editIsDriedOff')) document.getElementById('editIsDriedOff').checked = animal.isDriedOff || false;
@@ -2108,6 +2134,13 @@ function saveAnimalChanges() {
         }
 
         updateData.lastCalving = lastCalving;
+        const editLactRaw = document.getElementById('editLactationNumber')?.value;
+        if (editLactRaw !== undefined && editLactRaw !== '') {
+            const parsedLact = parseInt(editLactRaw, 10);
+            updateData.lactationNumber = (!isNaN(parsedLact) && parsedLact >= 0) ? parsedLact : null;
+        } else {
+            updateData.lactationNumber = null;
+        }
         updateData.lastInsemination = lastInsem;
         updateData.semen = lastSemen;
         updateData.isPregnantConfirmed = isPreg;
@@ -3281,7 +3314,51 @@ function renderStatistics() {
             });
         }
     } catch(e) { console.error("Błąd wykresu skuteczności inseminacji:", e); }
+// --- 6. WYKRES LICZBY LAKTACJI KRÓW ---
+    try {
+        const ctxLactNr = document.getElementById('lactationNumberChart');
+        if (ctxLactNr) {
+            const lactBuckets = [0, 0, 0, 0, 0];
+            const lactAnimals = [[], [], [], [], []];
+            const lactLabels = ['1 lakt.', '2 lakt.', '3 lakt.', '4 lakt.', '5+ lakt.'];
 
+            myHerd.forEach(a => {
+                if (a.type !== 'krowa') return;
+                const nr = getCowLactationNumber(a);
+                if (nr <= 0) return;
+
+                const idx = nr >= 5 ? 4 : (nr - 1);
+                lactBuckets[idx]++;
+                lactAnimals[idx].push(a);
+            });
+
+            if (window.myChartLactationNr) window.myChartLactationNr.destroy();
+            window.myChartLactationNr = new Chart(ctxLactNr, {
+                type: 'bar',
+                data: {
+                    labels: lactLabels,
+                    datasets: [{
+                        label: 'Liczba krów',
+                        data: lactBuckets,
+                        backgroundColor: ['#1abc9c', '#16a085', '#2980b9', '#8e44ad', '#d35400'],
+                        borderRadius: 4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } },
+                    onClick: (evt, activeEls) => {
+                        if (activeEls.length > 0) {
+                            const idx = activeEls[0].index;
+                            showListModal(`Krowy — ${lactLabels[idx]}`, lactAnimals[idx]);
+                        }
+                    }
+                }
+            });
+        }
+    } catch (e) { console.error("Błąd wykresu liczby laktacji:", e); }
 } // <-- TO JEST KONIEC FUNKCJI renderStatistics()
 
 // =====================================================================
@@ -4316,8 +4393,9 @@ let dimLabel = '-';
                 .filter(d => !isNaN(d.getTime()))
                 .sort((a, b) => b - a);
 
-            if (animal.type === 'krowa' && sortedCalvings.length > 0) {
-                lactNrLabel = `${sortedCalvings.length}`;
+           const lactNr = getCowLactationNumber(animal);
+            if (lactNr > 0) {
+                lactNrLabel = `${lactNr}`;
             }
 
             const lastCalvDate = sortedCalvings[0] || new Date(0);
