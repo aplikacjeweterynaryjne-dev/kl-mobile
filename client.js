@@ -3475,8 +3475,8 @@ function buildSyncAnimalLists() {
         let ageMonths = 0;
         if (a.dob) ageMonths = (today - new Date(a.dob)) / (1000 * 60 * 60 * 24 * 30.4);
         
+        if (a.forSale) return;
         if (method === 'jalowki' && a.type !== 'jalowka') return;
-        if ((method === 'g6g' || method === 'ovsynch') && a.type === 'jalowka') return;
         const readyAge = (userSettings && userSettings.heiferReadyAge) ? parseInt(userSettings.heiferReadyAge, 10) : 13;
         if (a.type === 'jalowka' && ageMonths < readyAge) return;
 
