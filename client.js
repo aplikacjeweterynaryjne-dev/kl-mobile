@@ -119,7 +119,8 @@ const DEFAULT_SETTINGS = {
     sync: { enabled: true, start: 60, end: 70, base: 'calving', label: 'Synchronizacja' },
     rovac: { enabled: true, start: 21, end: 28, base: 'calving_minus', label: 'Rovac' },
     kexxtone: { enabled: true, start: 7, end: 14, base: 'calving_minus', label: 'Kexxtone' },
-    gestation: 280, 
+gestation: 280, 
+    heiferReadyAge: 13,
     customRules: [],
     customSyncProtocols: [] // ✅ NOWOŚĆ
 };
@@ -813,14 +814,14 @@ function getDetailedStatus(a) {
         if (diffCalv > 365) return { text: '⚠️ Niecielna > 1 rok', color: '#e74c3c', category: 'puste' };
     }
 
-  // 5. Jałówki i pozostałe puste (Z WYRÓŻNIENIEM STARSZYCH NIŻ 13 MSC)
+// 5. Jałówki i pozostałe puste (Z WYRÓŻNIENIEM GOTOWYCH WG USTAWIEŃ)
     if (a.type === 'jalowka' && !insDate) {
+        const readyAge = (userSettings && userSettings.heiferReadyAge) ? parseInt(userSettings.heiferReadyAge, 10) : 13;
         if (a.dob) {
             const dobDate = new Date(a.dob);
             const ageMonths = (today - dobDate) / (1000 * 60 * 60 * 24 * 30.44);
-            if (ageMonths >= 13) {
-                // Zmieniono category z 'puste' na 'jalowki_niekryte'
-                return { text: '⚪ Jałówka >13m (Gotowa)', color: '#d35400', category: 'jalowki_niekryte' };
+            if (ageMonths >= readyAge) {
+                return { text: `⚪ Jałówka >${readyAge}m (Gotowa)`, color: '#d35400', category: 'jalowki_niekryte' };
             }
         }
         // Zmieniono category z 'puste' na 'jalowki_niekryte'
@@ -2385,7 +2386,19 @@ function renderConfig() {
     };
 
     ['usg', 'heat', 'sync', 'dry', 'rovac', 'kexxtone'].forEach(k => createInput(k, userSettings[k]));
-
+const heiferAgeDiv = document.createElement('div');
+    heiferAgeDiv.className = 'config-item';
+    heiferAgeDiv.innerHTML = `
+        <div style="display:flex; flex-direction:column;">
+            <span>Wiek rozrodczy jałówek</span>
+            <span style="font-size:10px; color:#999;">(minimalny wiek w miesiącach do gotowości i synchronizacji)</span>
+        </div>
+        <div class="config-inputs">
+            <input type="number" id="cfg_heifer_ready_age" min="6" max="36" value="${userSettings.heiferReadyAge || 13}" style="width:65px;">
+            <span style="font-size:12px; color:#555; font-weight:700;">msc</span>
+        </div>
+    `;
+    list.appendChild(heiferAgeDiv);
 userSettings.customRules.forEach((rule, idx) => {
         const div = document.createElement('div');
         div.className = 'config-item';
@@ -2438,7 +2451,11 @@ function saveConfiguration(fromDOM = true) {
             if(e) userSettings[k].end = parseInt(e.value);
             if(en) userSettings[k].enabled = en.checked;
         });
-
+const heiferAgeEl = document.getElementById('cfg_heifer_ready_age');
+        if (heiferAgeEl) {
+            const parsedAge = parseInt(heiferAgeEl.value, 10);
+            userSettings.heiferReadyAge = (!isNaN(parsedAge) && parsedAge > 0) ? parsedAge : 13;
+        }
       userSettings.customRules.forEach((r, idx) => {
             const en = document.getElementById(`cfg_cust_enable_${idx}`);
             if(en) r.enabled = en.checked;
@@ -2471,6 +2488,9 @@ return db.collection('konfiguracja').doc(currentUser.id).collection('settings').
                 }
                 if (typeof generateAndRenderTasks === 'function') {
                     generateAndRenderTasks();
+                }
+                if (typeof renderHerdList === 'function') {
+                    renderHerdList();
                 }
             }
         })
@@ -3457,7 +3477,8 @@ function buildSyncAnimalLists() {
         
         if (method === 'jalowki' && a.type !== 'jalowka') return;
         if ((method === 'g6g' || method === 'ovsynch') && a.type === 'jalowka') return;
-        if (a.type === 'jalowka' && ageMonths < 13) return;
+        const readyAge = (userSettings && userSettings.heiferReadyAge) ? parseInt(userSettings.heiferReadyAge, 10) : 13;
+        if (a.type === 'jalowka' && ageMonths < readyAge) return;
 
         const status = getDetailedStatus(a);
         const tagColor = getTagColor(a);
